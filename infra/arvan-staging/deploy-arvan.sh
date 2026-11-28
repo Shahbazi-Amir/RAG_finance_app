@@ -159,6 +159,7 @@ if ! systemctl reload nginx; then
 fi
 
 step 'Checking service readiness and #143 ingress'
+python3.13 -B "$infra/wait-private-ready.py" listeners || fail 'private listener startup'
 for unit in "${units[@]}" nginx; do
     systemctl is-active --quiet "$unit" || fail "$unit is not active"
 done
