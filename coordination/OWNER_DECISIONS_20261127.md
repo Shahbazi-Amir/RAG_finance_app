@@ -42,3 +42,19 @@ Approval recorded from the owner instructions for SPEC-P3-11. Approver: امیر
 7. **App-only governance approval.** The owner approves the Phase 3 App-only architecture, scope, SLO and applicable ADRs for this baseline, and signs the governance and other nontechnical requirements within the owner's authority for P3M01–P3M06, P3M16, P3M18, P3M19 and P3M21. Release control requires a test report, immutable image digest, migration verification and explicit release approval. This approval covers policy and ownership. Technical evidence, upstream Gate dependencies and supervisor acceptance are recorded separately. **Production: NO-GO. Phase 4: LOCKED.**
 
 8. **NB23-v4 baseline and Track 4 waiver.** The owner selects the live-frozen `NB23-v4` App-side integration under `infra/nb23-v4/`, as found at `v0.1-arvan-100users-live` commit `4edadd3e784e1f9500dd9da8d4b6f6e40833cd13`, tree `ed2df0b52510e9ec58e50f86d73fcf8fde1077bf`. Future recall and knowledge-quality uplift goes to Codex-2 Track 4. Existing baseline regression, provenance, safety, authoritative release acceptance and operational controls remain acceptance requirements. The Git tree identifies the App-side integration. External engine assets and their authoritative release manifest still require separate verification.
+
+## SPEC-P3-14 — Owner Tailoring & Waiver
+
+Decision supplied in SPEC-P3-14 by امیر شهبازی آراللو (Primary Owner), dated 2026-11-27.
+
+### A. NB23-v4 baseline acceptance and Gate closure scope
+
+The owner accepts the frozen NB23-v4 baseline for Phase 3 planning and signs off the owner decision for P3M00. Use that baseline to reconcile P3M00 and all 16 category-A Gates. The owner approval removes the baseline-selection decision from the P3M01–P3M03 dependency chain. Technical closure of P3M00 still requires the authoritative release manifest, asset hashes and executable contract, locator and attribution witnesses. Record the downstream Gate outcomes against the evidence for each. Future recall and knowledge-quality uplift remains assigned to Codex-2 Track 4 under the prior waiver.
+
+### B. Target environment evidence
+
+Apply `DEFERRED_TO_V0.2_DEPLOY_WINDOW` to criteria that require the live Arvan target, including 011 recovery, target environment security baseline and target-stack storage durability. Execute these in the separately authorized `v0.2-arvan-100users-fast` deployment window alongside Qdrant Snapshot Reuse. They are outside the coding-rail closure criteria and remain required for the next deployment disposition.
+
+### C. Post-pilot organizational evidence
+
+Apply `OWNER_WAIVED_TO_POST_PILOT` to the formal architecture approval ceremony, end-to-end organizational tracing and alert delivery, dependency-cycle review, organizational privacy assessment and incident-runbook approval until after the pilot / Phase 4. The waiver leaves baseline functional, security and privacy behavior requirements in effect. Production stays `NO-GO`, Phase 4 stays `LOCKED`, and the frozen pilot and #143 requirements remain in force.
