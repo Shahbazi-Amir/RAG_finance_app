@@ -70,27 +70,30 @@ def test_cache_expiry_version_normalization_and_thread_exclusion():
 
 
 def test_quota_replay_persistence_exemption_and_tehran_midnight():
+    from apps.api.private_staging_asgi import quota_policy
+
     def send(i):
         return {"requested_conversation_id": None, "client_message_id": str(i),
                 "idempotency_key": "fixture"}
     now = [datetime(2026, 11, 26, 20, 29, 59, tzinfo=timezone.utc).timestamp()]
     vip = account_key("vip@example.invalid")
-    policy = lambda: (20, {vip: None})
+    policy = lambda: quota_policy({"user_daily_limit_overrides": {"vip@example.invalid": None}})
     with TemporaryDirectory() as folder:
         quota = DailyQuota(Path(folder), policy, clock=lambda: now[0])
-        for i in range(20):
+        for i in range(100):
             quota.reserve("owner", (), send(i))
             quota.reserve("vip-owner", (vip,), send(i))
         quota.reserve("owner", (), send(0))
-        quota.reserve("vip-owner", (vip,), send(20))
+        quota.reserve("vip-owner", (vip,), send(100))
         assert quota.read("vip-owner", (vip,)) == {"limit": None, "remaining": None}
         quota = DailyQuota(Path(folder), policy, clock=lambda: now[0])
         with pytest.raises(QuotaExceeded) as denied:
-            quota.reserve("owner", (), send(20))
-        assert denied.value.quota == {"limit": 20, "remaining": 0}
-        assert quota.read("other", ())["remaining"] == 20
+            quota.reserve("owner", (), send(100))
+        assert denied.value.quota == {"limit": 100, "remaining": 0}
+        assert quota.read("other", ())["remaining"] == 100
         now[0] += 1
-        assert quota.read("owner", ())["remaining"] == 20
+        assert quota.read("owner", ())["remaining"] == 100
+        assert quota_policy({"default_daily_limit": 20}) == (20, {})
         assert quota.path.stat().st_mode & 0o777 == 0o600
 
 
@@ -111,7 +114,7 @@ def test_live_api_exhaustion_response_is_429_without_retry(monkeypatch):
     from apps.api import product_session_api as api
 
     monkeypatch.setenv("API_RUNNER_EXECUTION_MODE", "LIVE_DISPATCH")
-    quota = {"limit": 20, "remaining": 0}
+    quota = {"limit": 100, "remaining": 0}
     send = Mock(side_effect=QuotaExceeded(quota))
     monkeypatch.setattr(api, "_run_arvan_send", send)
     payload = {"kind": "send_message_request", "contract_version": "product.v1",

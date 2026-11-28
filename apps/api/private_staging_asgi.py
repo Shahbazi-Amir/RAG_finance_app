@@ -86,7 +86,7 @@ class PrivateASGIConfig:
 def quota_policy(document):
     from src.phase3.rag_runtime.arvan_turn_policy import account_key
 
-    default = document.get("default_daily_limit", 20)
+    default = document.get("default_daily_limit", 100)
     overrides = document.get("user_daily_limit_overrides", {})
     if (type(default) is not int or not 1 <= default <= 100000 or not isinstance(overrides, dict)
             or len(overrides) > 1000):
