@@ -219,3 +219,60 @@ def test_live_dispatch_signals_timeout_completion_once(tmp_path):
         assert service.completions == {}
     finally:
         service.close()
+
+
+@pytest.mark.parametrize("question", [
+    "تو چه نوع هوش مصنوعی هستی و در چه زمینه‌هایی می‌تونی کمک کنی؟",
+    "چه نوع سوالی بپرسم که جواب بدی؟",
+    "دیگه در چه حوزه‌هایی می‌تونم سوال بپرسم؟",
+])
+def test_conversational_help_stays_local(question):
+    from src.phase3.rag_runtime.arvan_live_dispatch import conversational_reply
+
+    assert "بودجه‌بندی" in conversational_reply(question)
+    assert conversational_reply(question + " و وام چیست؟") is None
+
+
+def test_live_projection_trims_only_display_padding():
+    from src.phase3.rag_runtime.dispatch_claim_bridge import DispatchClaimDenied
+
+    citation = {"quote": " شاهد دقیق ", "chunk_id": "fixture"}
+    padded = {**ANSWER, "claims": [{"text": " " + "ا" * 2000 + "\n", "citation": citation}]}
+    result = public_result(padded)
+    assert result["claims"] == [{"text": "ا" * 2000, **citation}]
+    assert public_result({**padded, "issues": ["RETURNED_MODEL_REVIEW"]})["state"] == "REVIEW_REQUIRED"
+    with pytest.raises(DispatchClaimDenied):
+        public_result({**padded, "claims": [{"text": " ", "citation": citation}]})
+
+
+def test_attempt_telemetry_survives_reopen_without_payload(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry
+
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock(return_value=ANSWER), LiveAnswerStore(tmp_path))
+    service.telemetry = AttemptTelemetry(tmp_path)
+    service._exchange = Mock(side_effect=lambda request, timeout: {
+        "attempt_id": request["attempt_id"], "source": {"question": request["question"]}})
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    try:
+        service.record_busy("fixture-admission")
+        assert service.slots.acquire(blocking=False)
+        service.enqueue(permit, binding, "پرسش خصوصی آزمایشی", "message")
+        service.retrieval.shutdown(wait=True)
+        service.generation.shutdown(wait=True)
+        reopened = AttemptTelemetry(tmp_path)
+        with closing(sqlite3.connect(reopened.path)) as db:
+            timings = db.execute(
+                "SELECT outcome,queue_ms,retrieval_ms,generation_ms,contract_gate_ms,save_ms "
+                "FROM telemetry WHERE correlation=?", (binding.attempt_id,)).fetchone()
+            assert timings[0] == "ANSWER"
+            assert all(type(ms) is int and ms >= 0 for ms in timings[1:])
+            assert db.execute("SELECT kind,outcome FROM telemetry WHERE correlation=?",
+                              ("fixture-admission",)).fetchone() == ("admission", "ENGINE_BUSY")
+        assert "پرسش خصوصی آزمایشی".encode() not in reopened.path.read_bytes()
+    finally:
+        service.close()

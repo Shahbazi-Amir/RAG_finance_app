@@ -849,6 +849,7 @@ def _run_arvan_send(request, raw_body, payload):
             nonlocal admitted, binding, message_id, turns
             admitted = service.slots.acquire(blocking=False)
             if not admitted:
+                service.record_busy(ctx["request_id"])
                 raise history.ApiFailure(503, "ENGINE_BUSY", "technical")
             conn, owner = ctx["conn"], ctx["owner"]
             receipt = history.send_t1(

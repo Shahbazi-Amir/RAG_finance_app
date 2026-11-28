@@ -1,8 +1,9 @@
 """Single-process, bounded staging dispatch with durable owner-scoped answers."""
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing
+from contextlib import closing, contextmanager
 import hashlib
 import json
+import logging
 import os
 import re
 from pathlib import Path
@@ -18,6 +19,8 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
 )
 
+from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry
+from src.phase3.rag_runtime.result_contract_gate import staging_display_text
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
@@ -35,8 +38,12 @@ def conversational_reply(question):
     thanks = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
     intro = (r"(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی)|خودت رو معرفی کن|"
              r"چه کمکی می تونی بکنی|چه کمکی می توانی بکنی|چه کمکی می کنی|چه کاری می تونی انجام بدی)")
-    if not re.fullmatch(rf"(?:{greeting}|{smalltalk}|{thanks}|{intro})(?: (?:{greeting}|{smalltalk}|{thanks}|{intro}))*",
-                        words):
+    help_request = (
+        r"(?:(?:تو |شما )?چه نوع هوش مصنوعی هستی و در چه زمینه هایی می تونی کمک کنی|"
+        r"چه نوع سوالی بپرسم که جواب بدی|(?:دیگه )?در چه حوزه هایی می تونم سوال بپرسم)"
+    )
+    social = rf"(?:{greeting}|{smalltalk}|{thanks}|{intro})"
+    if not re.fullmatch(rf"(?:{social}(?: {social})*|{help_request})", words):
         return None
     if re.fullmatch(thanks, words):
         lead = "خواهش می‌کنم، خوشحالم که تونستم کمک کنم."
@@ -99,6 +106,8 @@ class ArvanLiveDispatch:
         self.generate = generate
         self.store = store
         self.rewrite = rewrite
+        self.telemetry = None
+        self.attempt_ids = {}
         self.cache = None
         self.quota = None
         self.slots = BoundedSemaphore(4)
@@ -165,6 +174,7 @@ class ArvanLiveDispatch:
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes()).hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
+        service.telemetry = AttemptTelemetry(state)
         return service
 
     def _exchange(self, payload, timeout):
@@ -178,6 +188,35 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         return json.loads(response)
 
+    def _observe(self, action, *args, **kwargs):
+        if self.telemetry is not None:
+            try:
+                getattr(self.telemetry, action)(*args, **kwargs)
+            except sqlite3.Error:
+                logging.getLogger(__name__).warning("ARVAN_TELEMETRY_WRITE_FAILED")
+
+    def record_busy(self, request_id):
+        # Admission denied before T1/T2 has a server request ID but no attempt ID.
+        self._observe("start", request_id, kind="admission")
+        self._observe("finish", request_id, "ENGINE_BUSY")
+
+    @contextmanager
+    def _measure(self, binding, stage):
+        started = monotonic()
+        try:
+            yield
+        finally:
+            self._observe("timing", binding.attempt_id, stage, monotonic() - started)
+
+    def _submit(self, executor, target, key, binding, *args):
+        queued = monotonic()
+
+        def run():
+            self._observe("timing", binding.attempt_id, "queue_ms", monotonic() - queued)
+            target(key, binding, *args)
+
+        executor.submit(run)
+
     def enqueue(self, permit, binding, question, message_id=None, turns=(), *, on_complete=None):
         if (not isinstance(permit, CommittedDispatchPermit)
                 or binding.attempt_id != permit.binding.engine_request_id
@@ -190,20 +229,24 @@ class ArvanLiveDispatch:
             if self.closed or key in self.results:
                 raise DispatchClaimDenied()
             self.results[key] = (None, self._result("PENDING"))
+            self.attempt_ids[key] = binding.attempt_id
             if on_complete is not None:
                 self.completions[key] = on_complete
+        self._observe("start", binding.attempt_id)
         try:
             reply = conversational_reply(question)
             if reply and self.store is not None:
                 result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply}
                 try:
-                    self.store.save(binding, message_id, result, {
-                        "cache_hit": False, "contextualized": False})
+                    with self._measure(binding, "save_ms"):
+                        self.store.save(binding, message_id, result, {
+                            "cache_hit": False, "contextualized": False})
                 except sqlite3.Error:
-                    result = self._result("UNKNOWN")
-                self._finish(key, result)
+                    self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                else:
+                    self._finish(key, result)
             elif turns:
-                self.generation.submit(self._contextualize, key, binding, message_id, question, turns)
+                self._submit(self.generation, self._contextualize, key, binding, message_id, question, turns)
             else:
                 self._schedule_retrieval(key, binding, message_id, question, ())
         except Exception:
@@ -213,7 +256,8 @@ class ArvanLiveDispatch:
 
     def _contextualize(self, key, binding, message_id, question, turns):
         try:
-            query = self.rewrite(question, turns)
+            with self._measure(binding, "rewrite_ms"):
+                query = self.rewrite(question, turns)
             if (not self._shared_query(question, ()) and
                     normalized_query(query) == normalized_query(question)):
                 raise DispatchClaimDenied()
@@ -239,37 +283,52 @@ class ArvanLiveDispatch:
             except sqlite3.Error:
                 cached = None
             if cached is not None:
-                result = public_result(cached)
+                result = self._project(binding, cached)
+                if result["state"] != "READY":
+                    self._finish(key, result)
+                    return
                 try:
-                    self.store.save(binding, message_id, result, {
-                        **cached, "cache_hit": True, "contextualized": False})
+                    with self._measure(binding, "save_ms"):
+                        self.store.save(binding, message_id, result, {
+                            **cached, "cache_hit": True, "contextualized": False})
                 except sqlite3.Error:
-                    result = self._result("UNKNOWN")
-                self._finish(key, result)
+                    self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                else:
+                    self._finish(key, result)
                 return
-        self.retrieval.submit(self._retrieve, key, binding, message_id, question, turns, share)
+        self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
 
     def _retrieve(self, key, binding, message_id, question, turns, share):
         attempt_id = binding.attempt_id
         try:
-            reply = self._exchange({"attempt_id": attempt_id, "question": question}, 120)
+            with self._measure(binding, "retrieval_ms"):
+                reply = self._exchange({"attempt_id": attempt_id, "question": question}, 120)
             if (reply["attempt_id"] != attempt_id
                     or reply["source"]["question"] != question.strip()):
                 raise DispatchClaimDenied()
-            self.generation.submit(self._generate, key, binding, message_id, reply["source"], turns, share)
+            self._submit(self.generation, self._generate, key, binding, message_id, reply["source"], turns, share)
         except TimeoutError:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
         except Exception:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_EXECUTION_ERROR")
 
+    def _project(self, binding, producer):
+        with self._measure(binding, "contract_gate_ms"):
+            try:
+                return public_result(producer)
+            except (DispatchClaimDenied, KeyError, TypeError):
+                return self._result("REVIEW_REQUIRED")
+
     def _generate(self, key, binding, message_id, source, turns, share):
         try:
-            producer = (self.generate(source, binding.attempt_id, turns) if turns
-                        else self.generate(source, binding.attempt_id))
-            result = public_result(producer)
+            with self._measure(binding, "generation_ms"):
+                producer = (self.generate(source, binding.attempt_id, turns) if turns
+                            else self.generate(source, binding.attempt_id))
+            result = self._project(binding, producer)
             if self.store and result["state"] == "READY":
-                self.store.save(binding, message_id, result, {
-                    **producer, "cache_hit": False, "contextualized": bool(turns)})
+                with self._measure(binding, "save_ms"):
+                    self.store.save(binding, message_id, result, {
+                        **producer, "cache_hit": False, "contextualized": bool(turns)})
                 if self.cache and share:
                     try:
                         self.cache.save(source["question"], producer, contextual=False)
@@ -277,6 +336,9 @@ class ArvanLiveDispatch:
                         pass  # a cache write cannot hide an already durable answer
         except TimeoutError:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
+            return
+        except sqlite3.Error:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
             return
         except Exception:
             result = self._result("UNKNOWN")
@@ -305,6 +367,7 @@ class ArvanLiveDispatch:
     def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True):
         with self.lock:
             completion = self.completions.pop(key, None)
+            attempt_id = self.attempt_ids.pop(key, None)
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:
                     oldest = next((k for k, (deadline, _) in self.results.items()
@@ -315,6 +378,10 @@ class ArvanLiveDispatch:
                 self.results[key] = (now + TTL_SECONDS, result)
                 self._schedule_expiry(now)
         try:
+            if attempt_id is not None:
+                outcome = ("CONTRACT_GATE_HELD" if result["state"] == "REVIEW_REQUIRED"
+                           else result["outcome"] or reason)
+                self._observe("finish", attempt_id, outcome)
             if completion is not None:
                 completion(result, reason)
         finally:
@@ -361,9 +428,13 @@ def public_result(result):
     safe = []
     for claim in claims:
         citation = claim["citation"]
-        text, quote, chunk = claim["text"], citation["quote"], citation["chunk_id"]
-        if not all(isinstance(value, str) and 0 < len(value) <= limit
-                   for value, limit in ((text, 2000), (quote, 2000), (chunk, 256))):
+        try:
+            text = staging_display_text(claim["text"])
+        except ValueError:
+            raise DispatchClaimDenied() from None
+        quote, chunk = citation["quote"], citation["chunk_id"]
+        if not all(isinstance(value, str) and value.strip() and len(value) <= limit
+                   for value, limit in ((quote, 2000), (chunk, 256))):
             raise DispatchClaimDenied()
         safe.append({"text": text, "quote": quote, "chunk_id": chunk})
     return {"state": "READY", "outcome": outcome, "claims": safe}

@@ -190,3 +190,13 @@ def validate_no_dispatch_context_ready(
         "dispatch_performed": False,
         "live_verified": False,
     }
+
+
+def staging_display_text(text):
+    """Trim presentation padding after producer checks, leaving evidence untouched."""
+    if not isinstance(text, str):
+        raise ValueError("invalid display claim")
+    text = text.strip()
+    if not 1 <= len(text) <= 2000:
+        raise ValueError("invalid display claim")
+    return text

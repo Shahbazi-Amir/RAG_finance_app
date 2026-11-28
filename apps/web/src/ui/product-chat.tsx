@@ -540,7 +540,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
         });
         setDrafts(all=>({...all,[selected]:all[selected]||question}));
         if(e.reason==='quota'&&e.dailyQuota)setQuota(e.dailyQuota);
-        setError(e.reason==='quota'?failureLabel(e):'صف پردازش پر است. برای ارسال دوباره کمی صبر کنید.');
+        setError(failureLabel(e));
         return;
       }
       setAttempts(all=>{const prev=all[record.client_message_id];return prev?
@@ -683,7 +683,11 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
                 answers.has(m.id)?<AnswerPanel answer={answers.get(m.id)!}/>:
                 <p role="status" className="history-note">پاسخ فاقد شاهد معتبر است؛ محتوای آن نمایش داده نمی‌شود.</p>}
             </article>
-            {liveAnswer?<LiveAnswer result={liveAnswer}/>:liveMode&&attempt&&<LiveProgress attempt={attempt}/>}
+            {m.role==='user'&&liveMode&&(liveAnswer?<LiveAnswer result={liveAnswer}/>:
+              attempt?<LiveProgress attempt={attempt}/>:
+              <article className="history-answer">
+                <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
+              </article>)}
           </Fragment>;
         })}
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>

@@ -228,3 +228,8 @@ test('429 uses the trusted quota body and localized exhaustion message',async()=
   });
  });
 });
+
+test('busy errors have a specific localized retry message',()=>{
+ assert.equal(failureLabel(new HistoryFailure(503,'busy')),
+  'سامانه در حال حاضر شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.');
+});
