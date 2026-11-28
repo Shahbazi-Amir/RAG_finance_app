@@ -86,9 +86,39 @@ step 'Checking and building staged Web release'
     done
 ) || fail 'offline Web install, lint, typecheck or build'
 
+render_worker_unit() {
+    # Keep the private mount owned by the non-root container user across the
+    # root launcher and readiness control commands. Do not let RuntimeDirectory
+    # reconcile a manually delegated directory back to the launcher identity.
+    awk '
+        /^RuntimeDirectory=rag-arvan-worker$/ { directory++; next }
+        /^RuntimeDirectoryMode=0700$/ { mode++; next }
+        /^ExecStartPre=\/usr\/bin\/chown rag-arvan-api:rag-arvan-api \/run\/rag-arvan-worker$/ {
+            owner++
+            print "ExecStartPre=/usr/bin/install -d -m 0700 -o rag-arvan-api -g rag-arvan-api /run/rag-arvan-worker"
+            next
+        }
+        { print }
+        END { if (directory != 1 || mode != 1 || owner != 1) exit 1 }
+    ' "$1"
+}
+
 step 'Installing systemd units'
 for unit in "${units[@]}"; do
-    install -m 0644 "$infra/systemd/$unit.service" "/etc/systemd/system/$unit.service"
+    source="$infra/systemd/$unit.service"
+    destination="/etc/systemd/system/$unit.service"
+    if [[ $unit == rag-arvan-worker ]]; then
+        worker_unit=$(render_worker_unit "$source") || fail 'worker unit layout'
+        rendered_unit=$(mktemp)
+        if ! printf '%s\n' "$worker_unit" > "$rendered_unit" ||
+           ! install -m 0644 "$rendered_unit" "$destination"; then
+            rm -f -- "$rendered_unit"
+            fail 'installing worker unit'
+        fi
+        rm -f -- "$rendered_unit"
+    else
+        install -m 0644 "$source" "$destination"
+    fi
 done
 systemctl daemon-reload
 

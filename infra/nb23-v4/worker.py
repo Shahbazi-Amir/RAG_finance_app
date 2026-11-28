@@ -133,6 +133,13 @@ def main():
     signal.signal(signal.SIGTERM, terminate)
     try:
         run(parser.parse_args())
+    except PermissionError as exc:
+        frame = exc.__traceback__
+        while frame.tb_next is not None:
+            frame = frame.tb_next
+        emit(event="failed", error_type="PermissionError", errno=exc.errno,
+             source=Path(frame.tb_frame.f_code.co_filename).name, line=frame.tb_lineno)
+        return 1
     except Exception as exc:
         emit(event="failed", error_type=type(exc).__name__)
         return 1
