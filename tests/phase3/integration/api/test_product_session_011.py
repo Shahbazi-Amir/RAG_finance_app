@@ -421,6 +421,35 @@ class RealProductSession011(unittest.TestCase):
                 (a["owner_id"], attempt["id"])
             ).fetchone()["n"]
             self.assertEqual(answers, 0)
+        # Exercise the live terminal-write boundary with actual restricted
+        # PostgreSQL and valid sessions for both owners.
+        from types import SimpleNamespace
+        from apps.api.product_session_api import _record_arvan_error
+        from repository import NotFound
+
+        def session_proof(pending):
+            return SimpleNamespace(session_ref=pending["session_verifier"],
+                                   owner_id=pending["owner_id"], epoch=pending["epoch"],
+                                   generation=pending["generation"])
+
+        a_proof, b_proof = session_proof(a), session_proof(b)
+        with self.assertRaises(NotFound):
+            _record_arvan_error(b_proof, attempt["id"], "attempt_unknown", "LIVE_TIMEOUT")
+        self.assertTrue(_record_arvan_error(a_proof, attempt["id"], "attempt_unknown", "LIVE_TIMEOUT"))
+        status = signed_get(a, status_path, query)
+        self.assertEqual(status.json()["status"], "attempt_unknown")
+        self.assertIsNone(status.json()["answer"])
+        with psycopg.connect(os.environ["DB_APP_DSN"], autocommit=True,
+                             row_factory=dict_row) as c, c.transaction():
+            history_api.scoped(c, a["owner_id"])
+            self.assertEqual(c.execute(
+                "SELECT error_code FROM history_l1.execution_attempts WHERE id=%s",
+                (attempt["id"],)
+            ).fetchone()["error_code"], "LIVE_TIMEOUT")
+        self.assertTrue(_record_arvan_error(a_proof, attempt["id"], "failed", "LIVE_REVIEW_REQUIRED"))
+        status = signed_get(a, status_path, query)
+        self.assertEqual(status.json()["status"], "failed")
+        self.assertIsNone(status.json()["answer"])
         operation_id = str(uuid.uuid4())
         raw = json.dumps({"operation_id": operation_id},
                          separators=(",", ":")).encode("ascii")
@@ -428,6 +457,7 @@ class RealProductSession011(unittest.TestCase):
             "POST", REVOKE, self.signed(a, "POST", REVOKE, raw)[0],
             body=raw)
         self.assertEqual(revocation.status_code, 200, revocation.text)
+        self.assertFalse(_record_arvan_error(a_proof, attempt["id"], "failed", "LIVE_REVIEW_REQUIRED"))
         self.assertEqual(signed_get(a, path).status_code, 401)
         self.assertEqual(signed_get(a, status_path, query).status_code, 401)
         # Independent B remains admitted; A is not made readable by B.

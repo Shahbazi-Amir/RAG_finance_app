@@ -65,7 +65,7 @@ class LiveAnswerStore:
         metadata = {key: producer[key] for key in
                     ("model", "usage", "semantic_support", "locator_openability")
                     if key in producer}
-        metadata.update({key: producer[key] for key in ("cache_hit", "contextualized")
+        metadata.update({key: producer[key] for key in ("cache_hit", "contextualized", "failure_code")
                          if key in producer})
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?)",
@@ -106,6 +106,7 @@ class ArvanLiveDispatch:
         self.generation = ThreadPoolExecutor(max_workers=2)
         self.lock = Lock()
         self.results = {}
+        self.completions = {}
         self.expiry = None
         self.closed = False
 
@@ -177,7 +178,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         return json.loads(response)
 
-    def enqueue(self, permit, binding, question, message_id=None, turns=()):
+    def enqueue(self, permit, binding, question, message_id=None, turns=(), *, on_complete=None):
         if (not isinstance(permit, CommittedDispatchPermit)
                 or binding.attempt_id != permit.binding.engine_request_id
                 or binding.attempt_request_id != permit.binding.product_request_id
@@ -189,6 +190,8 @@ class ArvanLiveDispatch:
             if self.closed or key in self.results:
                 raise DispatchClaimDenied()
             self.results[key] = (None, self._result("PENDING"))
+            if on_complete is not None:
+                self.completions[key] = on_complete
         try:
             reply = conversational_reply(question)
             if reply and self.store is not None:
@@ -203,9 +206,9 @@ class ArvanLiveDispatch:
                 self.generation.submit(self._contextualize, key, binding, message_id, question, turns)
             else:
                 self._schedule_retrieval(key, binding, message_id, question, ())
-        except RuntimeError:
+        except Exception:
             # Queue ownership stays with the sender until submit succeeds.
-            self._finish(key, self._result("UNKNOWN"), release=False)
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR", release=False)
             raise DispatchClaimDenied() from None
 
     def _contextualize(self, key, binding, message_id, question, turns):
@@ -215,8 +218,10 @@ class ArvanLiveDispatch:
                     normalized_query(query) == normalized_query(question)):
                 raise DispatchClaimDenied()
             self._schedule_retrieval(key, binding, message_id, query, turns)
+        except TimeoutError:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
         except Exception:
-            self._finish(key, self._result("UNKNOWN"))
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_EXECUTION_ERROR")
 
     @staticmethod
     def _shared_query(query, turns):
@@ -252,8 +257,10 @@ class ArvanLiveDispatch:
                     or reply["source"]["question"] != question.strip()):
                 raise DispatchClaimDenied()
             self.generation.submit(self._generate, key, binding, message_id, reply["source"], turns, share)
+        except TimeoutError:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
         except Exception:
-            self._finish(key, self._result("UNKNOWN"))
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_EXECUTION_ERROR")
 
     def _generate(self, key, binding, message_id, source, turns, share):
         try:
@@ -268,6 +275,9 @@ class ArvanLiveDispatch:
                         self.cache.save(source["question"], producer, contextual=False)
                     except sqlite3.Error:
                         pass  # a cache write cannot hide an already durable answer
+        except TimeoutError:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
+            return
         except Exception:
             result = self._result("UNKNOWN")
         self._finish(key, result)
@@ -292,8 +302,9 @@ class ArvanLiveDispatch:
                             if deadline is None or deadline > now}
             self._schedule_expiry(now)
 
-    def _finish(self, key, result, *, release=True):
+    def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True):
         with self.lock:
+            completion = self.completions.pop(key, None)
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:
                     oldest = next((k for k, (deadline, _) in self.results.items()
@@ -303,8 +314,12 @@ class ArvanLiveDispatch:
                 now = monotonic()
                 self.results[key] = (now + TTL_SECONDS, result)
                 self._schedule_expiry(now)
-        if release:
-            self.slots.release()
+        try:
+            if completion is not None:
+                completion(result, reason)
+        finally:
+            if release:
+                self.slots.release()
 
     def history(self, owner, conversation, messages):
         if not self.store:

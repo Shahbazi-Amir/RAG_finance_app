@@ -7,6 +7,7 @@ trusted mTLS, signed session admission and explicit producer startup.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import sqlite3
@@ -819,10 +820,23 @@ def _recent_arvan_turns(conn, service, owner, conversation):
                  for row in reversed(rows))
 
 
+def _record_arvan_error(proof, attempt_id, state, reason):
+    # A background continuation must re-admit the exact signed session.
+    # Never use a caller-selected owner or bypass RLS for asynchronous writes.
+    with _conn("history") as conn, conn.transaction():
+        if not auth_session.admit_session_fenced(
+            conn, proof.session_ref, proof.owner_id, proof.epoch, proof.generation,
+        ):
+            return False
+        mark_attempt(conn, proof.owner_id, attempt_id, state, reason)
+        return True
+
+
 def _run_arvan_send(request, raw_body, payload):
     service = _arvan_service()
     if service is None or not 1 <= len(payload["question"].strip()) <= 2000:
         raise DispatchClaimDenied()
+    proof = None
     admitted = False
     queued = False
     binding = None
@@ -830,6 +844,7 @@ def _run_arvan_send(request, raw_body, payload):
     turns = ()
 
     def committed_operation():
+        nonlocal proof
         def reserve(ctx):
             nonlocal admitted, binding, message_id, turns
             admitted = service.slots.acquire(blocking=False)
@@ -855,12 +870,33 @@ def _run_arvan_send(request, raw_body, payload):
             if service.quota is not None:
                 service.quota.reserve(owner, ctx["account_keys"], payload)
             return receipt, permit
-        _, value = _signed_history(request, raw_body, _SEND_PATH, reserve)
+        proof, value = _signed_history(request, raw_body, _SEND_PATH, reserve)
         return value
+
+    def record_result(result, reason):
+        if result["state"] == "READY":
+            # Staging text has no verified Product provenance. Preserve the
+            # current staging SQLite projection rather than creating a T3.
+            return
+        reviewed = result["state"] == "REVIEW_REQUIRED"
+        reason = "LIVE_REVIEW_REQUIRED" if reviewed else reason
+        try:
+            if not _record_arvan_error(
+                proof, binding.attempt_id, "failed" if reviewed else "attempt_unknown", reason
+            ):
+                return
+        except (psycopg.Error, history.Conflict, history.NotFound, RuntimeError):
+            logging.getLogger(__name__).warning("ARVAN_ATTEMPT_STATUS_WRITE_DENIED")
+            return
+        try:
+            service.store.save(binding, message_id, result, {"failure_code": reason})
+        except (sqlite3.Error, AttributeError):
+            # PG status remains durable when the staging result store is down.
+            logging.getLogger(__name__).warning("ARVAN_TERMINAL_RESULT_WRITE_DENIED")
 
     def enqueue(permit, question):
         nonlocal queued
-        service.enqueue(permit, binding, question, message_id, turns)
+        service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result)
         queued = True
 
     try:
@@ -884,7 +920,7 @@ def session_arvan_live_result(request: Request):
             session_transaction=True)
         if doc["owner_user_id"] != ctx["owner"]:
             raise TrustRejected()
-        if doc["attempt_id"] is None or doc["status"] != "attempt_pending":
+        if doc["attempt_id"] is None or doc["status"] not in {"attempt_pending", "attempt_unknown", "failed"}:
             raise history.NotFound()
         result = service.read(_invited_binding_from_status(ctx, doc), doc["message_id"])
         return JSONResponse({

@@ -199,3 +199,23 @@ def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache():
             service._exchange.assert_not_called()
         finally:
             service.close()
+
+
+def test_live_dispatch_signals_timeout_completion_once(tmp_path):
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock(), LiveAnswerStore(tmp_path))
+    service._exchange = Mock(side_effect=TimeoutError)
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    callback = Mock()
+    try:
+        assert service.slots.acquire(blocking=False)
+        service.enqueue(permit, binding, "پرسش مالی", "message", on_complete=callback)
+        service.retrieval.shutdown(wait=True)
+        callback.assert_called_once_with(
+            {"state": "UNKNOWN", "outcome": None, "claims": []}, "LIVE_TIMEOUT")
+        service.generate.assert_not_called()
+        assert service.completions == {}
+    finally:
+        service.close()

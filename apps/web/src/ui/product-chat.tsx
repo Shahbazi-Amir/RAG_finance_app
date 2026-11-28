@@ -294,7 +294,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
       }
       const resultPhase=status.status==='answer_committed'&&!isVerifiedLiveAnswer(status.answer)
         ?'invalid_answer':status.status;
-      const live=liveMode&&status.attemptId&&status.status==='attempt_pending'
+      const live=liveMode&&status.attemptId&&['attempt_pending','attempt_unknown','failed'].includes(status.status)
         ?await recoverLiveResult(statusCorrelators(record),status.attemptId,status.attemptTraceId)
         :undefined;
       let technical:EngineStatus|null=null;
