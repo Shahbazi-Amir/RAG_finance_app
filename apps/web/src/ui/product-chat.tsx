@@ -90,6 +90,8 @@ function AnswerPanel({answer}:{answer:Answer}){
 }
 
 function LiveAnswer({result}:{result:StagingLiveResult}){
+  if(result.state==='REVIEW_REQUIRED')return <p role="status" className="history-answer">پاسخ برای بررسی نگه داشته شد.</p>;
+  if(result.state==='UNKNOWN')return <p role="status" className="history-answer">پاسخ در دسترس نیست.</p>;
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'?<p className="history-message-text">{result.reply}</p>:
       result.outcome==='NO_ANSWER'?<p>شواهد برای پاسخ کافی نبود.</p>:<>

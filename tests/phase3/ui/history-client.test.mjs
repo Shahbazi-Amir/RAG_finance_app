@@ -75,6 +75,21 @@ test('durable staging answers may only attach to visible user questions',async()
  await reject(()=>messages(page.conversation_id,2),{...page,staging_live_answers:{
   [question.message_id]:{state:'PENDING',outcome:null,claims:[]}}});
 });
+test('history HTTP 200 keeps user messages with persisted terminal failure states',async()=>{
+ const page=answeredPage();
+ const question=page.items.find(item=>item.role==='user');
+ for(const state of ['REVIEW_REQUIRED','UNKNOWN']){
+  const result={state,outcome:null,claims:[]};
+  const body={...page,staging_live_answers:{[question.message_id]:result}};
+  await withFetch(async()=>reply(body),async()=>{
+   const detail=await messages(page.conversation_id,2);
+   assert.equal(detail.items[0].id,question.message_id);
+   assert.deepEqual(detail.liveAnswers[question.message_id],result);
+  });
+  await reject(()=>messages(page.conversation_id,2),{...body,staging_live_answers:{
+   [question.message_id]:{...result,claims:[{text:'unverified'}]}}});
+ }
+});
 test('wire IDs original null, contract version and replay scope',()=>{
  const first=newSend('پرسش اول',null),second=newSend('پرسش دوم','conv_1');
  assert.ok(conformsToProductV1(first,'send_message_request'));

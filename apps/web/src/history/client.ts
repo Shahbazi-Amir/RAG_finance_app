@@ -223,7 +223,7 @@ export async function messages(conversationId:string,limit=2,cursor:string|null=
   if(staging_live_answers!==undefined){
     for(const [id,value] of Object.entries(object(staging_live_answers))){
       const result=liveResult(value);
-      if(!visibleQuestions.has(id)||result.state!=='READY')invalid();
+      if(!visibleQuestions.has(id)||result.state==='PENDING')invalid();
       liveAnswers[id]=result;
     }
   }

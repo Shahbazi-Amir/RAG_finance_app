@@ -23,12 +23,18 @@ let writes = 0;
 try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
+  await page.route('**/api/product-capabilities', route=>route.fulfill({json:{
+    kind:'ui_runtime_capabilities',contract_version:'ui.runtime_capabilities.v2',
+    send_mode:'LIVE_DISPATCH',engine_available:true,generation_available:true
+  }}));
   await page.route('**/api/history/**', async route => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (req.method() !== 'GET') {
       writes++;
       await route.fulfill({status: 503});
+    } else if(path.endsWith('/daily-quota')){
+      await route.fulfill({json:{limit:100,remaining:99}});
     } else if (path.endsWith('/conversations')) {
       if (availability === 'offline') return route.fulfill({status: 503});
       if (availability === 'revoked') return route.fulfill({status: 401});
@@ -46,6 +52,9 @@ try {
       doc.items = [{...fixture('valid_user_message'), conversation_id: id,
         text: 'پیام ' + titles[ids.indexOf(id)] + ' ABC-123'}];
       doc.answers = [];
+      doc.staging_live_answers = {[doc.items[0].message_id]:{
+        state:id===ids[0]?'REVIEW_REQUIRED':'UNKNOWN',outcome:null,claims:[]
+      }};
       Object.assign(doc.page, {limit: 30, has_more: false, next_cursor: null});
       await route.fulfill({json: doc});
     }
@@ -56,6 +65,11 @@ try {
   const first = nav.getByRole('button', {name: titles[0]});
   const second = nav.getByRole('button', {name: titles[1]});
   await first.waitFor();
+  await log.getByText('پاسخ برای بررسی نگه داشته شد.').waitFor();
+  assert.equal(await page.getByTestId('history-owner-revalidation-required').count(),0);
+  const composer=page.getByTestId('history-question');
+  const send=page.getByRole('button',{name:'ارسال پرسش'});
+  assert.equal(await composer.isEnabled(),true);
   assert.equal(await page.locator('html').getAttribute('lang'), 'fa');
   assert.equal(await page.locator('html').getAttribute('dir'), 'rtl');
   await page.keyboard.press('Tab');
@@ -67,6 +81,9 @@ try {
   await log.getByText(/پیام گفت‌وگوی دوم/).waitFor();
   assert.equal(await second.getAttribute('aria-current'), 'page');
   assert.equal(await page.getByRole('button', {name:'ارسال پرسش'}).isDisabled(), true);
+  await composer.fill('پرسش آمادهٔ ارسال');
+  assert.equal(await send.isEnabled(),true);
+  await composer.fill('');
   const contrast = await second.evaluate(el => {
     const rgb = value => value.match(/[\d.]+/g).slice(0, 3).map(n => Number(n) / 255);
     const luminance = color => rgb(color).map(n => n <= 0.04045 ? n / 12.92 :
