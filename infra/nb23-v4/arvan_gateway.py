@@ -9,31 +9,54 @@ def metadata_issues(doc, message, usage, profile):
     if returned != expected and not arvan_flash:
         issues.append("RETURNED_MODEL_REVIEW")
 
+    if not isinstance(usage, dict):
+        return issues + ["REASONING_USAGE_INVALID"]
     details = usage.get("completion_tokens_details", {})
     if not isinstance(details, dict):
-        return issues + ["REASONING_MISSING_OR_NONZERO"]
+        return issues + ["REASONING_USAGE_INVALID"]
     reported = [container["reasoning_tokens"] for container in (details, usage)
                 if "reasoning_tokens" in container]
     omission_allowed = arvan_flash and profile.get("thinking") == {"type": "disabled"}
-    if (any(type(value) is not int or value != 0 for value in reported)
-            or not (reported or omission_allowed)
-            or (omission_allowed and any(
-                message.get(key) not in (None, "")
-                for key in ("reasoning", "reasoning_content", "reasoning_details")))):
-        issues.append("REASONING_MISSING_OR_NONZERO")
+    if any(type(value) is not int or value < 0 for value in reported):
+        issues.append("REASONING_COUNT_INVALID")
+    elif any(value != 0 for value in reported):
+        issues.append("REASONING_TOKENS_NONZERO")
+    elif not (reported or omission_allowed):
+        issues.append("REASONING_COUNT_MISSING")
+    if any(message.get(key) not in (None, "")
+           for key in ("reasoning", "reasoning_content", "reasoning_details")):
+        issues.append("REASONING_CONTENT_PRESENT")
     return issues
+
+
+def generate_with_reasoning_retry(generate, reasoning_codes):
+    """Retry only a reasoning-policy rejection, never publish the rejected result."""
+    from time import monotonic
+
+    start = monotonic()
+    result = generate(180, False)
+    issues = result.get("issues")
+    remaining = 240 - (monotonic() - start)
+    if isinstance(issues, list) and issues and all(
+            isinstance(issue, str) and issue in reasoning_codes for issue in issues
+    ) and remaining >= 15:
+        # Keep all producer and public projection checks on the second result.
+        return generate(min(180, remaining), True)
+    return result
+
 
 def overlay_generation(source):
     """Apply only to the verified upstream text and require exact patch anchors."""
     replacements = {
         "def generate(root, outputs, source, request_id):":
-            "def generate(root, outputs, source, request_id, *, diagnostic_root, gateway_settings, turns=()):",
+            "def generate(root, outputs, source, request_id, *, diagnostic_root, gateway_settings, turns=(), provider_timeout=180, reasoning_retry=False):",
         '(root / ".env").read_text(encoding="utf-8-sig")':
             'gateway_settings.read_text(encoding="utf-8-sig")',
         'wrapper[1] + question + wrapper[3] + context + wrapper[5]':
             'wrapper[1] + question + wrapper[3] + context + (thread_guidance(turns) if turns else "") + wrapper[5]',
         'system["content"] + "\\n\\n" + rule':
-            'system["content"] + "\\n\\n" + rule + advisory_style()',
+            'system["content"] + "\\n\\n" + rule + advisory_style(reasoning_retry=reasoning_retry)',
+        'timeout=180)': 'timeout=provider_timeout)',
         'outputs.glob("C028_one_diagnostic_*/C028.summary.*.json")':
             'diagnostic_root.glob("C028_one_diagnostic_*/C028.summary.*.json")',
         '    issues = []\n    if doc.get("model") != profile["model"]:\n'
@@ -145,7 +168,11 @@ def multipart_rewrite_guidance():
     )
 
 
-def advisory_style():
+def advisory_style(*, reasoning_retry=False):
+    retry_directive = (
+        "\nفقط شیء JSON نهایی را مطابق قرارداد برگردان. تحلیل، زنجیرهٔ استدلال یا متن بیرون JSON تولید نکن."
+        if reasoning_retry else ""
+    )
     return (
         "\nبا لحنی گرم، همدلانه و روشن، مستقیم با مخاطب فارسی‌زبان صحبت کن. "
         "ادعاهای کوتاه را به ترتیب طبیعی بنویس تا کنار هم یک پاسخ پیوسته بسازند. "
@@ -158,4 +185,5 @@ def advisory_style():
         "تنها اگر منابع پشتیبانی می‌کنند، یک گام عملی پیشنهاد بده. "
         "توصیهٔ شخصی، وعدهٔ سود، مثال عددی یا واقعیتی خارج از نقل‌قول منابع اضافه نکن. "
         "برای گرم‌تر شدن لحن، متن نقل‌قول و قالب JSON را تغییر نده."
+        + retry_directive
     )

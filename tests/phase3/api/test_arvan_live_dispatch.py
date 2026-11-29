@@ -7,7 +7,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from src.phase3.rag_runtime.arvan_live_dispatch import ArvanLiveDispatch, LiveAnswerStore, public_result
@@ -18,14 +18,17 @@ from src.phase3.rag_runtime.staging_preflight import AttemptBinding
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
-    from arvan_gateway import advisory_style, metadata_issues, multipart_rewrite_guidance, overlay_generation
+    from arvan_gateway import (advisory_style, generate_with_reasoning_retry, metadata_issues,
+                               multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
 
 PROFILE = {"model": "DeepSeek-V4-Flash", "thinking": {"type": "disabled"}}
 ALIAS = {"model": "deepseek/deepseek-v4-flash"}
-REASONING = "REASONING_MISSING_OR_NONZERO"
+from src.phase3.rag_runtime.attempt_telemetry import REASONING_REVIEW_REASONS
+
+REASONING = "REASONING_COUNT_MISSING"
 
 
 class ArvanGatewayTests(unittest.TestCase):
@@ -46,13 +49,44 @@ class ArvanGatewayTests(unittest.TestCase):
                          ["RETURNED_MODEL_REVIEW", REASONING])
 
     def test_explicit_bad_reasoning_is_held(self):
-        for usage in ({"reasoning_tokens": None}, {"reasoning_tokens": False},
-                      {"reasoning_tokens": 1}, {"completion_tokens_details": None},
-                      {"completion_tokens_details": {"reasoning_tokens": 0}, "reasoning_tokens": 1}):
+        for usage, reason in (
+            ({"reasoning_tokens": None}, "REASONING_COUNT_INVALID"),
+            ({"reasoning_tokens": False}, "REASONING_COUNT_INVALID"),
+            ({"reasoning_tokens": 1}, "REASONING_TOKENS_NONZERO"),
+            ({"completion_tokens_details": None}, "REASONING_USAGE_INVALID"),
+            ({"completion_tokens_details": {"reasoning_tokens": 0}, "reasoning_tokens": 1},
+             "REASONING_TOKENS_NONZERO"),
+        ):
             with self.subTest(usage=usage):
-                self.assertEqual(metadata_issues(ALIAS, {}, usage, PROFILE), [REASONING])
+                self.assertEqual(metadata_issues(ALIAS, {}, usage, PROFILE), [reason])
         self.assertEqual(metadata_issues(
-            ALIAS, {"reasoning_content": "unexpected"}, {}, PROFILE), [REASONING])
+            ALIAS, {"reasoning_content": "unexpected"}, {}, PROFILE),
+            ["REASONING_CONTENT_PRESENT"])
+
+    def test_reasoning_retry_accepts_only_a_fresh_validated_result(self):
+        answer = {"outcome": "ANSWER", "issues": [], "claims": [
+            {"text": "پاسخ", "citation": {"chunk_id": "c1", "quote": "شاهد"}}]}
+        for reason in REASONING_REVIEW_REASONS:
+            with self.subTest(reason=reason):
+                rejected = {**answer, "issues": [reason]}
+                self.assertEqual(public_result(rejected)["state"], "REVIEW_REQUIRED")
+                call = Mock(side_effect=[rejected, answer])
+                with patch("time.monotonic", side_effect=[0, 100]):
+                    result = generate_with_reasoning_retry(call, REASONING_REVIEW_REASONS)
+                self.assertEqual([args.args for args in call.call_args_list],
+                                 [(180, False), (140, True)])
+                self.assertEqual(public_result(result)["state"], "READY")
+
+    def test_retry_does_not_accept_bad_citations_or_retry_unrelated_rejections(self):
+        rejected = {"outcome": "ANSWER", "issues": ["REASONING_CONTENT_PRESENT"]}
+        evidence_failure = {"outcome": "ANSWER", "issues": ["QUOTE_NOT_VERIFIED"]}
+        call = Mock(side_effect=[rejected, evidence_failure])
+        self.assertEqual(public_result(generate_with_reasoning_retry(
+            call, REASONING_REVIEW_REASONS))["state"], "REVIEW_REQUIRED")
+        self.assertEqual(call.call_count, 2)
+        call = Mock(return_value=evidence_failure)
+        self.assertIs(generate_with_reasoning_retry(call, REASONING_REVIEW_REASONS), evidence_failure)
+        call.assert_called_once_with(180, False)
 
     def test_multipart_guidance_preserves_parts_and_rejects_invented_evidence(self):
         rewrite = multipart_rewrite_guidance()

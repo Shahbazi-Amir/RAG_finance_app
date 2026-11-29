@@ -20,7 +20,7 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
 )
 
-from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry
+from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry, REASONING_REVIEW_REASONS
 from src.phase3.rag_runtime.result_contract_gate import staging_display_text
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 
@@ -149,7 +149,8 @@ class ArvanLiveDispatch:
         infra = Path(__file__).resolve().parents[3] / "infra/nb23-v4"
         sys.path.insert(0, str(infra))
         try:
-            from arvan_gateway import advisory_style, contextualizer, metadata_issues, overlay_generation, thread_guidance
+            from arvan_gateway import (advisory_style, contextualizer, generate_with_reasoning_retry,
+                                       metadata_issues, overlay_generation, thread_guidance)
             from worker import ENGINE_SHA
         finally:
             sys.path.remove(str(infra))
@@ -161,10 +162,13 @@ class ArvanLiveDispatch:
         exec(compile(overlay_generation(source.decode()), str(engine_file), "exec"), namespace)
 
         def generate(source, attempt_id, turns=()):
-            with TemporaryDirectory(dir=scratch) as outputs:
-                return namespace["generate"](
-                    root, Path(outputs), source, attempt_id,
-                    diagnostic_root=diagnostic_root, gateway_settings=gateway_settings, turns=turns)
+            def call(timeout, retry):
+                with TemporaryDirectory(dir=scratch) as outputs:
+                    return namespace["generate"](
+                        root, Path(outputs), source, attempt_id, turns=turns,
+                        diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
+                        provider_timeout=timeout, reasoning_retry=retry)
+            return generate_with_reasoning_retry(call, REASONING_REVIEW_REASONS)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -350,7 +354,7 @@ class ArvanLiveDispatch:
                 result = public_result(producer)
                 if result["state"] != "REVIEW_REQUIRED":
                     return result, None
-                for reason in ("RETURNED_MODEL_REVIEW", "REASONING_MISSING_OR_NONZERO"):
+                for reason in ("RETURNED_MODEL_REVIEW", *REASONING_REVIEW_REASONS, "REASONING_MISSING_OR_NONZERO"):
                     if reason in producer["issues"]:
                         return result, reason
                 return result, "PRODUCER_EVIDENCE_OR_FORMAT"
