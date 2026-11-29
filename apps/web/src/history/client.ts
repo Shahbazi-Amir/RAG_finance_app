@@ -138,6 +138,7 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown):Prom
   let response:Response;
   try{
     response=await fetch('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
+      signal:AbortSignal.timeout(240_000),
       headers:payload===undefined?undefined:{'Content-Type':'application/json'},
       body:payload===undefined?undefined:JSON.stringify(payload)});
   }catch{throw new HistoryFailure(0,'unknown');}

@@ -18,7 +18,7 @@ from src.phase3.rag_runtime.staging_preflight import AttemptBinding
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
-    from arvan_gateway import metadata_issues, overlay_generation
+    from arvan_gateway import advisory_style, metadata_issues, multipart_rewrite_guidance, overlay_generation
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
@@ -54,6 +54,17 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(metadata_issues(
             ALIAS, {"reasoning_content": "unexpected"}, {}, PROFILE), [REASONING])
 
+    def test_multipart_guidance_preserves_parts_and_rejects_invented_evidence(self):
+        rewrite = multipart_rewrite_guidance()
+        self.assertIn("هر بخش، مقایسه و قید لازم را حفظ کن", rewrite)
+        self.assertIn("هیچ بخش مستقلی را حذف", rewrite)
+        generate = advisory_style()
+        self.assertIn("ترتیب اصلی شماره‌گذاری", generate)
+        self.assertIn("برای این بخش شواهد کافی ندارم", generate)
+        self.assertIn("ادعا یا استناد نساز", generate)
+        self.assertIn("NO_ANSWER", generate)
+        self.assertIn("تطابق دقیق نقل‌قول‌ها", generate)
+
     def test_overlay_applies_to_actual_pin_when_bundle_is_available(self):
         file = ROOT / "artifacts/nb23-v4-bundle/engine.py"
         if not file.is_file():
@@ -68,6 +79,54 @@ class ArvanGatewayTests(unittest.TestCase):
 
 
 class ArvanQueueTests(unittest.TestCase):
+    def test_four_owners_receive_results_through_one_retrieval_worker(self):
+        release = Event()
+        reached = []
+        service = ArvanLiveDispatch(Path("/unused"), lambda *_: {
+            "outcome": "ANSWER", "issues": [], "claims": [
+                {"text": "پاسخ", "citation": {"chunk_id": "c1", "quote": "شاهد"}}]})
+        bindings = [
+            InvitedBinding(f"owner-{i}", "3" * 64, 0, 1, None, "conversation",
+                           f"client-{i}", "key12345", f"{i:032x}", "b" * 32, "c" * 32)
+            for i in range(4)
+        ]
+
+        def retrieve(req, timeout):
+            self.assertEqual(timeout, 240)
+            self.assertTrue(release.wait(5))
+            reached.append(req["attempt_id"])
+            return {"attempt_id": req["attempt_id"], "source": {"question": req["question"]}}
+
+        try:
+            with patch.object(service, "_exchange", side_effect=retrieve):
+                for binding in bindings:
+                    owner = binding.owner_user_id
+                    self.assertTrue(service.reserve_slot(owner))
+                    self.assertFalse(service.reserve_slot(owner))
+                    permit = CommittedDispatchPermit(owner, AttemptBinding(
+                        binding.attempt_id, binding.attempt_request_id,
+                        binding.attempt_trace_id), uuid4())
+                    service.enqueue(permit, binding, "پرسش مالی")
+                self.assertFalse(service.reserve_slot("fifth"))
+                release.set()
+                service.retrieval.shutdown(wait=True)
+                service.generation.shutdown(wait=True)
+            self.assertEqual(reached, [binding.attempt_id for binding in bindings])
+            self.assertTrue(all(service.read(binding)["outcome"] == "ANSWER"
+                                for binding in bindings))
+        finally:
+            release.set()
+            service.close()
+
+    def test_queue_and_ingress_allow_measured_four_user_wait(self):
+        from src.phase3.rag_runtime.arvan_live_dispatch import QUEUE_WAIT_SECONDS
+        self.assertGreaterEqual(QUEUE_WAIT_SECONDS, 3 * 32 + 32)
+        self.assertLessEqual(QUEUE_WAIT_SECONDS, 180)
+        ingress = (ROOT / "infra/arvan-staging/templates/ragfinance.ir.conf").read_text()
+        self.assertIn("proxy_read_timeout 240s;", ingress)
+        self.assertIn("proxy_send_timeout 240s;", ingress)
+
+
     def test_generation_does_not_block_retrieval_and_results_are_session_bound(self):
         generation_entered = Event()
         release_generation = Event()

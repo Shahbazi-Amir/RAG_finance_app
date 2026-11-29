@@ -114,7 +114,7 @@ export async function productRequest(
       req?.destroy();res?.destroy();
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
-    const timer=setTimeout(()=>settle(),12000);
+    const timer=setTimeout(()=>settle(),240_000);
     try{
       req=httpsRequest({hostname:c.endpoint.hostname,port:c.endpoint.port,
         method,path:rawPath+query,ca:c.ca,cert:c.cert,key:c.key,

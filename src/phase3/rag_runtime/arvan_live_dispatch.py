@@ -27,7 +27,8 @@ from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_q
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
 TTL_SECONDS = 900
-QUEUE_WAIT_SECONDS = 30
+QUEUE_WAIT_SECONDS = 180
+WORKER_RESPONSE_TIMEOUT_SECONDS = 240
 BUSY_RETRY_SECONDS = 5
 
 
@@ -332,7 +333,8 @@ class ArvanLiveDispatch:
         attempt_id = binding.attempt_id
         try:
             with self._measure(binding, "retrieval_ms"):
-                reply = self._exchange({"attempt_id": attempt_id, "question": question}, 120)
+                reply = self._exchange(
+                    {"attempt_id": attempt_id, "question": question}, WORKER_RESPONSE_TIMEOUT_SECONDS)
             if (reply["attempt_id"] != attempt_id
                     or reply["source"]["question"] != question.strip()):
                 raise DispatchClaimDenied()
