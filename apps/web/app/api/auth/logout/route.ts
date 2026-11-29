@@ -49,6 +49,7 @@ export async function POST(request:Request):Promise<Response>{
     await revokeAlias(handle);
     const response=redirectLocal('/login?reason=logged_out');
     appendCookie(response,SESSION,'',0);
+    appendCookie(response,INIT,'',0);
     for(const value of keycloakCookies)response.headers.append('Set-Cookie',value);
     return response;
   }catch{return new Response('Logout unavailable',{status:503,headers:noStore});}

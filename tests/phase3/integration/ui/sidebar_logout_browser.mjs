@@ -8,7 +8,7 @@ import {createServer as httpsServer} from 'node:https';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {activate, getActive, writePending} from '../../../../apps/web/src/auth/server/initial-store.ts';
-import {freshCookie, SESSION} from '../../../../apps/web/src/auth/server/initial-browser.ts';
+import {freshCookie, INIT, SESSION} from '../../../../apps/web/src/auth/server/initial-browser.ts';
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = new URL('../../../../', import.meta.url);
@@ -31,9 +31,20 @@ try {
     '-config', opensslConfig, '-subj', '/CN=127.0.0.1', '-extensions', 'extensions',
     '-days', '1', '-keyout', keyPath, '-out', certPath], {stdio:'ignore'});
   const [key, cert] = await Promise.all([readFile(keyPath), readFile(certPath)]);
+  const registry = JSON.parse(await readFile(new URL(
+    'packages/contracts/fixtures/product.v1.cases.json', root), 'utf8'));
+  const listFixture=structuredClone(registry.cases.find(entry =>
+    entry.case_id==='valid_paginated_conversations'&&entry.expected_valid).document);
+  listFixture.items=[];
+  Object.assign(listFixture.page,{limit:2,has_more:false,next_cursor:null});
   let revokeCalls = 0;
   const privatePort = await listen(httpsServer({key, cert, ca:cert,
     requestCert:true, rejectUnauthorized:true}, async (req, res) => {
+    if (req.method==='GET'&&req.url==='/v1/conversations?limit=2') {
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify(listFixture));
+      return;
+    }
     if (req.method !== 'POST' || req.url !== '/internal/auth/session/v1/revoke-one') {
       res.writeHead(503).end();
       return;
@@ -60,7 +71,7 @@ try {
   }));
   const origin = 'https://127.0.0.1:' + proxyPort;
   Object.assign(process.env, {
-    CI:'true', AUTH_CI_DEMO_MODE:'true', AUTH_CI_PUBLIC_ORIGIN:origin,
+    CI:'true', AUTH_CI_LOGIN_MODE:'true', AUTH_CI_DEMO_MODE:'true', AUTH_CI_PUBLIC_ORIGIN:origin,
     AUTH_CI_CSRF_SECRET:freshCookie(), AUTH_CI_PROXY_SECRET:proof,
     AUTH_CI_SHARED_STORE_DIR:scratch, AUTH_CI_ALIAS_AES_KEY:freshCookie(),
     AUTH_CI_IDP_AUTHORIZATION_ORIGIN:'http://127.0.0.1:9',
@@ -84,6 +95,19 @@ try {
   browser = await chromium.launch({
     executablePath:process.env.CHROMIUM_EXECUTABLE, headless:true,
   });
+  const stale=await browser.newContext({ignoreHTTPSErrors:true});
+  await stale.addCookies([{name:SESSION,value:freshCookie(),url:origin,secure:true,httpOnly:true}]);
+  const rejected=await stale.request.get(origin+'/api/history/conversations?limit=2');
+  assert.equal(rejected.status(),401);
+  assert.equal((await rejected.json()).error,'AUTH_REQUIRED');
+  const anonymousPage=await stale.newPage();
+  await anonymousPage.goto(origin+'/');
+  await anonymousPage.getByTestId('login-submit').waitFor();
+  assert.equal(new URL(anonymousPage.url()).pathname,'/login');
+  assert.equal(await anonymousPage.getByTestId('sidebar-logout').count(),0);
+  assert.ok((await stale.cookies(origin)).every(cookie=>cookie.name!==SESSION));
+  await stale.close();
+
   for (const mobile of [false, true]) {
     const handle = freshCookie();
     const receiptId = randomUUID();
@@ -100,6 +124,7 @@ try {
     const page = await context.newPage();
     await page.goto(origin + (mobile ? '/history' : '/'));
     if (mobile) await page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'}).click();
+    assert.equal((await context.request.get(origin+'/api/history/conversations?limit=2')).status(),200);
     const submit = page.getByTestId('sidebar-logout');
     await submit.waitFor();
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
@@ -115,6 +140,8 @@ try {
       submit.click(),
     ]);
     assert.equal(receipt.status(), 303);
+    assert.ok((await receipt.headerValues('set-cookie')).some(value=>
+      value.startsWith(INIT+'=;')&&value.includes('Max-Age=0')));
     for (const name of realmCookies) {
       assert.ok((await receipt.headerValues('set-cookie')).some(value =>
         value.startsWith(name + '=;') && value.includes('Path=' + realm + ';') &&

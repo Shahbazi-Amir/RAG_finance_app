@@ -1,4 +1,4 @@
-import {cookie,csrf,freshCookie,INIT,SESSION,secureBrowser,appendCookie,noStore} from '../../src/auth/initial/index.ts';
+import {cookie,csrf,freshCookie,INIT,SESSION,secureBrowser,appendCookie,noStore,redirectLocal} from '../../src/auth/initial/index.ts';
 import {stagingRequested,stagingProfile} from '../../src/auth/server/private-staging.ts';
 import {getActive,productRequest,revokeAlias} from '../../src/auth/initial/index.ts';
 import {loginSessionState} from '../../src/auth/server/initial-browser.ts';
@@ -44,6 +44,7 @@ export async function GET(request:Request):Promise<Response>{
         return new Response('Unavailable',{status:503,headers:noStore});
       }
     }
+    if(active&&stagingRequested())return redirectLocal('/');
     if(active){
       const label=stagingRequested()?'نشست دعوت‌شدهٔ معتبر':
         active.ownerId===process.env.AUTH_CI_DEMO_OWNER_A?'حساب نمایشی الف'

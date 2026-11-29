@@ -117,7 +117,7 @@ function LiveProgress({attempt}:{attempt:Attempt}){
 function sessionStore():Storage|null{
   try{return window.sessionStorage;}catch{return null;}
 }
-export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
+export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{logoutCsrf?:string;recoverExpiredSession?:boolean}){
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
   const [listState,setListState]=useState<'loading'|'ready'|'error'|'unauthorized'>('loading');
   const [selected,setSelected]=useState<string>('draft:new');
@@ -182,7 +182,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
       document.removeEventListener('visibilitychange',refresh);
     };
   },[]);
-  const invalidate=useCallback((e:unknown):boolean=>{
+  const invalidate=useCallback((e:unknown,confirmed=true):boolean=>{
     if(!(e instanceof HistoryFailure&&e.reason==='unauthorized'))return false;
     lost.current=true;
     ownerFence.current.invalidate();
@@ -193,9 +193,11 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
     privacyEpoch.current++;
     setAttempts({});setList({items:[],next:null,more:false});
     setThreads({});setSelected('draft:new');setDrafts({});
-    setListState('unauthorized');setQuota(null);setError('');setMobileOpen(false);setBusy(false);
+    setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
+    setQuota(null);setError('');setMobileOpen(false);setBusy(false);
+    if(recoverExpiredSession&&confirmed)window.location.replace('/login?reason=session_expired');
     return true;
-  },[]);
+  },[recoverExpiredSession]);
   const refreshQuota=useCallback(async()=>{
     if(!liveMode||lost.current)return;
     const epoch=privacyEpoch.current;
@@ -214,7 +216,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
   },[listState,liveMode,refreshQuota]);
   const matchOwner=useCallback((owner:string):boolean=>{
     if(ownerFence.current.observe(owner))return true;
-    invalidate(new HistoryFailure(401,'unauthorized'));
+    invalidate(new HistoryFailure(401,'unauthorized'),false);
     return false;
   },[invalidate]);
   const loadList=useCallback(async (append=false,cursor:string|null=null)=>{
@@ -235,7 +237,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
       // An invalid owner-bearing page cannot safely coexist with a prior
       // owner's visible messages, composer and checkpoint correlations.
       if(e instanceof HistoryFailure&&e.reason==='invalid'){
-        invalidate(new HistoryFailure(401,'unauthorized'));return;
+        invalidate(new HistoryFailure(401,'unauthorized'),false);return;
       }
       setList({items:[],next:null,more:false});
       // An unavailable owner revalidation cannot attest to the cached
@@ -271,7 +273,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
       if(invalidate(e)||lost.current)return;
       if(threadEpochs.current[id]!==epoch)return;
       if(e instanceof HistoryFailure&&e.reason==='invalid'){
-        invalidate(new HistoryFailure(401,'unauthorized'));return;
+        invalidate(new HistoryFailure(401,'unauthorized'),false);return;
       }
       setThreads(all=>{const next={...all};delete next[id];return next;});
       setError(failureLabel(e));
@@ -619,7 +621,7 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
         onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
       </div>
       <div className="history-sidebar-bottom">
-        {logoutCsrf?<form action="/api/auth/logout" method="post">
+        {logoutCsrf&&!(recoverExpiredSession&&listState==='unauthorized')?<form action="/api/auth/logout" method="post">
           <input type="hidden" name="csrf" value={logoutCsrf}/>
           <button type="submit" className="history-link" data-testid="sidebar-logout">خروج امن از حساب</button>
         </form>:<Link href="/login" className="history-link">حساب کاربری و خروج امن</Link>}
