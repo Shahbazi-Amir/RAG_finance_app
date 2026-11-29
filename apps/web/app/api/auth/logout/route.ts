@@ -1,4 +1,4 @@
-import {SESSION,cookie,csrf,mutationAllowed,noStore} from
+import {INIT,SESSION,cookie,csrf,mutationAllowed,noStore} from
   '../../../../src/auth/initial/index.ts';
 import {getActive,revokeAlias,appendCookie,redirectLocal} from '../../../../src/auth/initial/index.ts';
 import {productRequest} from '../../../../src/auth/initial/index.ts';
@@ -7,6 +7,14 @@ import {randomUUID} from 'node:crypto';
 import {stagingRequested,stagingProfile} from '../../../../src/auth/server/private-staging.ts';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
+async function expired(handle:string):Promise<Response>{
+  await revokeAlias(handle);
+  const response=redirectLocal('/login?reason=session_expired');
+  appendCookie(response,SESSION,'',0);
+  appendCookie(response,INIT,'',0);
+  for(const value of keycloakCookieExpiry())response.headers.append('Set-Cookie',value);
+  return response;
+}
 export async function POST(request:Request):Promise<Response>{
   const handle=cookie(request,SESSION);
   if(!handle)return new Response('Login required',{status:401,headers:noStore});
@@ -18,8 +26,8 @@ export async function POST(request:Request):Promise<Response>{
        !mutationAllowed(request,String(form.get('csrf')),csrf(handle)))
       return new Response('CSRF denied',{status:403,headers:noStore});
     const active=await getActive(handle);
-    if(!active)return new Response('Login required',
-      {status:401,headers:noStore});
+    if(!active)return stagingRequested()?await expired(handle):
+      new Response('Login required',{status:401,headers:noStore});
     // This demo calls real API #50 with the SAME trusted Product Session
     // (not the opaque browser handle). Never claim Logout for 401/503/unknown.
     if(stagingRequested())stagingProfile();
@@ -28,6 +36,7 @@ export async function POST(request:Request):Promise<Response>{
     const keycloakCookies=keycloakCookieExpiry();
     const operationId=randomUUID();
     const result=await productRequest('revoke',active,'',operationId);
+    if(result.status===401&&stagingRequested())return await expired(handle);
     if(result.status!==200)return new Response('تأیید ابطال دریافت نشد؛ نتیجهٔ خروج نامعلوم است.',
       {status:503,headers:{...noStore,'Content-Type':'text/plain; charset=utf-8'}});
     let receipt:unknown;

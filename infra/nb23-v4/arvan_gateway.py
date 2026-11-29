@@ -74,8 +74,24 @@ def finalize_generation(result, usage):
     return result
 
 
+RETRYABLE_ANSWER_ISSUES = frozenset({
+    "OUTPUT_NOT_VALID_JSON", "OUTPUT_SCHEMA_INVALID", "NO_ANSWER_HAS_CLAIMS",
+    "INVALID_OUTCOME_OR_MISSING_CLAIM_CITATIONS", "CITATION_FIELDS_MISSING_OR_INVALID",
+    "TEXT_MISSING", "SOURCE_OUT_OF_RANGE", "QUOTE_MISSING", "QUOTE_NOT_IN_REFERENCED_CHUNK",
+})
+
+
+def producer_issue_category(issue):
+    from re import fullmatch
+    if not isinstance(issue, str):
+        return None
+    claim = fullmatch(r"CLAIM_[0-9]{1,3}:([A-Z_]+)", issue)
+    code = claim[1] if claim else issue
+    return code if code in RETRYABLE_ANSWER_ISSUES else None
+
+
 def generate_with_reasoning_retry(generate, reasoning_codes):
-    """Retry only a reasoning-policy rejection, never publish the rejected result."""
+    """Retry one correctable producer rejection with the same evidence and gates."""
     from time import monotonic
 
     start = monotonic()
@@ -83,7 +99,8 @@ def generate_with_reasoning_retry(generate, reasoning_codes):
     issues = result.get("issues")
     remaining = 240 - (monotonic() - start)
     if isinstance(issues, list) and issues and all(
-            isinstance(issue, str) and issue in reasoning_codes for issue in issues
+            isinstance(issue, str) and (issue in reasoning_codes or producer_issue_category(issue))
+            for issue in issues
     ) and remaining >= 15:
         # Keep all producer and public projection checks on the second result.
         return generate(min(PROVIDER_TIMEOUT_SECONDS, remaining), True)
@@ -228,7 +245,7 @@ def multipart_rewrite_guidance():
 
 def advisory_style(*, reasoning_retry=False):
     retry_directive = (
-        "\nفقط شیء JSON نهایی را مطابق قرارداد برگردان. تحلیل، زنجیرهٔ استدلال یا متن بیرون JSON تولید نکن."
+        "\nفقط شیء JSON نهایی مطابق قرارداد را برگردان. برای هر ادعا شمارهٔ منبع درست و یک قطعهٔ پیوسته و عیناً کپی‌شده از همان منبع بده. نقل‌قول را ترجمه، کوتاه یا ترکیب نکن. ادعای بدون شاهد و متن بیرون JSON تولید نکن."
         if reasoning_retry else ""
     )
     return (

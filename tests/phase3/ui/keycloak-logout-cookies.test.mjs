@@ -24,3 +24,12 @@ test('logout accepts a configured realm path and rejects attribute injection', (
     delete process.env.AUTH_KEYCLOAK_REALM_COOKIE_PATH;
   }
 });
+
+
+test('stale Product sessions return to login while outages stay fail closed', async () => {
+  const {loginSessionState} = await import('../../../apps/web/src/auth/server/initial-browser.ts');
+  assert.equal(loginSessionState(401),'expired');
+  assert.equal(loginSessionState(200),'active');
+  for(const status of [403,404,429,503])
+    assert.equal(loginSessionState(status),'unavailable');
+});

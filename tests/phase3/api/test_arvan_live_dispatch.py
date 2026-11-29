@@ -19,7 +19,7 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (PROVIDER_TIMEOUT_SECONDS, advisory_style, finalize_generation,
-                               generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues,
+                               generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
                                multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
 finally:
@@ -96,6 +96,18 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
                          "REVIEW_REQUIRED")
         self.assertEqual(PROVIDER_TIMEOUT_SECONDS, 180)
+
+    def test_retry_for_bad_quote_revalidates_and_never_projects_initial_answer(self):
+        bad = {"outcome": "ANSWER", "issues": ["CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK"]}
+        good = {"outcome": "ANSWER", "issues": [], "claims": [
+            {"text": "پاسخ", "citation": {"chunk_id": "c1", "quote": "شاهد"}}]}
+        self.assertEqual(producer_issue_category(bad["issues"][0]), "QUOTE_NOT_IN_REFERENCED_CHUNK")
+        self.assertIsNone(producer_issue_category("CLAIM_1:UNTRUSTED_DETAIL"))
+        self.assertEqual(public_result(bad)["state"], "REVIEW_REQUIRED")
+        call = Mock(side_effect=[bad, good])
+        healed = generate_with_reasoning_retry(call, REASONING_REVIEW_REASONS)
+        self.assertEqual(call.call_count, 2)
+        self.assertEqual(public_result(healed)["state"], "READY")
 
     def test_reasoning_retry_accepts_only_a_fresh_validated_result(self):
         answer = {"outcome": "ANSWER", "issues": [], "claims": [

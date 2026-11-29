@@ -117,6 +117,7 @@ class ArvanLiveDispatch:
         self.quota = None
         self.slots = BoundedSemaphore(4)
         self.active_owners = set()
+        self.producer_issue_category = None
         self.retrieval = ThreadPoolExecutor(max_workers=1)
         self.generation = ThreadPoolExecutor(max_workers=2)
         self.lock = Lock()
@@ -151,7 +152,7 @@ class ArvanLiveDispatch:
         sys.path.insert(0, str(infra))
         try:
             from arvan_gateway import (advisory_style, contextualizer, generate_with_reasoning_retry,
-                                       metadata_issues, overlay_generation, thread_guidance)
+                                       metadata_issues, overlay_generation, producer_issue_category, thread_guidance)
             from worker import ENGINE_SHA
         finally:
             sys.path.remove(str(infra))
@@ -176,6 +177,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         service = cls(worker_socket, generate, LiveAnswerStore(state),
                       rewrite=contextualizer(diagnostic_root, gateway_settings))
+        service.producer_issue_category = producer_issue_category
         if service._exchange({"probe": True}, 5) != {"ready": True}:
             raise DispatchClaimDenied()
         worker_version = service._exchange({"version": True}, 5).get("fingerprint")
@@ -358,6 +360,11 @@ class ArvanLiveDispatch:
                 for reason in ("RETURNED_MODEL_REVIEW", *REASONING_REVIEW_REASONS, "REASONING_MISSING_OR_NONZERO"):
                     if reason in producer["issues"]:
                         return result, reason
+                if self.producer_issue_category is not None:
+                    for issue in producer["issues"]:
+                        category = self.producer_issue_category(issue)
+                        if category:
+                            return result, category
                 return result, "PRODUCER_EVIDENCE_OR_FORMAT"
             except (DispatchClaimDenied, KeyError, TypeError):
                 return self._result("REVIEW_REQUIRED"), "INVALID_PROJECTION"

@@ -72,3 +72,9 @@ export function redirectLocal(path:string):Response{
   const target=new URL(path,publicOrigin());
   return new Response(null,{status:303,headers:{...noStore,Location:target.toString()}});
 }
+
+export function loginSessionState(productStatus:number):'active'|'expired'|'unavailable'{
+  if(productStatus===200)return 'active';
+  if(productStatus===401)return 'expired';
+  return 'unavailable';
+}

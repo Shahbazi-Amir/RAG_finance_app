@@ -1,6 +1,8 @@
 import {cookie,csrf,freshCookie,INIT,SESSION,secureBrowser,appendCookie,noStore} from '../../src/auth/initial/index.ts';
 import {stagingRequested,stagingProfile} from '../../src/auth/server/private-staging.ts';
-import {getActive} from '../../src/auth/initial/index.ts';
+import {getActive,productRequest,revokeAlias} from '../../src/auth/initial/index.ts';
+import {loginSessionState} from '../../src/auth/server/initial-browser.ts';
+import {keycloakCookieExpiry} from '../api/auth/logout/keycloak-cookies.ts';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 function html(content:string){
@@ -31,7 +33,17 @@ export async function GET(request:Request):Promise<Response>{
   if(!secureBrowser(request))return new Response('Unavailable',{status:503,headers:noStore});
   try{
     const current=cookie(request,SESSION);
-    const active=current?await getActive(current):null;
+    let active=current?await getActive(current):null;
+    if(active&&stagingRequested()){
+      // The BFF alias can outlive an expired or revoked Product session.
+      const state=loginSessionState((await productRequest('daily-quota',active,'')).status);
+      if(state==='expired'){
+        await revokeAlias(current!);
+        active=null;
+      }else if(state==='unavailable'){
+        return new Response('Unavailable',{status:503,headers:noStore});
+      }
+    }
     if(active){
       const label=stagingRequested()?'نشست دعوت‌شدهٔ معتبر':
         active.ownerId===process.env.AUTH_CI_DEMO_OWNER_A?'حساب نمایشی الف'
@@ -61,6 +73,8 @@ export async function GET(request:Request):Promise<Response>{
     const reason=new URL(request.url).searchParams.get('reason');
     const result=reason==='logged_out'
       ?'<p class="success" data-testid="logout-success">خروج با ابطال تأییدشدهٔ نشست انجام شد.</p>'
+      :reason==='session_expired'
+      ?'<p class="error">نشست شما پایان یافته است؛ دوباره وارد شوید.</p>'
       :reason==='auth_failed'
       ?'<p class="error" data-testid="login-error">درخواست ورود معتبر نبود؛ دوباره تلاش کنید.</p>':'';
     const accountText=stagingRequested()?
@@ -73,6 +87,9 @@ export async function GET(request:Request):Promise<Response>{
       '<button type="submit" data-testid="login-submit">ورود</button></form>');
     const response=new Response(text,{headers:{...noStore,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':formPolicy}});
+    appendCookie(response,SESSION,'',0);
+    if(stagingRequested())for(const value of keycloakCookieExpiry())
+      response.headers.append('Set-Cookie',value);
     appendCookie(response,INIT,init,180);
     return response;
   }catch{
