@@ -22,7 +22,9 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
 from src.phase3.rag_runtime.attempt_telemetry import (
     AttemptTelemetry, REASONING_REVIEW_REASONS, generation_failure,
 )
-from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup, staging_display_text
+from src.phase3.rag_runtime.result_contract_gate import (
+    exact_citation_span, has_reasoning_markup, overlay_citation_match, staging_display_text,
+)
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
@@ -161,9 +163,20 @@ class ArvanLiveDispatch:
         source = engine_file.read_bytes()
         if hashlib.sha256(source).hexdigest() != ENGINE_SHA:
             raise DispatchClaimDenied()
+        def citation_advisory(*, reasoning_retry=False):
+            instructions = advisory_style(reasoning_retry=reasoning_retry)
+            if reasoning_retry:
+                instructions += (
+                    "\nشمارهٔ قطعه را دوباره با محل نقل‌قول تطبیق بده. برای هر ادعا، یک عبارت کوتاه "
+                    "و پیوسته از همان قطعه عیناً کپی کن. اگر قطعه شاهد ندارد، ادعا را حذف کن."
+                )
+            return instructions
+
         namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": metadata_issues,
-                     "thread_guidance": thread_guidance, "advisory_style": advisory_style}
-        exec(compile(overlay_generation(source.decode()), str(engine_file), "exec"), namespace)
+                     "thread_guidance": thread_guidance, "advisory_style": citation_advisory,
+                     "exact_citation_span": exact_citation_span}
+        generation_source = overlay_citation_match(overlay_generation(source.decode()))
+        exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
         def generate(source, attempt_id, turns=()):
             def call(timeout, retry):
@@ -187,7 +200,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 b"|grounded-cache-v2").hexdigest()
+                                 b"|grounded-cache-v3").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

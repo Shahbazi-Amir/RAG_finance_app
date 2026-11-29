@@ -11,6 +11,7 @@ from unittest.mock import Mock, patch
 from uuid import uuid4
 
 from src.phase3.rag_runtime.arvan_live_dispatch import ArvanLiveDispatch, LiveAnswerStore, PROVIDER_RESPONSE_ISSUES, public_result
+from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
 from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
 from src.phase3.rag_runtime.staging_preflight import AttemptBinding
@@ -30,6 +31,36 @@ ALIAS = {"model": "deepseek/deepseek-v4-flash"}
 from src.phase3.rag_runtime.attempt_telemetry import REASONING_REVIEW_REASONS
 
 REASONING = "REASONING_COUNT_MISSING"
+
+
+class PersianQuoteTests(unittest.TestCase):
+    def test_returns_verbatim_selected_chunk_span_after_typographic_match(self):
+        original = "سواد مالي، پول را بودجه‌ بندی می‌کند."
+        chunk = "پیشوند: «" + original + "» پسوند"
+        offset, quote = exact_citation_span(chunk, "سواد مالی, پول را بودجه\nبندی می‌کند.")
+        self.assertEqual(quote, original)
+        self.assertEqual(chunk[offset:offset + len(quote)], original)
+        literal = 'دربارهٔ «كار» و درآمد'
+        self.assertEqual(exact_citation_span(literal, 'دربارهٔ "کار" و درآمد'), (0, literal))
+
+    def test_rejects_fabrication_and_preserves_chunk_boundary(self):
+        selected = "سواد مالی یعنی دانش و مهارت."
+        for quote in ("سواد مالی یعنی ثروت.", "نقل‌قول از قطعه دیگر",
+                      "سواد مالی مهارت", "؟"):
+            with self.subTest(quote=quote):
+                self.assertEqual(exact_citation_span(selected, quote), (-1, quote))
+
+    def test_overlay_keeps_original_rejection_branch(self):
+        source = (
+            "                offset = source_text.find(quote)\n"
+            "                if offset < 0:\n"
+            "                    issues.append(f'CLAIM_{index}:QUOTE_NOT_IN_REFERENCED_CHUNK')\n"
+        )
+        overlay = overlay_citation_match(source)
+        self.assertIn("offset, quote = exact_citation_span(source_text, quote)", overlay)
+        self.assertTrue(overlay.endswith(source.split("\n", 1)[1]))
+        with self.assertRaisesRegex(ValueError, "ANCHOR_MISMATCH"):
+            overlay_citation_match(source * 2)
 
 
 class ArvanGatewayTests(unittest.TestCase):

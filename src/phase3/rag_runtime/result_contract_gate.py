@@ -213,3 +213,49 @@ def staging_display_text(text):
     if not 1 <= len(text) <= 2000:
         raise ValueError("invalid display claim")
     return text
+
+
+_PERSIAN_QUOTE_VARIANTS = str.maketrans({
+    "ي": "ی", "ى": "ی", "ك": "ک",
+    "،": ",", "؛": ";", "؟": "?",
+    "«": '"', "»": '"', "“": '"', "”": '"', "‘": "'", "’": "'",
+})
+
+
+def _quote_form(text):
+    """Fold only typographic variants, retaining exact source span indexes."""
+    folded, spans = [], []
+    for i, char in enumerate(text):
+        if char.isspace() or char == "\u200c":
+            if folded and folded[-1] == " ":
+                spans[-1] = spans[-1][0], i + 1
+                continue
+            char = " "
+        folded.append(char.translate(_PERSIAN_QUOTE_VARIANTS))
+        spans.append((i, i + 1))
+    return "".join(folded), spans
+
+
+def exact_citation_span(source_text, quote):
+    """Return an exact substring of the selected chunk or preserve rejection."""
+    offset = source_text.find(quote)
+    if offset >= 0:
+        return offset, quote
+    needle, _ = _quote_form(quote)
+    needle = needle.strip(" ")
+    if not needle or not any(char.isalnum() for char in needle):
+        return -1, quote
+    haystack, spans = _quote_form(source_text)
+    offset = haystack.find(needle)
+    if offset < 0:
+        return -1, quote
+    start = spans[offset][0]
+    end = spans[offset + len(needle) - 1][1]
+    return start, source_text[start:end]
+
+
+def overlay_citation_match(source):
+    anchor = "                offset = source_text.find(quote)\n"
+    if source.count(anchor) != 1:
+        raise ValueError("ARVAN_CITATION_OVERLAY_ANCHOR_MISMATCH")
+    return source.replace(anchor, "                offset, quote = exact_citation_span(source_text, quote)\n", 1)
