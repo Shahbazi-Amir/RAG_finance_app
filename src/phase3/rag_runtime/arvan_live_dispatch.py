@@ -22,8 +22,10 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
 from src.phase3.rag_runtime.attempt_telemetry import (
     AttemptTelemetry, REASONING_REVIEW_REASONS, generation_failure,
 )
-from src.phase3.rag_runtime.result_contract_gate import staging_display_text
+from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup, staging_display_text
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
+
+PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
@@ -170,7 +172,7 @@ class ArvanLiveDispatch:
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
                         provider_timeout=timeout, reasoning_retry=retry)
-            return generate_with_reasoning_retry(call, REASONING_REVIEW_REASONS)
+            return generate_with_reasoning_retry(call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES))
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -184,7 +186,8 @@ class ArvanLiveDispatch:
         if not isinstance(worker_version, str) or not re.fullmatch(r"[0-9a-f]{64}", worker_version):
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
-                                 (infra / "arvan_gateway.py").read_bytes()).hexdigest()
+                                 (infra / "arvan_gateway.py").read_bytes() +
+                                 b"|grounded-cache-v2").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -321,19 +324,17 @@ class ArvanLiveDispatch:
             except sqlite3.Error:
                 cached = None
             if cached is not None:
-                result, review_reason = self._project(binding, cached)
-                if result["state"] != "READY":
-                    self._finish(key, result, review_reason=review_reason)
+                result, _ = self._project(binding, cached)
+                if result["state"] == "READY" and result["outcome"] == "ANSWER":
+                    try:
+                        with self._measure(binding, "save_ms"):
+                            self.store.save(binding, message_id, result, {
+                                **cached, "cache_hit": True, "contextualized": False})
+                    except sqlite3.Error:
+                        self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                    else:
+                        self._finish(key, result)
                     return
-                try:
-                    with self._measure(binding, "save_ms"):
-                        self.store.save(binding, message_id, result, {
-                            **cached, "cache_hit": True, "contextualized": False})
-                except sqlite3.Error:
-                    self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
-                else:
-                    self._finish(key, result)
-                return
         self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
 
     def _retrieve(self, key, binding, message_id, question, turns, share):
@@ -357,7 +358,8 @@ class ArvanLiveDispatch:
                 result = public_result(producer)
                 if result["state"] != "REVIEW_REQUIRED":
                     return result, None
-                for reason in ("RETURNED_MODEL_REVIEW", *REASONING_REVIEW_REASONS, "REASONING_MISSING_OR_NONZERO"):
+                for reason in ("RETURNED_MODEL_REVIEW", *REASONING_REVIEW_REASONS,
+                               *PROVIDER_RESPONSE_ISSUES, "REASONING_MISSING_OR_NONZERO"):
                     if reason in producer["issues"]:
                         return result, reason
                 if self.producer_issue_category is not None:
@@ -474,9 +476,13 @@ class ArvanLiveDispatch:
 
 def public_result(result):
     """Project producer-checked quotes only. Keep raw provider data private."""
+    if not isinstance(result, dict) or not isinstance(result.get("issues"), list):
+        raise DispatchClaimDenied()
     if result["issues"]:
         return ArvanLiveDispatch._result("REVIEW_REQUIRED")
     outcome, claims = result["outcome"], result["claims"]
+    if not isinstance(claims, list):
+        raise DispatchClaimDenied()
     if outcome == "NO_ANSWER" and not claims:
         return {"state": "READY", "outcome": outcome, "claims": []}
     if outcome != "ANSWER" or not 1 <= len(claims) <= 5:
@@ -491,6 +497,8 @@ def public_result(result):
         quote, chunk = citation["quote"], citation["chunk_id"]
         if not all(isinstance(value, str) and value.strip() and len(value) <= limit
                    for value, limit in ((quote, 2000), (chunk, 256))):
+            raise DispatchClaimDenied()
+        if has_reasoning_markup(quote):
             raise DispatchClaimDenied()
         safe.append({"text": text, "quote": quote, "chunk_id": chunk})
     return {"state": "READY", "outcome": outcome, "claims": safe}

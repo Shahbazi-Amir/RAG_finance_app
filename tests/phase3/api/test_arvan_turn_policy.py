@@ -152,6 +152,43 @@ def test_cache_hit_persists_new_turn_without_retrieval_or_provider():
             service.close()
 
 
+@pytest.mark.parametrize("payload", [
+    '{"outcome":"ANSWER","issues":["OUTPUT_SCHEMA_INVALID"],"claims":[]}',
+    '{"outcome":"ANSWER","issues":[],"claims":[]}',
+    '{"outcome":"NO_ANSWER","issues":[],"claims":[]}',
+    'null',
+    '{malformed JSON',
+])
+def test_unusable_cached_result_falls_back_to_fresh_validated_retrieval(tmp_path, payload):
+    import sqlite3
+    from contextlib import closing
+
+    question = "سواد مالی چیه؟"
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock(return_value=ANSWER),
+                               LiveAnswerStore(tmp_path))
+    service.cache = ResponseCache(tmp_path, 60, "worker")
+    service._exchange = Mock(return_value={
+        "attempt_id": binding.attempt_id, "source": {"question": question}})
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    try:
+        with closing(sqlite3.connect(service.cache.path)) as db, db:
+            db.execute("INSERT INTO response_cache VALUES (?,?,?)",
+                       (service.cache._key(question), service.cache.clock()+60, payload))
+        assert service.reserve_slot("owner")
+        service.enqueue(permit, binding, question, "message")
+        service.retrieval.shutdown(wait=True)
+        service.generation.shutdown(wait=True)
+        service._exchange.assert_called_once()
+        service.generate.assert_called_once()
+        assert service.read(binding, "message") == public_result(ANSWER)
+        assert service.cache.read(question, contextual=False) == ANSWER
+    finally:
+        service.close()
+
+
 @pytest.mark.parametrize("text", [
     "سلام", "سلام چه طوری؟", "سلام چطوری؟", "خوبی؟", "مرسی", "ممنون",
     "تو کی هستی؟ چه کمکی می‌تونی بکنی؟",

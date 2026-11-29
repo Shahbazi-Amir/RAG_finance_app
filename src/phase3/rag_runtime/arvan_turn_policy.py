@@ -59,7 +59,13 @@ class ResponseCache:
         with closing(sqlite3.connect(self.path)) as conn:
             row = conn.execute("SELECT payload FROM response_cache WHERE key=? AND expires>?",
                                (self._key(query), self.clock())).fetchone()
-        return json.loads(row[0]) if row else None
+        if row is None:
+            return None
+        try:
+            payload = json.loads(row[0])
+        except (ValueError, RecursionError):
+            return None
+        return payload if isinstance(payload, dict) else None
 
     def save(self, query, producer, *, contextual):
         # A threaded answer may contain user-specific continuity. Only

@@ -10,7 +10,7 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from src.phase3.rag_runtime.arvan_live_dispatch import ArvanLiveDispatch, LiveAnswerStore, public_result
+from src.phase3.rag_runtime.arvan_live_dispatch import ArvanLiveDispatch, LiveAnswerStore, PROVIDER_RESPONSE_ISSUES, public_result
 from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
 from src.phase3.rag_runtime.staging_preflight import AttemptBinding
@@ -96,6 +96,15 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
                          "REVIEW_REQUIRED")
         self.assertEqual(PROVIDER_TIMEOUT_SECONDS, 180)
+
+    def test_retry_for_provider_finish_or_usage_requires_fresh_validated_answer(self):
+        for issue in PROVIDER_RESPONSE_ISSUES:
+            with self.subTest(issue=issue):
+                rejected = {"outcome": "ANSWER", "issues": [issue]}
+                repeated = Mock(side_effect=[rejected, rejected])
+                self.assertEqual(public_result(generate_with_reasoning_retry(
+                    repeated, PROVIDER_RESPONSE_ISSUES))["state"], "REVIEW_REQUIRED")
+                self.assertEqual(repeated.call_count, 2)
 
     def test_retry_for_bad_quote_revalidates_and_never_projects_initial_answer(self):
         bad = {"outcome": "ANSWER", "issues": ["CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK"]}
