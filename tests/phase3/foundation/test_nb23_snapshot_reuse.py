@@ -165,6 +165,34 @@ class SnapshotReuseTest(unittest.TestCase):
         self.assertEqual(self.peak, 1)
         self.assertTrue(all(ref() is None for ref in self.handles))
 
+    def test_candidate_ranking_is_shared_by_cold_and_reused_overlay(self):
+        source = FIXTURE_ENGINE.replace(
+            '    documents = list(rows(docs_path))',
+            """    quota = list(range(16))
+    local = points + [cid for cid in quota if cid not in points]
+    char_rank = [8, 6, 10, 11, 12, 3, 4, 14, 9, 7, 2, 15, 5, 0, 1, 13]
+    final_scores = collections.defaultdict(float)
+    top = quota[:10]
+    need(len(set(top)) == 10, "FINAL_TOP10_INCOMPLETE")
+    points = top
+    documents = list(rows(docs_path))""",
+        )
+        engine = prepare_engine(source, "synthetic_engine.py", spec03e=True)
+        engine["QdrantClient"] = self.new_client
+        (self.root / "docs.json").write_text(
+            "[" + ",".join(f'"fixture-{i}"' for i in range(16)) + "]"
+        )
+        (self.root / "postings.json").write_text('["fixture-postings"]')
+        cold = [engine["_retrieve_cold"](self.root, self.root, str(i)) for i in range(100)]
+        self.assertTrue(any(row["top10"] != list(range(10)) for row in cold))
+        with ExitStack() as resources:
+            initialize_retrieval(engine, self.root, self.root, resources)
+            reused = [engine["retrieve_context"](self.root, self.root, str(i)) for i in range(100)]
+            self.assertEqual(cold, reused)
+            self.assertEqual(self.active, 1)
+        self.assertEqual(self.active, 0)
+        self.assertEqual(self.peak, 1)
+
     def test_optional_real_qdrant_top10_and_context_with_one_live_copy(self):
         try:
             from qdrant_client import QdrantClient, models
