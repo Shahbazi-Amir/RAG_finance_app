@@ -39,7 +39,8 @@ def _run(args, source, resources):
         if os.environ.get("NB23_CP45_STARTUP_STATE") == "1":
             from worker_startup_state import prepare_engine
 
-            engine = prepare_engine(source.decode(), args.engine)
+            engine = prepare_engine(source.decode(), args.engine,
+                                    spec03e=os.environ.get("NB23_SPEC03E") == "1")
         else:
             engine = runpy.run_path(str(args.engine))
     try:
@@ -83,9 +84,12 @@ def serve_retrieval(args, engine):
     """One serial retrieval service on a private, bind-mounted Unix socket."""
     import re
 
-    version = hashlib.sha256(b"".join(path.read_bytes() for path in (
+    fingerprint_input = b"".join(path.read_bytes() for path in (
         args.engine, Path(__file__), Path(__file__).with_name("worker_startup_state.py")
-    ))).hexdigest()
+    ))
+    if os.environ.get("NB23_CP45_STARTUP_STATE") == "1" and os.environ.get("NB23_SPEC03E") == "1":
+        fingerprint_input += b"\0SPEC-03E"
+    version = hashlib.sha256(fingerprint_input).hexdigest()
 
     class Handler(socketserver.StreamRequestHandler):
         def handle(self):

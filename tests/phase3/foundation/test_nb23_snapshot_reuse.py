@@ -12,7 +12,7 @@ import weakref
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "infra/nb23-v4"))
 try:
-    from worker_startup_state import SnapshotCache, initialize_retrieval, prepare_engine
+    from worker_startup_state import SnapshotCache, initialize_retrieval, prepare_engine, spec03e_top10
 finally:
     sys.path.pop(0)
 
@@ -223,3 +223,17 @@ class SnapshotReuseTest(unittest.TestCase):
         rss_delta_kib = (max_rss_after - max_rss_before) // (1024 if sys.platform == "darwin" else 1)
         self.assertLess(rss_delta_kib, 32 * 1024)
         print(f"QDRANT_FIXTURE_PARITY=100/100 PEAK_RSS_GROWTH_KIB={rss_delta_kib}")
+
+class Spec03ERankingTests(unittest.TestCase):
+    def test_frozen_fusion_and_single_rank_ten_promotion(self):
+        quota = list("abcdefghijklmnop")
+        character = list("igklmdeojhcpfabn")
+        self.assertEqual(spec03e_top10(quota, [], character), list("abcdegifhk"))
+        self.assertEqual(spec03e_top10(quota, list("agjnkcpfhlioedbm"), character),
+                         list("abcdegifhj"))
+        # ONNX prefers n over the tail, but quota does not.
+        self.assertEqual(spec03e_top10(quota, list("nk"), character), list("abcdegifhk"))
+
+    def test_engine_anchor_mismatch_fails_closed(self):
+        with self.assertRaisesRegex(ValueError, "SPEC03E_FUSION_ANCHOR_MISMATCH"):
+            prepare_engine(FIXTURE_ENGINE, "fixture.py", spec03e=True)

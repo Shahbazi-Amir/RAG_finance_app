@@ -276,3 +276,97 @@ def test_attempt_telemetry_survives_reopen_without_payload(tmp_path):
         assert "پرسش خصوصی آزمایشی".encode() not in reopened.path.read_bytes()
     finally:
         service.close()
+
+
+def test_live_admission_limits_each_owner_and_preserves_total_capacity(tmp_path):
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock())
+    try:
+        assert service.reserve_slot("first")
+        assert not service.reserve_slot("first")
+        for owner in ("second", "third", "fourth"):
+            assert service.reserve_slot(owner)
+        assert not service.reserve_slot("fifth")
+        service.release_slot("second")
+        assert service.reserve_slot("fifth")
+        assert not service.reserve_slot("first")
+    finally:
+        service.close()
+
+
+def test_expired_retrieval_queue_does_not_dispatch_and_releases_owner(tmp_path, monkeypatch):
+    from threading import Event
+
+    from src.phase3.rag_runtime import arvan_live_dispatch
+
+    monkeypatch.setattr(arvan_live_dispatch, "QUEUE_WAIT_SECONDS", 0.05)
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock())
+    service._exchange = Mock()
+    unblock = Event()
+    expired = Event()
+    callback = Mock(side_effect=lambda *_: expired.set())
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    blocker = service.retrieval.submit(unblock.wait)
+    try:
+        assert service.reserve_slot("owner")
+        service.enqueue(permit, binding, "پرسش مالی", on_complete=callback)
+        assert expired.wait(5)
+        callback.assert_called_once_with(
+            {"state": "UNKNOWN", "outcome": None, "claims": []}, "LIVE_QUEUE_TIMEOUT")
+    finally:
+        unblock.set()
+        blocker.result(timeout=5)
+        service.retrieval.shutdown(wait=True)
+        service.close()
+    service._exchange.assert_not_called()
+    assert not service.active_owners
+
+
+@pytest.mark.parametrize("wrapped_reason,expected", [
+    (TimeoutError(), "LIVE_TIMEOUT"),
+    (OSError(), "LIVE_PROVIDER_ERROR"),
+])
+def test_generation_classifies_provider_transport_failure(tmp_path, wrapped_reason, expected):
+    from urllib.error import URLError
+
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock(side_effect=URLError(wrapped_reason)))
+    service._finish = Mock()
+    binding = Mock(attempt_id="attempt")
+    try:
+        service._generate("key", binding, None, {}, (), False)
+        service._finish.assert_called_once_with(
+            "key", {"state": "UNKNOWN", "outcome": None, "claims": []}, reason=expected)
+    finally:
+        service.close()
+
+
+def test_contract_review_telemetry_stores_only_allowlisted_reason(tmp_path):
+    import sqlite3
+    from contextlib import closing
+
+    from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry
+
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock())
+    service.telemetry = AttemptTelemetry(tmp_path)
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    service._exchange = Mock(return_value={
+        "attempt_id": binding.attempt_id, "source": {"question": "پرسش مالی"}})
+    service.generate.return_value = {
+        **ANSWER, "issues": ["untrusted-provider-data", "RETURNED_MODEL_REVIEW"]}
+    try:
+        assert service.reserve_slot("owner")
+        service.enqueue(permit, binding, "پرسش مالی")
+        service.retrieval.shutdown(wait=True)
+        service.generation.shutdown(wait=True)
+        assert service.read(binding)["state"] == "REVIEW_REQUIRED"
+        with closing(sqlite3.connect(service.telemetry.path)) as db:
+            assert db.execute("SELECT outcome,review_reason FROM telemetry").fetchone() == (
+                "CONTRACT_GATE_HELD", "RETURNED_MODEL_REVIEW")
+        assert b"untrusted-provider-data" not in service.telemetry.path.read_bytes()
+    finally:
+        service.close()

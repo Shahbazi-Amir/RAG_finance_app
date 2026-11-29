@@ -1,5 +1,6 @@
 """CP45 isolated Worker overlay. Retain checked inputs for one Worker lifetime."""
 
+from collections import defaultdict
 from contextlib import ExitStack, contextmanager
 import hashlib
 import json
@@ -161,9 +162,42 @@ def overlay_source(source):
     )
 
 
-def prepare_engine(source, filename):
+def spec03e_top10(quota, onnx, character):
+    scores = defaultdict(float)
+    for order, weight in ((quota, 0.8), (character, 1 - 0.8)):
+        for rank, candidate in enumerate(order, 1):
+            scores[candidate] += weight / (10 + rank)
+    top = sorted(scores, key=lambda candidate: (-scores[candidate], candidate))[:10]
+    if len(top) != 10:
+        return top
+    quota_rank = {candidate: rank for rank, candidate in enumerate(quota)}
+    onnx_rank = {candidate: rank for rank, candidate in enumerate(onnx)}
+    tail = top[-1]
+    for candidate in onnx[:10]:
+        if (candidate not in top and tail in onnx_rank
+                and onnx_rank[candidate] < onnx_rank[tail]
+                and quota_rank[candidate] < quota_rank[tail]):
+            return top[:9] + [candidate]
+    return top
+
+
+def _spec03e_source(source):
+    start = "    final_scores = collections.defaultdict(float)"
+    end = '    need(len(set(top)) == 10, "FINAL_TOP10_INCOMPLETE")'
+    if source.count(start) != 1 or source.count(end) != 1:
+        raise ValueError("SPEC03E_FUSION_ANCHOR_MISMATCH")
+    before, remainder = source.split(start)
+    _, after = remainder.split(end)
+    return before + "    top = _spec03e_top10(quota, local, char_rank)\n" + end + after
+
+
+def prepare_engine(source, filename, *, spec03e=False):
+    if spec03e:
+        source = _spec03e_source(source)
+
     namespace = {"__name__": "<run_path>", "__file__": str(filename),
-                 "_snapshot_signature": snapshot_signature}
+                 "_snapshot_signature": snapshot_signature,
+                 "_spec03e_top10": spec03e_top10}
     exec(compile(overlay_source(source), str(filename), "exec"), namespace)
     return namespace
 

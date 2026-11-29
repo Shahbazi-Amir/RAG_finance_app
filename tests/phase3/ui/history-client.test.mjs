@@ -233,3 +233,19 @@ test('busy errors have a specific localized retry message',()=>{
  assert.equal(failureLabel(new HistoryFailure(503,'busy')),
   'سامانه در حال حاضر شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.');
 });
+
+test('ENGINE_BUSY shows the server retry delay in Persian',async()=>{
+ const body={kind:'error_response',contract_version:'product.v1',
+   request_id:'a'.repeat(32),trace_id:'b'.repeat(32),
+   error:{category:'technical',code:'ENGINE_BUSY',message:'History unavailable.'}};
+ await withFetch(async()=>new Response(JSON.stringify(body),{
+   status:503,headers:{'Content-Type':'application/json','Retry-After':'5'},
+ }),async()=>{
+  await assert.rejects(()=>sendMessage(newSend('پرسش',null)),e=>{
+   assert.equal(e.reason,'busy');
+   assert.equal(e.retryAfterSeconds,5);
+   assert.match(failureLabel(e),/پس از ۵ ثانیه/);
+   return true;
+  });
+ });
+});

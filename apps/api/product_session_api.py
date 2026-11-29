@@ -34,6 +34,7 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
     after_definitive_commit, owner_scoped_claim_status, flag_reporter_unknown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import QuotaExceeded
+from src.phase3.rag_runtime.arvan_live_dispatch import BUSY_RETRY_SECONDS
 from src.phase3.rag_runtime.dispatch_claim_test_stub import CountOnlyGatewayStub
 from src.phase3.rag_runtime.staging_invited_result_fixture import (
     InvitedBinding, FixedInvitedGatewayStub, PrivateFixtureResultLedger,
@@ -193,7 +194,10 @@ def _history_error(exc):
         return history._safe_error(401, "AUTH_REQUIRED", "authorization",
                                    "Authentication required.")
     status, code, category = history._exception_code(exc)
-    return history._safe_error(status, code, category, "History unavailable.")
+    response = history._safe_error(status, code, category, "History unavailable.")
+    if status == 503 and code == "ENGINE_BUSY":
+        response.headers["Retry-After"] = str(BUSY_RETRY_SECONDS)
+    return response
 
 
 _HISTORY_ERRORS = (PreflightDenied, sqlite3.Error,
@@ -837,7 +841,7 @@ def _run_arvan_send(request, raw_body, payload):
     if service is None or not 1 <= len(payload["question"].strip()) <= 2000:
         raise DispatchClaimDenied()
     proof = None
-    admitted = False
+    admitted_owner = None
     queued = False
     binding = None
     message_id = None
@@ -846,12 +850,13 @@ def _run_arvan_send(request, raw_body, payload):
     def committed_operation():
         nonlocal proof
         def reserve(ctx):
-            nonlocal admitted, binding, message_id, turns
-            admitted = service.slots.acquire(blocking=False)
-            if not admitted:
+            nonlocal admitted_owner, binding, message_id, turns
+            owner = ctx["owner"]
+            if not service.reserve_slot(owner):
                 service.record_busy(ctx["request_id"])
                 raise history.ApiFailure(503, "ENGINE_BUSY", "technical")
-            conn, owner = ctx["conn"], ctx["owner"]
+            admitted_owner = owner
+            conn = ctx["conn"]
             receipt = history.send_t1(
                 conn, owner, payload, ctx["request_id"], ctx["trace_id"])
             if receipt["disposition"] == "replayed":
@@ -905,8 +910,8 @@ def _run_arvan_send(request, raw_body, payload):
             committed_operation, enqueue, payload["question"])
         return history._send_success(receipt, 202 if created else 200)
     finally:
-        if admitted and not queued:
-            service.slots.release()
+        if admitted_owner is not None and not queued:
+            service.release_slot(admitted_owner)
 
 
 @app.get("/v1/message-requests/live-result")

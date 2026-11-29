@@ -47,8 +47,9 @@ export class HistoryFailure extends Error {
   readonly status:number;
   readonly reason:'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota';
   readonly dailyQuota?:DailyQuota;
-  constructor(status:number,reason:'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota',dailyQuota?:DailyQuota) {
-    super(reason);this.status=status;this.reason=reason;this.dailyQuota=dailyQuota;
+  readonly retryAfterSeconds?:number;
+  constructor(status:number,reason:'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota',dailyQuota?:DailyQuota,retryAfterSeconds?:number) {
+    super(reason);this.status=status;this.reason=reason;this.dailyQuota=dailyQuota;this.retryAfterSeconds=retryAfterSeconds;
   }
 }
 function invalid():never{throw new HistoryFailure(0,'invalid');}
@@ -151,8 +152,11 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown):Prom
     if(method==='POST'&&response.status===503){
       const body:unknown=await response.json().catch(()=>null);
       if(conformsToProductV1(body,'error_response')&&
-         (body as {error:{code:string}}).error.code==='ENGINE_BUSY')
-        throw new HistoryFailure(503,'busy');
+         (body as {error:{code:string}}).error.code==='ENGINE_BUSY'){
+        const retryAfter=response.headers.get('Retry-After');
+        throw new HistoryFailure(503,'busy',undefined,
+          retryAfter&&/^[1-9][0-9]?$/.test(retryAfter)?Number(retryAfter):undefined);
+      }
     }
     if(method==='POST'&&response.status>=500)throw new HistoryFailure(response.status,'unknown');
     throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
@@ -428,6 +432,8 @@ export function failureLabel(err:unknown):string{
   if(err.reason==='unauthorized')return 'نشست شما معتبر نیست؛ دوباره از صفحهٔ ورود وارد شوید.';
   if(err.reason==='quota'&&err.dailyQuota?.limit!==null&&err.dailyQuota?.limit!==undefined)
     return `سقف مجاز پرسش روزانه شما (${err.dailyQuota.limit.toLocaleString('fa-IR')} پرسش) تکمیل شده است؛ فردا دوباره تلاش کنید.`;
+  if(err.reason==='busy'&&err.retryAfterSeconds)
+    return `سامانه در حال حاضر شلوغ است؛ لطفاً پس از ${err.retryAfterSeconds.toLocaleString('fa-IR')} ثانیه دوباره تلاش کنید.`;
   if(err.reason==='busy')return 'سامانه در حال حاضر شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.';
   if(err.reason==='conflict')return 'تعارض درخواست؛ این پیام ثبت موفق جدید نیست.';
   if(err.reason==='unknown')return 'نتیجهٔ شبکه نامعلوم است؛ ثبت پیام تأیید نشده است.';

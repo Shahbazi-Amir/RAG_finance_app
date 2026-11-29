@@ -489,11 +489,9 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
     if(!question)return;
     // A draft is a UI-only ID. The API allocates a real conversation on T1.
     const original=selected.startsWith('draft:')?null:selected;
-    // Only a prior unresolved Send in the SAME persisted conversation
-    // blocks a second send. An unrelated fresh draft may start independently.
-    if(original!==null&&Object.values(attemptsRef.current).some(a=>
-        !isTerminal(a.phase)&&!(liveMode&&a.live&&a.live.state!=='PENDING')&&
-        (a.record.resolved_conversation_id??a.record.requested_conversation_id)===original))
+    if(Object.values(attemptsRef.current).some(a=>
+        !isTerminal(a.phase)&&(liveMode?(!a.live||a.live.state==='PENDING'):
+          original!==null&&(a.record.resolved_conversation_id??a.record.requested_conversation_id)===original)))
       return;
     const request=newSend(question,original);
     const record:AttemptCheckpoint={
@@ -752,7 +750,8 @@ export default function ProductChat({logoutCsrf}:{logoutCsrf?:string}){
             placeholder="سؤال خود را به فارسی بنویسید…"/>
           <button type="submit" className="primary" data-testid="history-send"
             aria-describedby="product-runtime-capability"
-            disabled={busy||!verifiedPage||!canSend||!(drafts[selected]??'').trim()}>ارسال پرسش</button>
+            disabled={busy||!verifiedPage||!canSend||(liveMode&&Object.values(attempts).some(a=>
+              !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>ارسال پرسش</button>
         </div>
       </form>}
     </section>

@@ -14,6 +14,7 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
+from urllib.error import URLError
 
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
@@ -26,6 +27,8 @@ from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_q
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
 TTL_SECONDS = 900
+QUEUE_WAIT_SECONDS = 30
+BUSY_RETRY_SECONDS = 5
 
 
 def conversational_reply(question):
@@ -111,6 +114,7 @@ class ArvanLiveDispatch:
         self.cache = None
         self.quota = None
         self.slots = BoundedSemaphore(4)
+        self.active_owners = set()
         self.retrieval = ThreadPoolExecutor(max_workers=1)
         self.generation = ThreadPoolExecutor(max_workers=2)
         self.lock = Lock()
@@ -188,6 +192,18 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         return json.loads(response)
 
+    def reserve_slot(self, owner):
+        with self.lock:
+            if self.closed or owner in self.active_owners or not self.slots.acquire(blocking=False):
+                return False
+            self.active_owners.add(owner)
+            return True
+
+    def release_slot(self, owner):
+        with self.lock:
+            self.active_owners.discard(owner)
+            self.slots.release()
+
     def _observe(self, action, *args, **kwargs):
         if self.telemetry is not None:
             try:
@@ -212,10 +228,24 @@ class ArvanLiveDispatch:
         queued = monotonic()
 
         def run():
-            self._observe("timing", binding.attempt_id, "queue_ms", monotonic() - queued)
+            elapsed = monotonic() - queued
+            self._observe("timing", binding.attempt_id, "queue_ms", elapsed)
+            if elapsed >= QUEUE_WAIT_SECONDS:
+                self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_TIMEOUT")
+                return
             target(key, binding, *args)
 
-        executor.submit(run)
+        future = executor.submit(run)
+
+        def expire():
+            if future.cancel():
+                self._observe("timing", binding.attempt_id, "queue_ms", monotonic() - queued)
+                self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_TIMEOUT")
+
+        watchdog = Timer(max(0, QUEUE_WAIT_SECONDS - (monotonic() - queued)), expire)
+        watchdog.daemon = True
+        future.add_done_callback(lambda _: watchdog.cancel())
+        watchdog.start()
 
     def enqueue(self, permit, binding, question, message_id=None, turns=(), *, on_complete=None):
         if (not isinstance(permit, CommittedDispatchPermit)
@@ -229,7 +259,7 @@ class ArvanLiveDispatch:
             if self.closed or key in self.results:
                 raise DispatchClaimDenied()
             self.results[key] = (None, self._result("PENDING"))
-            self.attempt_ids[key] = binding.attempt_id
+            self.attempt_ids[key] = (binding.attempt_id, binding.owner_user_id)
             if on_complete is not None:
                 self.completions[key] = on_complete
         self._observe("start", binding.attempt_id)
@@ -283,9 +313,9 @@ class ArvanLiveDispatch:
             except sqlite3.Error:
                 cached = None
             if cached is not None:
-                result = self._project(binding, cached)
+                result, review_reason = self._project(binding, cached)
                 if result["state"] != "READY":
-                    self._finish(key, result)
+                    self._finish(key, result, review_reason=review_reason)
                     return
                 try:
                     with self._measure(binding, "save_ms"):
@@ -315,16 +345,23 @@ class ArvanLiveDispatch:
     def _project(self, binding, producer):
         with self._measure(binding, "contract_gate_ms"):
             try:
-                return public_result(producer)
+                result = public_result(producer)
+                if result["state"] != "REVIEW_REQUIRED":
+                    return result, None
+                for reason in ("RETURNED_MODEL_REVIEW", "REASONING_MISSING_OR_NONZERO"):
+                    if reason in producer["issues"]:
+                        return result, reason
+                return result, "PRODUCER_EVIDENCE_OR_FORMAT"
             except (DispatchClaimDenied, KeyError, TypeError):
-                return self._result("REVIEW_REQUIRED")
+                return self._result("REVIEW_REQUIRED"), "INVALID_PROJECTION"
 
     def _generate(self, key, binding, message_id, source, turns, share):
+        review_reason = None
         try:
             with self._measure(binding, "generation_ms"):
                 producer = (self.generate(source, binding.attempt_id, turns) if turns
                             else self.generate(source, binding.attempt_id))
-            result = self._project(binding, producer)
+            result, review_reason = self._project(binding, producer)
             if self.store and result["state"] == "READY":
                 with self._measure(binding, "save_ms"):
                     self.store.save(binding, message_id, result, {
@@ -334,15 +371,17 @@ class ArvanLiveDispatch:
                         self.cache.save(source["question"], producer, contextual=False)
                     except sqlite3.Error:
                         pass  # a cache write cannot hide an already durable answer
-        except TimeoutError:
-            self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
+        except (TimeoutError, URLError) as exc:
+            timeout = isinstance(exc, TimeoutError) or isinstance(exc.reason, TimeoutError)
+            self._finish(key, self._result("UNKNOWN"),
+                         reason="LIVE_TIMEOUT" if timeout else "LIVE_PROVIDER_ERROR")
             return
         except sqlite3.Error:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
             return
         except Exception:
             result = self._result("UNKNOWN")
-        self._finish(key, result)
+        self._finish(key, result, review_reason=review_reason)
 
     @staticmethod
     def _result(state):
@@ -364,10 +403,10 @@ class ArvanLiveDispatch:
                             if deadline is None or deadline > now}
             self._schedule_expiry(now)
 
-    def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True):
+    def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True, review_reason=None):
         with self.lock:
             completion = self.completions.pop(key, None)
-            attempt_id = self.attempt_ids.pop(key, None)
+            attempt_id, owner = self.attempt_ids.pop(key, (None, None))
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:
                     oldest = next((k for k, (deadline, _) in self.results.items()
@@ -381,12 +420,12 @@ class ArvanLiveDispatch:
             if attempt_id is not None:
                 outcome = ("CONTRACT_GATE_HELD" if result["state"] == "REVIEW_REQUIRED"
                            else result["outcome"] or reason)
-                self._observe("finish", attempt_id, outcome)
+                self._observe("finish", attempt_id, outcome, review_reason=review_reason)
             if completion is not None:
                 completion(result, reason)
         finally:
-            if release:
-                self.slots.release()
+            if release and owner is not None:
+                self.release_slot(owner)
 
     def history(self, owner, conversation, messages):
         if not self.store:
