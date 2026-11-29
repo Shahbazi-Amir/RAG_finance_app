@@ -14,13 +14,14 @@ import sys
 from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
-from urllib.error import URLError
 
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
 )
 
-from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry, REASONING_REVIEW_REASONS
+from src.phase3.rag_runtime.attempt_telemetry import (
+    AttemptTelemetry, REASONING_REVIEW_REASONS, generation_failure,
+)
 from src.phase3.rag_runtime.result_contract_gate import staging_display_text
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 
@@ -377,16 +378,17 @@ class ArvanLiveDispatch:
                         self.cache.save(source["question"], producer, contextual=False)
                     except sqlite3.Error:
                         pass  # a cache write cannot hide an already durable answer
-        except (TimeoutError, URLError) as exc:
-            timeout = isinstance(exc, TimeoutError) or isinstance(exc.reason, TimeoutError)
-            self._finish(key, self._result("UNKNOWN"),
-                         reason="LIVE_TIMEOUT" if timeout else "LIVE_PROVIDER_ERROR")
-            return
         except sqlite3.Error:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
             return
-        except Exception:
-            result = self._result("UNKNOWN")
+        except Exception as exc:
+            reason, kind, status = generation_failure(exc)
+            logging.getLogger(__name__).warning(
+                "ARVAN_GENERATION_FAILED outcome=%s error_kind=%s provider_http_status=%s",
+                reason, kind, status)
+            self._finish(key, self._result("UNKNOWN"), reason=reason,
+                         error_kind=kind, provider_http_status=status)
+            return
         self._finish(key, result, review_reason=review_reason)
 
     @staticmethod
@@ -409,7 +411,8 @@ class ArvanLiveDispatch:
                             if deadline is None or deadline > now}
             self._schedule_expiry(now)
 
-    def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True, review_reason=None):
+    def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True,
+                review_reason=None, error_kind=None, provider_http_status=None):
         with self.lock:
             completion = self.completions.pop(key, None)
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
@@ -426,7 +429,8 @@ class ArvanLiveDispatch:
             if attempt_id is not None:
                 outcome = ("CONTRACT_GATE_HELD" if result["state"] == "REVIEW_REQUIRED"
                            else result["outcome"] or reason)
-                self._observe("finish", attempt_id, outcome, review_reason=review_reason)
+                self._observe("finish", attempt_id, outcome, review_reason=review_reason,
+                              error_kind=error_kind, provider_http_status=provider_http_status)
             if completion is not None:
                 completion(result, reason)
         finally:

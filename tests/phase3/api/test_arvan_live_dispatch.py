@@ -18,7 +18,8 @@ from src.phase3.rag_runtime.staging_preflight import AttemptBinding
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
-    from arvan_gateway import (advisory_style, finalize_generation, generate_with_reasoning_retry, metadata_issues,
+    from arvan_gateway import (PROVIDER_TIMEOUT_SECONDS, advisory_style, finalize_generation,
+                               generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues,
                                multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
 finally:
@@ -83,6 +84,18 @@ class ArvanGatewayTests(unittest.TestCase):
             warn.assert_not_called()
         self.assertEqual(metadata_issues(ALIAS, {"content": '<analysis>private</analysis>'},
                                          usage, PROFILE), ["REASONING_CONTENT_PRESENT"])
+
+    def test_separate_reasoning_is_discarded_without_altering_grounded_output(self):
+        message = {"reasoning_content": "private", "content": "{}"}
+        with self.assertLogs("arvan_gateway", level="WARNING"):
+            clean = isolate_reasoning_content(message, PROFILE)
+        self.assertEqual(clean, {"content": "{}"})
+        self.assertEqual(metadata_issues(ALIAS, clean, {}, PROFILE), [])
+        self.assertEqual(metadata_issues(ALIAS, {**clean, "content": "<think>private</think>"},
+                                         {}, PROFILE), ["REASONING_CONTENT_PRESENT"])
+        self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
+                         "REVIEW_REQUIRED")
+        self.assertEqual(PROVIDER_TIMEOUT_SECONDS, 180)
 
     def test_reasoning_retry_accepts_only_a_fresh_validated_result(self):
         answer = {"outcome": "ANSWER", "issues": [], "claims": [

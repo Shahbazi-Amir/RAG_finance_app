@@ -324,11 +324,11 @@ def test_expired_retrieval_queue_does_not_dispatch_and_releases_owner(tmp_path, 
     assert not service.active_owners
 
 
-@pytest.mark.parametrize("wrapped_reason,expected", [
-    (TimeoutError(), "LIVE_TIMEOUT"),
-    (OSError(), "LIVE_PROVIDER_ERROR"),
+@pytest.mark.parametrize("wrapped_reason,expected,kind", [
+    (TimeoutError(), "LIVE_TIMEOUT", "TimeoutError"),
+    (OSError(), "LIVE_PROVIDER_ERROR", "OSError"),
 ])
-def test_generation_classifies_provider_transport_failure(tmp_path, wrapped_reason, expected):
+def test_generation_classifies_provider_transport_failure(tmp_path, wrapped_reason, expected, kind):
     from urllib.error import URLError
 
     service = ArvanLiveDispatch(tmp_path / "unused", Mock(side_effect=URLError(wrapped_reason)))
@@ -337,7 +337,8 @@ def test_generation_classifies_provider_transport_failure(tmp_path, wrapped_reas
     try:
         service._generate("key", binding, None, {}, (), False)
         service._finish.assert_called_once_with(
-            "key", {"state": "UNKNOWN", "outcome": None, "claims": []}, reason=expected)
+            "key", {"state": "UNKNOWN", "outcome": None, "claims": []}, reason=expected,
+            error_kind=kind, provider_http_status=None)
     finally:
         service.close()
 
@@ -368,5 +369,33 @@ def test_contract_review_telemetry_stores_only_allowlisted_reason(tmp_path):
             assert db.execute("SELECT outcome,review_reason FROM telemetry").fetchone() == (
                 "CONTRACT_GATE_HELD", "RETURNED_MODEL_REVIEW")
         assert b"untrusted-provider-data" not in service.telemetry.path.read_bytes()
+    finally:
+        service.close()
+
+def test_generation_error_telemetry_stores_only_error_class_and_status(tmp_path):
+    import sqlite3
+    from contextlib import closing
+    from urllib.error import HTTPError
+
+    from src.phase3.rag_runtime.attempt_telemetry import AttemptTelemetry
+
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock(side_effect=HTTPError(
+        "https://unused.invalid", 504, "private-provider-detail", None, None)))
+    service.telemetry = AttemptTelemetry(tmp_path)
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    service._exchange = Mock(return_value={
+        "attempt_id": binding.attempt_id, "source": {"question": "پرسش مالی"}})
+    try:
+        assert service.reserve_slot("owner")
+        service.enqueue(permit, binding, "پرسش مالی")
+        service.retrieval.shutdown(wait=True)
+        service.generation.shutdown(wait=True)
+        with closing(sqlite3.connect(service.telemetry.path)) as db:
+            assert db.execute("SELECT outcome,error_kind,provider_http_status FROM telemetry").fetchone() == (
+                "LIVE_PROVIDER_ERROR", "HTTPError", 504)
+        assert b"private-provider-detail" not in service.telemetry.path.read_bytes()
     finally:
         service.close()

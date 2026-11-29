@@ -5,6 +5,26 @@ import logging
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
 logger = logging.getLogger(__name__)
+PROVIDER_TIMEOUT_SECONDS = 180
+
+
+def isolate_reasoning_content(message, profile):
+    """Exclude the provider's distinct reasoning field from answer handling."""
+    if (profile.get("model") == "DeepSeek-V4-Flash"
+            and profile.get("thinking") == {"type": "disabled"}
+            and isinstance(message.get("reasoning_content"), str)):
+        if message["reasoning_content"]:
+            logger.warning("ARVAN_PROVIDER_SEPARATE_REASONING_DISCARDED")
+        return {key: value for key, value in message.items() if key != "reasoning_content"}
+    return message
+
+
+def require_provider_success(status):
+    # Report the status without retaining the response body, headers or URL.
+    if status != 200:
+        from urllib.error import HTTPError
+        raise HTTPError("", status, "", None, None)
+
 
 
 def reasoning_counts(usage):
@@ -59,14 +79,14 @@ def generate_with_reasoning_retry(generate, reasoning_codes):
     from time import monotonic
 
     start = monotonic()
-    result = generate(180, False)
+    result = generate(PROVIDER_TIMEOUT_SECONDS, False)
     issues = result.get("issues")
     remaining = 240 - (monotonic() - start)
     if isinstance(issues, list) and issues and all(
             isinstance(issue, str) and issue in reasoning_codes for issue in issues
     ) and remaining >= 15:
         # Keep all producer and public projection checks on the second result.
-        return generate(min(180, remaining), True)
+        return generate(min(PROVIDER_TIMEOUT_SECONDS, remaining), True)
     return result
 
 
@@ -82,6 +102,15 @@ def overlay_generation(source):
         'system["content"] + "\\n\\n" + rule':
             'system["content"] + "\\n\\n" + rule + advisory_style(reasoning_retry=reasoning_retry)',
         'timeout=180)': 'timeout=provider_timeout)',
+        "    message = choice[\"message\"]\n": (
+            "    from arvan_gateway import isolate_reasoning_content\n"
+            "    message = isolate_reasoning_content(choice[\"message\"], profile)\n"
+        ),
+        "raise RuntimeError(f\"C016_OUTCOME_UNKNOWN_HELD:{type(exc).__name__}\") from None": "raise",
+        '    need(transport["http"] == 200, f"C016_GATEWAY_HTTP_ERROR | {raw_path}")': (
+            '    from arvan_gateway import require_provider_success\n'
+            '    require_provider_success(transport["http"])'
+        ),
         '    return result\n': (
             '    from arvan_gateway import finalize_generation\n'
             '    return finalize_generation(result, usage)\n'
