@@ -18,7 +18,7 @@ from src.phase3.rag_runtime.staging_preflight import AttemptBinding
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
-    from arvan_gateway import (advisory_style, generate_with_reasoning_retry, metadata_issues,
+    from arvan_gateway import (advisory_style, finalize_generation, generate_with_reasoning_retry, metadata_issues,
                                multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
 finally:
@@ -52,16 +52,37 @@ class ArvanGatewayTests(unittest.TestCase):
         for usage, reason in (
             ({"reasoning_tokens": None}, "REASONING_COUNT_INVALID"),
             ({"reasoning_tokens": False}, "REASONING_COUNT_INVALID"),
-            ({"reasoning_tokens": 1}, "REASONING_TOKENS_NONZERO"),
             ({"completion_tokens_details": None}, "REASONING_USAGE_INVALID"),
-            ({"completion_tokens_details": {"reasoning_tokens": 0}, "reasoning_tokens": 1},
-             "REASONING_TOKENS_NONZERO"),
         ):
             with self.subTest(usage=usage):
                 self.assertEqual(metadata_issues(ALIAS, {}, usage, PROFILE), [reason])
         self.assertEqual(metadata_issues(
             ALIAS, {"reasoning_content": "unexpected"}, {}, PROFILE),
             ["REASONING_CONTENT_PRESENT"])
+
+    def test_reasoning_usage_is_logged_only_for_clean_grounded_answers(self):
+        usage = {"completion_tokens_details": {"reasoning_tokens": 7}}
+        self.assertEqual(metadata_issues(ALIAS, {"content": "{}"}, usage, PROFILE), [])
+        self.assertEqual(metadata_issues(ALIAS, {}, usage, {
+            **PROFILE, "thinking": {"type": "enabled"}}), ["REASONING_TOKENS_NONZERO"])
+        answer = {"outcome": "ANSWER", "issues": [], "claims": [
+            {"text": "پاسخ", "citation": {"chunk_id": "c1", "quote": "شاهد"}}]}
+        with self.assertLogs("arvan_gateway", level="WARNING") as logs:
+            result = finalize_generation(answer, usage)
+        self.assertEqual(public_result(result)["state"], "READY")
+        self.assertEqual(logs.output, [
+            "WARNING:arvan_gateway:ARVAN_PROVIDER_REASONING_TOKENS_REPORTED"])
+        with patch("arvan_gateway.logger.warning") as warn:
+            rejected = {**answer, "issues": ["QUOTE_NOT_VERIFIED"]}
+            self.assertEqual(public_result(finalize_generation(rejected, usage))["state"],
+                             "REVIEW_REQUIRED")
+            leaky = {**answer, "claims": [{"text": "<think>private</think>",
+                                         "citation": {"chunk_id": "c1", "quote": "شاهد"}}]}
+            self.assertEqual(public_result(finalize_generation(leaky, usage))["state"],
+                             "REVIEW_REQUIRED")
+            warn.assert_not_called()
+        self.assertEqual(metadata_issues(ALIAS, {"content": '<analysis>private</analysis>'},
+                                         usage, PROFILE), ["REASONING_CONTENT_PRESENT"])
 
     def test_reasoning_retry_accepts_only_a_fresh_validated_result(self):
         answer = {"outcome": "ANSWER", "issues": [], "claims": [

@@ -1,5 +1,18 @@
 """Explicit response compatibility for the pinned Arvan C340 request."""
 
+import logging
+
+from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
+
+logger = logging.getLogger(__name__)
+
+
+def reasoning_counts(usage):
+    return [container["reasoning_tokens"]
+            for container in (usage.get("completion_tokens_details", {}), usage)
+            if "reasoning_tokens" in container]
+
+
 def metadata_issues(doc, message, usage, profile):
     expected = profile["model"]
     returned = doc.get("model")
@@ -14,19 +27,31 @@ def metadata_issues(doc, message, usage, profile):
     details = usage.get("completion_tokens_details", {})
     if not isinstance(details, dict):
         return issues + ["REASONING_USAGE_INVALID"]
-    reported = [container["reasoning_tokens"] for container in (details, usage)
-                if "reasoning_tokens" in container]
+    reported = reasoning_counts(usage)
     omission_allowed = arvan_flash and profile.get("thinking") == {"type": "disabled"}
     if any(type(value) is not int or value < 0 for value in reported):
         issues.append("REASONING_COUNT_INVALID")
-    elif any(value != 0 for value in reported):
+    elif not omission_allowed and any(value != 0 for value in reported):
         issues.append("REASONING_TOKENS_NONZERO")
     elif not (reported or omission_allowed):
         issues.append("REASONING_COUNT_MISSING")
-    if any(message.get(key) not in (None, "")
-           for key in ("reasoning", "reasoning_content", "reasoning_details")):
+    if (any(message.get(key) not in (None, "")
+            for key in ("reasoning", "reasoning_content", "reasoning_details"))
+            or has_reasoning_markup(message.get("content"))):
         issues.append("REASONING_CONTENT_PRESENT")
     return issues
+
+
+def finalize_generation(result, usage):
+    """Record provider usage only after the pinned producer validated the answer."""
+    if result["outcome"] == "ANSWER" and not result["issues"]:
+        if any(has_reasoning_markup(value)
+               for claim in result["claims"]
+               for value in (claim["text"], claim["citation"]["quote"])):
+            return {**result, "issues": ["REASONING_CONTENT_PRESENT"]}
+        if any(count > 0 for count in reasoning_counts(usage)):
+            logger.warning("ARVAN_PROVIDER_REASONING_TOKENS_REPORTED")
+    return result
 
 
 def generate_with_reasoning_retry(generate, reasoning_codes):
@@ -57,6 +82,10 @@ def overlay_generation(source):
         'system["content"] + "\\n\\n" + rule':
             'system["content"] + "\\n\\n" + rule + advisory_style(reasoning_retry=reasoning_retry)',
         'timeout=180)': 'timeout=provider_timeout)',
+        '    return result\n': (
+            '    from arvan_gateway import finalize_generation\n'
+            '    return finalize_generation(result, usage)\n'
+        ),
         'outputs.glob("C028_one_diagnostic_*/C028.summary.*.json")':
             'diagnostic_root.glob("C028_one_diagnostic_*/C028.summary.*.json")',
         '    issues = []\n    if doc.get("model") != profile["model"]:\n'

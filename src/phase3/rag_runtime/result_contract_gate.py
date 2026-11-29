@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 from dataclasses import dataclass
 from typing import Mapping
 
@@ -192,9 +193,21 @@ def validate_no_dispatch_context_ready(
     }
 
 
+_REASONING_MARKUP = re.compile(
+    r"<\s*/?\s*(?:think|thinking|analysis|reasoning)(?=[\s/>])"
+    r"|<\|\s*(?:analysis|reasoning)\s*\|>"
+    r"|(?m:^\s*(?:chain[- ]of[- ]thought|reasoning process|زنجیره[ٔ‌ی ]*استدلال)\s*[:：])",
+    re.IGNORECASE,
+)
+
+
+def has_reasoning_markup(text):
+    return isinstance(text, str) and _REASONING_MARKUP.search(text) is not None
+
+
 def staging_display_text(text):
     """Trim presentation padding after producer checks, leaving evidence untouched."""
-    if not isinstance(text, str):
+    if not isinstance(text, str) or has_reasoning_markup(text):
         raise ValueError("invalid display claim")
     text = text.strip()
     if not 1 <= len(text) <= 2000:
