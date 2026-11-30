@@ -22,6 +22,10 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
 from src.phase3.rag_runtime.attempt_telemetry import (
     AttemptTelemetry, REASONING_REVIEW_REASONS, generation_failure,
 )
+from src.phase3.rag_runtime.provider_generation import (
+    COMPLETION_TOKEN_LIMIT, USAGE_REVIEW_REASONS, generate_with_bounded_retry,
+    overlay_provider_usage, provider_usage_issue,
+)
 from src.phase3.rag_runtime.result_contract_gate import (
     exact_citation_span, has_reasoning_markup, overlay_citation_match, staging_display_text,
 )
@@ -155,7 +159,7 @@ class ArvanLiveDispatch:
         infra = Path(__file__).resolve().parents[3] / "infra/nb23-v4"
         sys.path.insert(0, str(infra))
         try:
-            from arvan_gateway import (advisory_style, contextualizer, generate_with_reasoning_retry,
+            from arvan_gateway import (advisory_style, contextualizer,
                                        metadata_issues, overlay_generation, producer_issue_category, thread_guidance)
             from worker import ENGINE_SHA
         finally:
@@ -174,8 +178,10 @@ class ArvanLiveDispatch:
 
         namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": metadata_issues,
                      "thread_guidance": thread_guidance, "advisory_style": citation_advisory,
-                     "exact_citation_span": exact_citation_span}
-        generation_source = overlay_citation_match(overlay_generation(source.decode()))
+                     "exact_citation_span": exact_citation_span,
+                     "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
+                     "provider_usage_issue": provider_usage_issue}
+        generation_source = overlay_provider_usage(overlay_citation_match(overlay_generation(source.decode())))
         exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
         def generate(source, attempt_id, turns=()):
@@ -185,7 +191,9 @@ class ArvanLiveDispatch:
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
                         provider_timeout=timeout, reasoning_retry=retry)
-            return generate_with_reasoning_retry(call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES))
+            return generate_with_bounded_retry(
+                call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
+                producer_issue_category)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -200,7 +208,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 b"|grounded-cache-v3").hexdigest()
+                                 b"|grounded-cache-v4").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -372,7 +380,7 @@ class ArvanLiveDispatch:
                 if result["state"] != "REVIEW_REQUIRED":
                     return result, None
                 for reason in ("RETURNED_MODEL_REVIEW", *REASONING_REVIEW_REASONS,
-                               *PROVIDER_RESPONSE_ISSUES, "REASONING_MISSING_OR_NONZERO"):
+                               *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS, "REASONING_MISSING_OR_NONZERO"):
                     if reason in producer["issues"]:
                         return result, reason
                 if self.producer_issue_category is not None:

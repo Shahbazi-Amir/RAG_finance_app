@@ -33,6 +33,38 @@ from src.phase3.rag_runtime.attempt_telemetry import REASONING_REVIEW_REASONS
 REASONING = "REASONING_COUNT_MISSING"
 
 
+class ProviderGenerationTests(unittest.TestCase):
+    def test_usage_bound_preserves_metering_and_rejects_overflow(self):
+        from src.phase3.rag_runtime.provider_generation import (
+            COMPLETION_TOKEN_LIMIT, provider_usage_issue,
+        )
+        self.assertIsNone(provider_usage_issue(True, 650, COMPLETION_TOKEN_LIMIT))
+        self.assertEqual(provider_usage_issue(True, 901, COMPLETION_TOKEN_LIMIT),
+                         "PROVIDER_COMPLETION_CAP_EXCEEDED")
+        self.assertEqual(provider_usage_issue(False, None, COMPLETION_TOKEN_LIMIT),
+                         "PROVIDER_USAGE_INVALID")
+
+    def test_transient_http_error_retries_inside_shared_budget(self):
+        from urllib.error import HTTPError
+        from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
+
+        fail = HTTPError("", 502, "", None, None)
+        answer = {"issues": []}
+        call = Mock(side_effect=[fail, answer])
+        pause = Mock()
+        result = generate_with_bounded_retry(call, (), lambda _: None,
+                                             clock=lambda: 0, pause=pause)
+        self.assertEqual(result, answer)
+        self.assertEqual(call.call_count, 2)
+        pause.assert_called_once_with(0.5)
+
+        call = Mock(side_effect=fail)
+        with self.assertRaises(HTTPError):
+            generate_with_bounded_retry(call, (), lambda _: None,
+                                        clock=Mock(side_effect=[0, 0, 230]), pause=pause)
+        self.assertEqual(call.call_count, 1)
+
+
 class PersianQuoteTests(unittest.TestCase):
     def test_returns_verbatim_selected_chunk_span_after_typographic_match(self):
         original = "سواد مالي، پول را بودجه‌ بندی می‌کند."
