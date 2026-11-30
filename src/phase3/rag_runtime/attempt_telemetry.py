@@ -4,7 +4,7 @@ import sqlite3
 from urllib.error import HTTPError, URLError
 
 from src.phase3.rag_runtime.arvan_turn_policy import private_database
-from src.phase3.rag_runtime.provider_generation import USAGE_REVIEW_REASONS
+from src.phase3.rag_runtime.provider_generation import NON_REASONING_REVIEW, USAGE_REVIEW_REASONS
 
 
 STAGES = ("queue_ms", "retrieval_ms", "generation_ms", "contract_gate_ms", "save_ms", "rewrite_ms")
@@ -22,7 +22,7 @@ REASONING_REVIEW_REASONS = (
 
 REVIEW_REASONS = frozenset({
     "RETURNED_MODEL_REVIEW", "REASONING_MISSING_OR_NONZERO",
-    "ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW", *USAGE_REVIEW_REASONS,
+    "ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW", *USAGE_REVIEW_REASONS, NON_REASONING_REVIEW,
     "PRODUCER_EVIDENCE_OR_FORMAT", "INVALID_PROJECTION", *REASONING_REVIEW_REASONS,
     "OUTPUT_NOT_VALID_JSON", "OUTPUT_SCHEMA_INVALID", "NO_ANSWER_HAS_CLAIMS",
     "INVALID_OUTCOME_OR_MISSING_CLAIM_CITATIONS", "CITATION_FIELDS_MISSING_OR_INVALID",

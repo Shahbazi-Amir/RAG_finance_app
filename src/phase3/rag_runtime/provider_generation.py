@@ -13,6 +13,7 @@ _REQUEST_CONTEXT = ContextVar("provider_request_context", default=None)
 _LOG = logging.getLogger(__name__)
 _FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls",
                              "function_call", "insufficient_system_resource"})
+NON_REASONING_REVIEW = "PROVIDER_NON_REASONING_UNVERIFIED"
 TEMPORARY_PROVIDER_STATUSES = frozenset({502, 503, 504})
 USAGE_REVIEW_REASONS = ("PROVIDER_USAGE_INVALID", "PROVIDER_COMPLETION_CAP_EXCEEDED")
 
@@ -65,17 +66,35 @@ def _log_provider_event(**fields):
         }, sort_keys=True))
 
 
+def require_non_reasoning_issue(usage, message):
+    if not isinstance(usage, dict) or not isinstance(message, dict):
+        return NON_REASONING_REVIEW
+    details = usage.get("completion_tokens_details", {})
+    if not isinstance(details, dict):
+        return NON_REASONING_REVIEW
+    counts = [value["reasoning_tokens"] for value in (details, usage)
+              if "reasoning_tokens" in value]
+    if (not counts or any(type(count) is not int or count != 0 for count in counts)
+            or any(message.get(key) not in (None, "") for key in
+                   ("reasoning", "reasoning_content", "reasoning_details"))):
+        return NON_REASONING_REVIEW
+    return None
+
+
 def overlay_provider_usage(source):
     anchors = {
         '    }, "C340_PROFILE_MISMATCH")\n': (
             '    }, "C340_PROFILE_MISMATCH")\n'
-            '    profile = {**profile, "max_tokens": COMPLETION_TOKEN_LIMIT}\n'
+            '    profile = {**profile, "max_tokens": COMPLETION_TOKEN_LIMIT, "enable_thinking": False}\n'
         ),
         '    if not valid_usage or ct > profile["max_tokens"]:\n'
         '        issues.append("USAGE_OR_OUTPUT_CAP_REVIEW")\n': (
             '    usage_issue = provider_usage_issue(valid_usage, ct, profile["max_tokens"], usage=usage, finish_reason=choice.get("finish_reason"))\n'
             '    if usage_issue:\n'
             '        issues.append(usage_issue)\n'
+            '    reasoning_issue = require_non_reasoning_issue(usage, choice["message"])\n'
+            '    if reasoning_issue:\n'
+            '        issues.append(reasoning_issue)\n'
         ),
     }
     for old, new in anchors.items():

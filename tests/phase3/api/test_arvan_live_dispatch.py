@@ -74,6 +74,27 @@ class ProviderGenerationTests(unittest.TestCase):
         self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
                          "REVIEW_REQUIRED")
 
+    def test_pins_verified_parameter_and_requires_explicit_non_reasoning(self):
+        from src.phase3.rag_runtime.provider_generation import (
+            NON_REASONING_REVIEW, overlay_provider_usage, require_non_reasoning_issue,
+        )
+        source = (
+            '    }, "C340_PROFILE_MISMATCH")\n'
+            '    if not valid_usage or ct > profile["max_tokens"]:\n'
+            '        issues.append("USAGE_OR_OUTPUT_CAP_REVIEW")\n'
+        )
+        updated = overlay_provider_usage(source)
+        self.assertIn('"enable_thinking": False', updated)
+        self.assertIn('require_non_reasoning_issue(usage, choice["message"])', updated)
+        self.assertIsNone(require_non_reasoning_issue(
+            {"completion_tokens_details": {"reasoning_tokens": 0}}, {}))
+        for usage, msg in (({}, {}), ({"reasoning_tokens": False}, {}),
+                           ({"reasoning_tokens": 1}, {}),
+                           ({"reasoning_tokens": 0}, {"reasoning_content": "private"})):
+            self.assertEqual(require_non_reasoning_issue(usage, msg), NON_REASONING_REVIEW)
+        self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
+                         "REVIEW_REQUIRED")
+
     def test_transient_http_error_retries_inside_shared_budget(self):
         from urllib.error import HTTPError
         from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
