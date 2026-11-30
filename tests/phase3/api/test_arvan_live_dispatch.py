@@ -2,6 +2,7 @@
 from dataclasses import replace
 import hashlib
 import inspect
+import json
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -114,23 +115,58 @@ class ProviderGenerationTests(unittest.TestCase):
 
     def test_transient_http_error_retries_inside_shared_budget(self):
         from urllib.error import HTTPError
-        from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
+        from src.phase3.rag_runtime.provider_generation import (
+            generate_with_bounded_retry, provider_request_context,
+        )
 
-        fail = HTTPError("", 502, "", None, None)
+        fail = HTTPError("", 502, "private provider detail", None, None)
         answer = {"issues": []}
         call = Mock(side_effect=[fail, answer])
         pause = Mock()
-        result = generate_with_bounded_retry(call, (), lambda _: None,
-                                             clock=lambda: 0, pause=pause)
+        with provider_request_context("a" * 32, "b" * 32), self.assertLogs(
+                "src.phase3.rag_runtime.provider_generation") as logs:
+            result = generate_with_bounded_retry(call, (), lambda _: None,
+                                                 clock=lambda: 0, pause=pause)
         self.assertEqual(result, answer)
         self.assertEqual(call.call_count, 2)
         pause.assert_called_once_with(0.5)
+        self.assertNotIn("private provider detail", "\n".join(logs.output))
+        retry, = [json.loads(record.getMessage().split(" ", 1)[1])
+                  for record in logs.records
+                  if record.getMessage().startswith("ARVAN_PROVIDER_RETRY ")]
+        self.assertEqual(
+            (retry["request_id"], retry["attempt"], retry["reason"], retry["provider_http_status"]),
+            ("a" * 32, 1, "HTTPError", 502))
 
         call = Mock(side_effect=fail)
-        with self.assertRaises(HTTPError):
-            generate_with_bounded_retry(call, (), lambda _: None,
-                                        clock=Mock(side_effect=[0, 0, 230]), pause=pause)
+        with provider_request_context("a" * 32, "b" * 32), self.assertLogs(
+                "src.phase3.rag_runtime.provider_generation") as logs:
+            with self.assertRaises(HTTPError):
+                generate_with_bounded_retry(call, (), lambda _: None,
+                                            clock=Mock(side_effect=[0, 0, 230]), pause=pause)
         self.assertEqual(call.call_count, 1)
+        self.assertNotIn("ARVAN_PROVIDER_RETRY", "\n".join(logs.output))
+
+    def test_contract_retry_logs_canonical_issue_codes(self):
+        from src.phase3.rag_runtime.provider_generation import (
+            generate_with_bounded_retry, provider_request_context,
+        )
+
+        rejected = {"issues": ["CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK",
+                               "CLAIM_2:QUOTE_NOT_IN_REFERENCED_CHUNK"]}
+        answer = {"issues": []}
+        call = Mock(side_effect=[rejected, answer])
+        with provider_request_context("a" * 32, "b" * 32), self.assertLogs(
+                "src.phase3.rag_runtime.provider_generation") as logs:
+            self.assertIs(generate_with_bounded_retry(
+                call, (), producer_issue_category, clock=lambda: 0), answer)
+        record, = logs.records
+        message = record.getMessage()
+        self.assertTrue(message.startswith("ARVAN_PROVIDER_RETRY "))
+        self.assertNotIn("CLAIM_", message)
+        event = json.loads(message.split(" ", 1)[1])
+        self.assertEqual(event["reason"], "CONTRACT_REPAIR")
+        self.assertEqual(event["issue_codes"], ["QUOTE_NOT_IN_REFERENCED_CHUNK"])
 
 
 class PersianQuoteTests(unittest.TestCase):

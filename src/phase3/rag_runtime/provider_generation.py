@@ -58,10 +58,10 @@ def provider_usage_issue(valid_usage, completion_tokens, limit, *, usage=None, f
     return issue
 
 
-def _log_provider_event(**fields):
+def _log_provider_event(*, event="ARVAN_PROVIDER_METRICS", **fields):
     ids = _REQUEST_CONTEXT.get()
     if ids and all(isinstance(v, str) and re.fullmatch("[a-f0-9]{32}", v) for v in ids[:2]):
-        _LOG.warning("ARVAN_PROVIDER_METRICS %s", json.dumps({
+        _LOG.warning("%s %s", event, json.dumps({
             "request_id": ids[0], "trace_id": ids[1],
             "generation_ms": round((monotonic() - ids[2]) * 1000), **fields,
         }, sort_keys=True))
@@ -118,12 +118,22 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             if (exc.code not in TEMPORARY_PROVIDER_STATUSES or attempt == 2
                     or deadline - clock() < delay + 15):
                 raise
+            _log_provider_event(event="ARVAN_PROVIDER_RETRY", attempt=attempt + 1,
+                                reason="HTTPError", provider_http_status=status)
             pause(delay)
             continue
         issues = result.get("issues")
         if (attempt == 2 or repair or deadline - clock() < 15
-                or not isinstance(issues, list) or not issues
-                or not all(isinstance(issue, str) and (
-                    issue in retryable_issues or issue_category(issue)) for issue in issues)):
+                or not isinstance(issues, list) or not issues):
             return result
+        reasons = []
+        for issue in issues:
+            if not isinstance(issue, str):
+                return result
+            reason = issue if issue in retryable_issues else issue_category(issue)
+            if not reason:
+                return result
+            reasons.append(reason)
+        _log_provider_event(event="ARVAN_PROVIDER_RETRY", attempt=attempt + 1,
+                            reason="CONTRACT_REPAIR", issue_codes=list(dict.fromkeys(reasons)))
         repair = True
