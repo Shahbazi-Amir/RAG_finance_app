@@ -8,6 +8,7 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 
 COMPLETION_TOKEN_LIMIT = 4096
+ARVAN_ANSWER_MODEL = "Gemini-2.5-Flash-lite"
 _REQUEST_CONTEXT = ContextVar("provider_request_context", default=None)
 _LOG = logging.getLogger(__name__)
 _FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls",
@@ -66,15 +67,27 @@ def _log_provider_event(**fields):
         }, sort_keys=True))
 
 
+def answer_profile(model, *, completion_parameter="max_tokens", temperature=0):
+    """Keep the answer cap independent of the gateway's parameter spelling."""
+    if completion_parameter not in {"max_tokens", "max_completion_tokens"}:
+        raise ValueError("INVALID_COMPLETION_PARAMETER")
+    profile = {"model": model, completion_parameter: COMPLETION_TOKEN_LIMIT}
+    if temperature is not None:
+        profile["temperature"] = temperature
+    if model.lower().startswith("deepseek"):
+        profile.update(thinking={"type": "disabled"}, enable_thinking=False)
+    return profile
+
+
 def overlay_provider_usage(source):
     anchors = {
         '    }, "C340_PROFILE_MISMATCH")\n': (
             '    }, "C340_PROFILE_MISMATCH")\n'
-            '    profile = {**profile, "max_tokens": COMPLETION_TOKEN_LIMIT, "enable_thinking": False}\n'
+            '    profile = answer_profile(ARVAN_ANSWER_MODEL)\n'
         ),
         '    if not valid_usage or ct > profile["max_tokens"]:\n'
         '        issues.append("USAGE_OR_OUTPUT_CAP_REVIEW")\n': (
-            '    usage_issue = provider_usage_issue(valid_usage, ct, profile["max_tokens"], usage=usage, finish_reason=choice.get("finish_reason"))\n'
+            '    usage_issue = provider_usage_issue(valid_usage, ct, COMPLETION_TOKEN_LIMIT, usage=usage, finish_reason=choice.get("finish_reason"))\n'
             '    if usage_issue:\n'
             '        issues.append(usage_issue)\n'
         ),

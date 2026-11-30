@@ -72,7 +72,8 @@ class ProviderGenerationTests(unittest.TestCase):
 
     def test_overlay_keeps_provider_controls_without_requiring_zero_reasoning(self):
         from src.phase3.rag_runtime.provider_generation import (
-            COMPLETION_TOKEN_LIMIT, overlay_provider_usage, provider_usage_issue,
+            ARVAN_ANSWER_MODEL, COMPLETION_TOKEN_LIMIT, answer_profile,
+            overlay_provider_usage, provider_usage_issue,
         )
         source = (
             'def check(profile, valid_usage, ct, usage, choice):\n'
@@ -84,17 +85,32 @@ class ProviderGenerationTests(unittest.TestCase):
             '    return profile, issues\n'
         )
         namespace = {"COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
+                     "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
                      "need": lambda *_: None, "provider_usage_issue": provider_usage_issue}
         exec(overlay_provider_usage(source), namespace)
         for usage in ({}, {"reasoning_tokens": 3000}):
             message = {"content": "مستند", "reasoning_content": "private"}
             profile, issues = namespace["check"](
                 PROFILE, True, 3500, usage, {"finish_reason": "stop", "message": message})
-            self.assertEqual(profile, {**PROFILE, "max_tokens": 4096, "enable_thinking": False})
+            self.assertEqual(profile, {"model": "Gemini-2.5-Flash-lite",
+                                       "max_tokens": 4096, "temperature": 0})
             self.assertEqual(issues, [])
-            self.assertEqual(isolate_reasoning_content(message, profile), {"content": "مستند"})
+            self.assertEqual(isolate_reasoning_content(message, PROFILE), {"content": "مستند"})
         self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
                          "REVIEW_REQUIRED")
+
+    def test_vendor_specific_options(self):
+        from src.phase3.rag_runtime.provider_generation import answer_profile
+
+        self.assertEqual(answer_profile("DeepSeek-V4-Flash"), {
+            **PROFILE, "enable_thinking": False, "max_tokens": 4096, "temperature": 0,
+        })
+        self.assertEqual(answer_profile(
+            "GPT-6-Luna", completion_parameter="max_completion_tokens", temperature=None),
+            {"model": "GPT-6-Luna", "max_completion_tokens": 4096})
+        self.assertEqual(answer_profile("Gemini-2.5-Flash-lite"), {
+            "model": "Gemini-2.5-Flash-lite", "max_tokens": 4096, "temperature": 0,
+        })
 
     def test_transient_http_error_retries_inside_shared_budget(self):
         from urllib.error import HTTPError

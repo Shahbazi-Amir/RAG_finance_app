@@ -23,7 +23,8 @@ from src.phase3.rag_runtime.attempt_telemetry import (
     AttemptTelemetry, REASONING_REVIEW_REASONS, generation_failure,
 )
 from src.phase3.rag_runtime.provider_generation import (
-    COMPLETION_TOKEN_LIMIT, NON_REASONING_REVIEW, USAGE_REVIEW_REASONS, generate_with_bounded_retry,
+    ARVAN_ANSWER_MODEL, COMPLETION_TOKEN_LIMIT, NON_REASONING_REVIEW, USAGE_REVIEW_REASONS,
+    answer_profile, generate_with_bounded_retry,
     overlay_provider_usage, provider_request_context, provider_usage_issue,
 )
 from src.phase3.rag_runtime.result_contract_gate import (
@@ -176,7 +177,12 @@ class ArvanLiveDispatch:
                 )
             return instructions
 
-        namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": metadata_issues,
+        def answer_metadata_issues(doc, message, usage, profile):
+            return [issue for issue in metadata_issues(doc, message, usage, profile)
+                    if issue not in {"REASONING_COUNT_MISSING", "REASONING_TOKENS_NONZERO"}]
+
+        namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": answer_metadata_issues,
+                     "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
                      "thread_guidance": thread_guidance, "advisory_style": citation_advisory,
                      "exact_citation_span": exact_citation_span,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
@@ -208,7 +214,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 b"|grounded-cache-v7").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v8").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
