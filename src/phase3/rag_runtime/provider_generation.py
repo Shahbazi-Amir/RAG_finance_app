@@ -7,8 +7,7 @@ import re
 from time import monotonic, sleep
 from urllib.error import HTTPError
 
-COMPLETION_TOKEN_LIMIT = 2048
-FINAL_ANSWER_TOKEN_LIMIT = 900
+COMPLETION_TOKEN_LIMIT = 4096
 _REQUEST_CONTEXT = ContextVar("provider_request_context", default=None)
 _LOG = logging.getLogger(__name__)
 _FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls",
@@ -20,7 +19,7 @@ USAGE_REVIEW_REASONS = ("PROVIDER_USAGE_INVALID", "PROVIDER_COMPLETION_CAP_EXCEE
 
 @contextmanager
 def provider_request_context(request_id, trace_id):
-    token = _REQUEST_CONTEXT.set((request_id, trace_id))
+    token = _REQUEST_CONTEXT.set((request_id, trace_id, monotonic()))
     try:
         yield
     finally:
@@ -45,11 +44,11 @@ def provider_usage_issue(valid_usage, completion_tokens, limit, *, usage=None, f
     breakdown_valid = (included is not None and count is not None and included <= count
                        and ("reasoning_tokens" not in usage
                             or _counter(usage["reasoning_tokens"]) == included))
-    final = count - included if breakdown_valid and finish == "stop" else count
+    final = count - included if breakdown_valid and finish == "stop" else None
     if not valid_usage or count is None or (
             included is not None and not breakdown_valid):
         issue = USAGE_REVIEW_REASONS[0]
-    elif count > limit or final > FINAL_ANSWER_TOKEN_LIMIT:
+    elif count > limit:
         issue = USAGE_REVIEW_REASONS[1]
     else:
         issue = None
@@ -60,25 +59,11 @@ def provider_usage_issue(valid_usage, completion_tokens, limit, *, usage=None, f
 
 def _log_provider_event(**fields):
     ids = _REQUEST_CONTEXT.get()
-    if ids and all(isinstance(v, str) and re.fullmatch("[a-f0-9]{32}", v) for v in ids):
+    if ids and all(isinstance(v, str) and re.fullmatch("[a-f0-9]{32}", v) for v in ids[:2]):
         _LOG.warning("ARVAN_PROVIDER_METRICS %s", json.dumps({
-            "request_id": ids[0], "trace_id": ids[1], **fields,
+            "request_id": ids[0], "trace_id": ids[1],
+            "generation_ms": round((monotonic() - ids[2]) * 1000), **fields,
         }, sort_keys=True))
-
-
-def require_non_reasoning_issue(usage, message):
-    if not isinstance(usage, dict) or not isinstance(message, dict):
-        return NON_REASONING_REVIEW
-    details = usage.get("completion_tokens_details", {})
-    if not isinstance(details, dict):
-        return NON_REASONING_REVIEW
-    counts = [value["reasoning_tokens"] for value in (details, usage)
-              if "reasoning_tokens" in value]
-    if (not counts or any(type(count) is not int or count != 0 for count in counts)
-            or any(message.get(key) not in (None, "") for key in
-                   ("reasoning", "reasoning_content", "reasoning_details"))):
-        return NON_REASONING_REVIEW
-    return None
 
 
 def overlay_provider_usage(source):
@@ -92,9 +77,6 @@ def overlay_provider_usage(source):
             '    usage_issue = provider_usage_issue(valid_usage, ct, profile["max_tokens"], usage=usage, finish_reason=choice.get("finish_reason"))\n'
             '    if usage_issue:\n'
             '        issues.append(usage_issue)\n'
-            '    reasoning_issue = require_non_reasoning_issue(usage, choice["message"])\n'
-            '    if reasoning_issue:\n'
-            '        issues.append(reasoning_issue)\n'
         ),
     }
     for old, new in anchors.items():

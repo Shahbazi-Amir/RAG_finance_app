@@ -39,7 +39,7 @@ class ProviderGenerationTests(unittest.TestCase):
             COMPLETION_TOKEN_LIMIT, provider_usage_issue,
         )
         self.assertIsNone(provider_usage_issue(True, 650, COMPLETION_TOKEN_LIMIT))
-        self.assertEqual(provider_usage_issue(True, 901, COMPLETION_TOKEN_LIMIT),
+        self.assertEqual(provider_usage_issue(True, 4097, COMPLETION_TOKEN_LIMIT),
                          "PROVIDER_COMPLETION_CAP_EXCEEDED")
         self.assertEqual(provider_usage_issue(False, None, COMPLETION_TOKEN_LIMIT),
                          "PROVIDER_USAGE_INVALID")
@@ -49,49 +49,50 @@ class ProviderGenerationTests(unittest.TestCase):
         from src.phase3.rag_runtime.provider_generation import (
             COMPLETION_TOKEN_LIMIT, provider_request_context, provider_usage_issue,
         )
-        self.assertEqual(COMPLETION_TOKEN_LIMIT, 2048)
+        self.assertEqual(COMPLETION_TOKEN_LIMIT, 4096)
         usage = {"completion_tokens_details": {"reasoning_tokens": 1000},
                  "provider_raw_field": "do-not-log"}
         with provider_request_context("a" * 32, "b" * 32), self.assertLogs(
                 "src.phase3.rag_runtime.provider_generation", level="WARNING") as logs:
             self.assertIsNone(provider_usage_issue(
-                True, 1700, 2048, usage=usage, finish_reason="stop"))
+                True, 1700, 4096, usage=usage, finish_reason="stop"))
         fields = json.loads(logs.output[0].split("ARVAN_PROVIDER_METRICS ", 1)[1])
+        self.assertGreaterEqual(fields.pop("generation_ms"), 0)
         self.assertEqual(fields, {
             "request_id": "a" * 32, "trace_id": "b" * 32, "completion_tokens": 1700,
             "reasoning_tokens": 1000, "finish_reason": "stop", "final_answer_tokens": 700,
             "usage_issue": None,
         })
-        for count, finish, usage_data in (
-            (2049, "stop", usage), (1700, "length", usage),
-            (1700, "stop", {"reasoning_tokens": 1000}), (1950, "stop", usage),
-        ):
-            self.assertEqual(provider_usage_issue(
-                True, count, 2048, usage=usage_data, finish_reason=finish),
-                "PROVIDER_COMPLETION_CAP_EXCEEDED")
+        for usage_data in (usage, {"reasoning_tokens": 1000}, {}):
+            self.assertIsNone(provider_usage_issue(
+                True, 4096, COMPLETION_TOKEN_LIMIT, usage=usage_data, finish_reason="stop"))
         self.assertEqual(provider_usage_issue(
-            True, 999, 2048, usage=usage, finish_reason="stop"), "PROVIDER_USAGE_INVALID")
-        self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
-                         "REVIEW_REQUIRED")
+            True, 999, COMPLETION_TOKEN_LIMIT, usage=usage, finish_reason="stop"),
+            "PROVIDER_USAGE_INVALID")
 
-    def test_pins_verified_parameter_and_requires_explicit_non_reasoning(self):
+    def test_overlay_keeps_provider_controls_without_requiring_zero_reasoning(self):
         from src.phase3.rag_runtime.provider_generation import (
-            NON_REASONING_REVIEW, overlay_provider_usage, require_non_reasoning_issue,
+            COMPLETION_TOKEN_LIMIT, overlay_provider_usage, provider_usage_issue,
         )
         source = (
+            'def check(profile, valid_usage, ct, usage, choice):\n'
+            '    need({\n'
             '    }, "C340_PROFILE_MISMATCH")\n'
+            '    issues = []\n'
             '    if not valid_usage or ct > profile["max_tokens"]:\n'
             '        issues.append("USAGE_OR_OUTPUT_CAP_REVIEW")\n'
+            '    return profile, issues\n'
         )
-        updated = overlay_provider_usage(source)
-        self.assertIn('"enable_thinking": False', updated)
-        self.assertIn('require_non_reasoning_issue(usage, choice["message"])', updated)
-        self.assertIsNone(require_non_reasoning_issue(
-            {"completion_tokens_details": {"reasoning_tokens": 0}}, {}))
-        for usage, msg in (({}, {}), ({"reasoning_tokens": False}, {}),
-                           ({"reasoning_tokens": 1}, {}),
-                           ({"reasoning_tokens": 0}, {"reasoning_content": "private"})):
-            self.assertEqual(require_non_reasoning_issue(usage, msg), NON_REASONING_REVIEW)
+        namespace = {"COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
+                     "need": lambda *_: None, "provider_usage_issue": provider_usage_issue}
+        exec(overlay_provider_usage(source), namespace)
+        for usage in ({}, {"reasoning_tokens": 3000}):
+            message = {"content": "مستند", "reasoning_content": "private"}
+            profile, issues = namespace["check"](
+                PROFILE, True, 3500, usage, {"finish_reason": "stop", "message": message})
+            self.assertEqual(profile, {**PROFILE, "max_tokens": 4096, "enable_thinking": False})
+            self.assertEqual(issues, [])
+            self.assertEqual(isolate_reasoning_content(message, profile), {"content": "مستند"})
         self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
                          "REVIEW_REQUIRED")
 

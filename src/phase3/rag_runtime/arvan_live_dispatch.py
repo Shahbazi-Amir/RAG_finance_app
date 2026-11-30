@@ -24,7 +24,7 @@ from src.phase3.rag_runtime.attempt_telemetry import (
 )
 from src.phase3.rag_runtime.provider_generation import (
     COMPLETION_TOKEN_LIMIT, NON_REASONING_REVIEW, USAGE_REVIEW_REASONS, generate_with_bounded_retry,
-    overlay_provider_usage, provider_request_context, provider_usage_issue, require_non_reasoning_issue,
+    overlay_provider_usage, provider_request_context, provider_usage_issue,
 )
 from src.phase3.rag_runtime.result_contract_gate import (
     exact_citation_span, has_reasoning_markup, overlay_citation_match, staging_display_text,
@@ -180,8 +180,7 @@ class ArvanLiveDispatch:
                      "thread_guidance": thread_guidance, "advisory_style": citation_advisory,
                      "exact_citation_span": exact_citation_span,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
-                     "provider_usage_issue": provider_usage_issue,
-                     "require_non_reasoning_issue": require_non_reasoning_issue}
+                     "provider_usage_issue": provider_usage_issue}
         generation_source = overlay_provider_usage(overlay_citation_match(overlay_generation(source.decode())))
         exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
@@ -193,8 +192,7 @@ class ArvanLiveDispatch:
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
                         provider_timeout=timeout, reasoning_retry=retry)
             return generate_with_bounded_retry(
-                call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS,
-                       NON_REASONING_REVIEW),
+                call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
                 producer_issue_category)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
@@ -210,7 +208,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 b"|grounded-cache-v6").hexdigest()
+                                 b"|grounded-cache-v7").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
