@@ -44,6 +44,36 @@ class ProviderGenerationTests(unittest.TestCase):
         self.assertEqual(provider_usage_issue(False, None, COMPLETION_TOKEN_LIMIT),
                          "PROVIDER_USAGE_INVALID")
 
+    def test_stopped_reasoning_breakdown_and_safe_structured_log(self):
+        import json
+        from src.phase3.rag_runtime.provider_generation import (
+            COMPLETION_TOKEN_LIMIT, provider_request_context, provider_usage_issue,
+        )
+        self.assertEqual(COMPLETION_TOKEN_LIMIT, 2048)
+        usage = {"completion_tokens_details": {"reasoning_tokens": 1000},
+                 "provider_raw_field": "do-not-log"}
+        with provider_request_context("a" * 32, "b" * 32), self.assertLogs(
+                "src.phase3.rag_runtime.provider_generation", level="WARNING") as logs:
+            self.assertIsNone(provider_usage_issue(
+                True, 1700, 2048, usage=usage, finish_reason="stop"))
+        fields = json.loads(logs.output[0].split("ARVAN_PROVIDER_METRICS ", 1)[1])
+        self.assertEqual(fields, {
+            "request_id": "a" * 32, "trace_id": "b" * 32, "completion_tokens": 1700,
+            "reasoning_tokens": 1000, "finish_reason": "stop", "final_answer_tokens": 700,
+            "usage_issue": None,
+        })
+        for count, finish, usage_data in (
+            (2049, "stop", usage), (1700, "length", usage),
+            (1700, "stop", {"reasoning_tokens": 1000}), (1950, "stop", usage),
+        ):
+            self.assertEqual(provider_usage_issue(
+                True, count, 2048, usage=usage_data, finish_reason=finish),
+                "PROVIDER_COMPLETION_CAP_EXCEEDED")
+        self.assertEqual(provider_usage_issue(
+            True, 999, 2048, usage=usage, finish_reason="stop"), "PROVIDER_USAGE_INVALID")
+        self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
+                         "REVIEW_REQUIRED")
+
     def test_transient_http_error_retries_inside_shared_budget(self):
         from urllib.error import HTTPError
         from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry

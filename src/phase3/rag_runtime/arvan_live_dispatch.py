@@ -24,7 +24,7 @@ from src.phase3.rag_runtime.attempt_telemetry import (
 )
 from src.phase3.rag_runtime.provider_generation import (
     COMPLETION_TOKEN_LIMIT, USAGE_REVIEW_REASONS, generate_with_bounded_retry,
-    overlay_provider_usage, provider_usage_issue,
+    overlay_provider_usage, provider_request_context, provider_usage_issue,
 )
 from src.phase3.rag_runtime.result_contract_gate import (
     exact_citation_span, has_reasoning_markup, overlay_citation_match, staging_display_text,
@@ -208,7 +208,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 b"|grounded-cache-v4").hexdigest()
+                                 b"|grounded-cache-v5").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -395,7 +395,8 @@ class ArvanLiveDispatch:
     def _generate(self, key, binding, message_id, source, turns, share):
         review_reason = None
         try:
-            with self._measure(binding, "generation_ms"):
+            with (self._measure(binding, "generation_ms"),
+                  provider_request_context(binding.attempt_request_id, binding.attempt_trace_id)):
                 producer = (self.generate(source, binding.attempt_id, turns) if turns
                             else self.generate(source, binding.attempt_id))
             result, review_reason = self._project(binding, producer)
