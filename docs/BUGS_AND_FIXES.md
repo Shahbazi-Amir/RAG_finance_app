@@ -36,3 +36,36 @@ Four separate temporary accounts submitted concurrently through the public Histo
 | 4 | Gemini-2.5-Flash-lite | ANSWER | 3200 | 318 | 0 | stop | 0 | 0 |
 
 The four-user gate passed 4/4 with zero `LIVE_TIMEOUT`, final HTTP 503 or 504, `PROVIDER_COMPLETION_CAP_EXCEEDED`, `QUOTE_NOT_IN_REFERENCED_CHUNK`, or empty HTTP responses. The initial generation for request 2 produced a provider metrics event with 147 completion tokens and no provider HTTP error. Its internal retry reason was not recorded. All 4 temporary accounts were deleted and a Keycloak lookup verified that the run left zero accounts.
+
+## SPEC-V02-4 to SPEC-V02-5B
+
+Here FIXED records a delivered correction with the stated evidence. Owner acceptance remains pending.
+
+| ID | Issue or requirement | Status | Exact change or evidence | Verification |
+| --- | --- | --- | --- | --- |
+| BUG-11 | Evaluate CPU reranker latency and reduced retrieval depth without losing evidence | DEFERRED | `665f02bc85dc9fa6ea7d3ae9b6f2075433c5f5c7` | Depths 50 and 35 lost evidence. The active settings stayed at 100 and INT8. |
+| BUG-12 | Producer retry telemetry did not identify safely classified contract or transport causes | FIXED | `ac66de425b4d4c7055e71a22e5db4a2a3593784f` | Allowlisted retry reasons and counters. No question or provider payload in the event. |
+| BUG-13 | FP32 candidate changed ranking and lost one reference citation | DEFERRED | Audit recorded in `f5ea6815b8a8312b1cda5bb1837aa09b6ddac105` for executable baseline `ac66de425b4d4c7055e71a22e5db4a2a3593784f` | 12/13 citations retained versus 13/13 INT8. Keep the existing INT8. |
+| BUG-14 | Product session eviction, short TTL and nonselective loss on unauthorized responses | FIXED | `f5ea6815b8a8312b1cda5bb1837aa09b6ddac105`, recovery evidence `6d5d5c5124a23e69da86f0aa674f83fc9b8409a2` | Three concurrent sessions with independent aliases, fourth evicts oldest, 30/90-day policy and distinct temporary authentication errors. |
+| BUG-15 | Product logout needed browser completion at the IdP while preserving other sessions | FIXED | `f5ea6815b8a8312b1cda5bb1837aa09b6ddac105` | Live POST returned 303 to discovery endpoint. Registered callback worked and surviving sessions returned 200. GET returned 405. |
+| BUG-16 | Old SQLite schema and invalid cache results | FIXED | `f5ea6815b8a8312b1cda5bb1837aa09b6ddac105` | Additive version column, invalid-result eviction, safe cache events and 55/55 original cache rows preserved at deployment. |
+| BUG-17 | Review and technical failure could be confused with insufficient evidence | FIXED | `f5ea6815b8a8312b1cda5bb1837aa09b6ddac105` | Separate DTO paths and Persian messages for ANSWER, NO_ANSWER, REVIEW_REQUIRED and technical failures. |
+| BUG-18 | Old cached financial-literacy results were unreachable across version and question-mark changes | FIXED | `3f4f6a22a6497c3d4ba9261a3b32add82978327d` | Approved historical namespace is fenced to the same corpus fingerprint. Version provenance is preserved and invalid rows still fall back. The target legacy question returned five cited claims with a live hit in 459 ms. |
+| BUG-19 | Valid quote typography could be rejected by the reference matcher | FIXED | `3f4f6a22a6497c3d4ba9261a3b32add82978327d` | Digit, separator and joiner normalization still returns a verbatim span in the selected chunk. Fabrications and numeric changes are rejected. Producer output can still fail valid evidence checks. |
+| BUG-20 | Standalone assistant identity was missing from the local intent patterns | FIXED | `3f4f6a22a6497c3d4ba9261a3b32add82978327d` | Fixed assistant label, server dispatch bypass and suppression of the financial search banner for recognized identity prompts. The live DTO returned the exact fixed response in 380 ms without a cache or retrieval event. |
+| BUG-21 | Job and income questions reportedly received greetings | OPEN | Regression matrix added in `3f4f6a22a6497c3d4ba9261a3b32add82978327d` | The deployed pre-hotfix full-match detector did not classify the exact prompt as social. The live prompt took the financial route and returned two cited claims in 37,379 ms. Historical origin remains unverified. |
+| BUG-22 | Recognizable unrelated questions were submitted to financial retrieval | FIXED | `3f4f6a22a6497c3d4ba9261a3b32add82978327d` | Explicit standalone recipe, weather and match-result patterns are local. Mixed and financial prompts retain the financial path. |
+
+### Open work
+
+| ID | Category | Requirement | Status |
+| --- | --- | --- | --- |
+| BUG-23 | 2 · Authentication | Remove the intermediate exit/login screen and Runner copy. Label the action «خروج از حساب کاربری» and return directly to sign-in. | OPEN |
+| BUG-24 | 2 · Authentication | Enable Remember Me and verify sign-in/sign-out for the designated test account in Firefox. | OPEN |
+| BUG-25 | 2 · Sessions | List active sessions with IP display and manually revoke a chosen session. | OPEN |
+| BUG-26 | 3 · SPEC-V02-6 | Toggle the chat sidebar only by the explicit manual arrow. | OPEN |
+| BUG-27 | 3 · SPEC-V02-6 | Replace the red composer box with a simple focus treatment. | OPEN |
+| BUG-28 | 3 · SPEC-V02-6 | Soft delete chats while retaining their data in PostgreSQL. | OPEN |
+| BUG-29 | 4 · SPEC-V02-7 | Provide email-based forgotten-password recovery. | OPEN |
+| BUG-30 | 4 · SPEC-V02-8 | Use simpler, friendlier wording while preserving citation requirements. | OPEN |
+| BUG-31 | 4 · Infrastructure | Reassess the absence of AVX2 on the current Arvan CPU after the pilot. | DEFERRED |
