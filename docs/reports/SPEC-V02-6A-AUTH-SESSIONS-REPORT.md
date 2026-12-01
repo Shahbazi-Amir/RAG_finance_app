@@ -26,3 +26,11 @@
 اجرای نخست PostgreSQL 16 در دیتابیس سازوکار rollback روی دسترسی schema برای `history_app` شکست خورد. fixture جدید فقط در تراکنش آزمایشی همان مجوزهای واسط امضاشدهٔ Product را برقرار می‌کند و کنترل عدم دسترسی مستقیم به جدول را نیز انجام می‌دهد. خواندن فهرست نیاز به ارتقای قفل اختصاصی مالک ندارد. جهش قفل در عملیات جهش‌دهنده برای نشست قدیمی با NOWAIT به خطای قابل تکرار تبدیل می‌شود. [CI اولیه](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46595170938)
 
 کامیت کد و اصلاح fixture برابر `60501f03f357ef6975ea80948fcbe607fdc02cdf` است. اجرای اصلاح‌شده **۷/۷ PASS** بود. PostgreSQL 16 و 17، بازیابی، پاک‌سازی migration آزمایشی، آزمون‌های Firefox/Chromium/WebKit و job خصوصی API پاس شدند. Trivy برای هر دو تصویر صفر Critical و صفر High ثبت کرد. [CI اصلاح‌شده #46595669496](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46595669496)
+
+## پیش‌بررسی عملیاتی پس از تأیید مالک
+
+مالک مجوز اعمال 013 و بازنویسی محافظ Nginx در استقرار استاندارد را صادر کرد. CI اجرای `a0fd4be7b12e82b1fc203f6ab4c9afad615c4792` دوباره با ۷/۷ PASS و صفر Critical و High برای هر دو تصویر تطبیق داده شد. [CI #46596149524](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46596149524)
+
+نسخهٔ Keycloak آروان 26.8.2 است. ورودی مدیریتی سرور وجود دارد و اعتبارنامهٔ محدود revoker provision نشده است. در این نسخه، مسیر Admin API حذف نشست پیش از خواندن نشست هدف مجوز مدیریت کاربران Realm را می‌سنجد. همین سطح مدیریت امکان ویرایش و حذف حساب را هم می‌دهد. Role متعارف این مسیر `realm-management/manage-users` است و با محدودهٔ «صرفاً ابطال نشست» برابر نیست. به همین دلیل Service Account یا secret ساخته نشد و rollout برای تصمیم دربارهٔ مجوز گسترده‌تر یا واسط جداگانه منتظر ماند. [مسیر حذف نشست](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/resources/admin/RealmAdminResource.java#L3460)، [مسیر مدیریت حساب](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/services/resources/admin/UserResource.java#L3415)
+
+پیش‌بررسی فقط‌خواندنی نسخهٔ فعلی آروان ۵/۵ سرویس فعال، موتور مطابق هش پین‌شده و `rag-arvan-api:0600`، محافظ Nginx با `root:0600` و **۶۳/۶۳ رکورد کش منقضی‌نشده** را نشان داد. عدد ۵۸ به نقطهٔ زمانی آزمون 5C تعلق دارد. این مشاهده تأیید بقای کلیدها پس از استقرار 6A نیست. مهاجرت و بازنویسی محافظ در این مرحله اجرا نشدند. آزمون حساب «تست یک» و ابطال دستگاه دوم هنوز انجام نشده‌اند.

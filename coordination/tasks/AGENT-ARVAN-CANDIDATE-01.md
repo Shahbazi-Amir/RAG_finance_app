@@ -361,3 +361,10 @@ asserted.
 - **Implemented.** Evidence only in `docs/reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md` and this mission file.
 - **Tested.** [CI #46595669496](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46595669496) 7/7 PASS, including both PostgreSQL jobs, all three browsers and the existing signed Keycloak journey. API and Web Trivy 0 Critical / 0 High. `git diff --check` passed. No live gate was run for 6A.
 - **Dependencies.** Live 013 and 0600 operations, dedicated IdP revocation credential and the designated-account test remain pending. Supervisor acceptance remains separate.
+
+### SPEC-V02-6A-CORE live authorization and privilege review
+
+- **Subtask and input.** `SPEC-V02-6A-CORE`, Module 05 activities 4, 8 and 10 (`P3M05-A04/A08/A10`) and Module 18 activity 9 (`P3M18-A09`). Starting SHA `a0fd4be7b12e82b1fc203f6ab4c9afad615c4792`. Owner approved live 013 and the standard 0600 proof replacement.
+- **Implemented.** Evidence only in `docs/reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md` and this mission file. No live writes.
+- **Tested.** [CI #46596149524](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46596149524) matches source and passed 7/7 with 0 Critical / 0 High for both images. Read-only Arvan probes established version 26.8.2, availability of the admin input, absence of the scoped revoker, 5/5 active services, correct engine and proof metadata and 63 unexpired cache rows. The tagged upstream Keycloak source verifies the exact permission dependency.
+- **Decision and dependency.** The Admin API's Realm user-management grant exceeds session-only authority. The owner's decision on the permission boundary is required before provisioning and rollout. The designated-account test and live acceptance remain separate.
