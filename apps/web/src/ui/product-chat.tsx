@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import Link from 'next/link';
-import {conversations,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,
+import {conversations,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,mergeUnique,type ConversationView,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
@@ -90,7 +90,7 @@ function AnswerPanel({answer}:{answer:Answer}){
 }
 
 function LiveAnswer({result}:{result:StagingLiveResult}){
-  if(result.state==='REVIEW_REQUIRED')return <p role="status" className="history-answer">پاسخ برای بررسی نگه داشته شد.</p>;
+  if(result.state==='REVIEW_REQUIRED')return <p role="status" className="history-answer">{liveTechnicalFailureLabel('TECHNICAL_ERROR')}</p>;
   if(result.state==='UNKNOWN')return <p role="status" className="history-answer">{liveTechnicalFailureLabel(result.failure)}</p>;
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'?<p className="history-message-text">{result.reply}</p>:
@@ -106,8 +106,7 @@ function LiveAnswer({result}:{result:StagingLiveResult}){
 
 function LiveProgress({attempt}:{attempt:Attempt}){
   if(attempt.live?.state==='READY')return <LiveAnswer result={attempt.live}/>;
-  if(attempt.live?.state==='REVIEW_REQUIRED')return <p role="status">پاسخ برای بررسی نگه داشته شد.</p>;
-  if(attempt.live?.state==='UNKNOWN')return <LiveAnswer result={attempt.live}/>;
+  if(attempt.live?.state==='REVIEW_REQUIRED'||attempt.live?.state==='UNKNOWN')return <LiveAnswer result={attempt.live}/>;
   if(attempt.phase==='status_error')return <p role="status">خواندن وضعیت پاسخ از مرورگر ناموفق بود.</p>;
   if(isTerminal(attempt.phase)||attempt.phase==='attempt_unknown')
     return <p role="status">پاسخ در دسترس نیست.</p>;
@@ -132,6 +131,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const [threads,setThreads]=useState<Record<string,ThreadData>>({});
   const [attempts,setAttempts]=useState<Record<string,Attempt>>({});
   const [error,setError]=useState('');
+  const [listWarning,setListWarning]=useState(false);
+  const [threadWarning,setThreadWarning]=useState<string|null>(null);
+  const composerInput=useRef<HTMLTextAreaElement>(null);
+  const restoreComposer=useRef(false);
   const [quota,setQuota]=useState<DailyQuota|null>(null);
   const [mobileOpen,setMobileOpen]=useState(false);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
@@ -146,6 +149,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const [capabilityState,setCapabilityState]=useState<'loading'|'ready'|'unavailable'>('loading');
   const liveMode=capabilityState==='ready'&&runtimeCapability.send_mode==='LIVE_DISPATCH';
   const canSend=capabilityState==='ready'&&runtimeCapability.send_mode!=='DISABLED';
+  useEffect(()=>{
+    if(!restoreComposer.current||busy||listState!=='ready'||!canSend||mobileOpen)return;
+    restoreComposer.current=false;
+    composerInput.current?.focus({preventScroll:true});
+  },[busy,listState,canSend,mobileOpen]);
   const lost=useRef(false);
   // Never mix a former account's in-flight History with a new owner's page.
   const ownerFence=useRef(new OwnerFence());
@@ -201,7 +209,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     setAttempts({});setList({items:[],next:null,more:false});
     setThreads({});setSelected('draft:new');setDrafts({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
-    setQuota(null);setError('');setMobileOpen(false);setBusy(false);
+    setQuota(null);setError('');setListWarning(false);setThreadWarning(null);setMobileOpen(false);setBusy(false);
     if(recoverExpiredSession&&confirmed)window.location.replace('/login?reason=session_expired');
     return true;
   },[recoverExpiredSession]);
@@ -231,29 +239,25 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     const epoch=++listEpoch.current;
     try{
       // Keep the existing #49 browser A/B harness query `limit=2` stable.
-      const page=await conversations(2,append?cursor:null);
-      if(lost.current||!matchOwner(page.owner)||listEpoch.current!==epoch)return;
+      const page=await retryHistoryRead(()=>conversations(2,append?cursor:null),
+        ()=>!lost.current&&listEpoch.current===epoch);
+      if(lost.current||listEpoch.current!==epoch||!matchOwner(page.owner))return;
       setList(prev=>({items:append?mergeUnique(prev.items,page.items,x=>x.id):page.items,
         next:page.next,more:page.more}));
       setListState('ready');
+      setListWarning(false);
       if(!append)setSelected(current=>current==='draft:new'&&page.items.length?
         page.items[0].id:current);
     }catch(e){
-      if(invalidate(e)||lost.current)return;
-      if(listEpoch.current!==epoch)return;
+      if(lost.current||listEpoch.current!==epoch||invalidate(e))return;
       // An invalid owner-bearing page cannot safely coexist with a prior
       // owner's visible messages, composer and checkpoint correlations.
       if(e instanceof HistoryFailure&&e.reason==='invalid'){
         invalidate(new HistoryFailure(401,'unauthorized'),false);return;
       }
-      setList({items:[],next:null,more:false});
-      // An unavailable owner revalidation cannot attest to the cached
-      // conversation's identity. Hide messages immediately, retaining
-      // only GET-only non-secret checkpoint state for a later valid owner.
-      privacyEpoch.current++;
-      threadEpochs.current={};
-      setThreads({});
-      setListState('error');setQuota(null);
+      for(const id of Object.keys(threadEpochs.current))threadEpochs.current[id]++;
+      setListWarning(true);
+      setListState(current=>current==='ready'?current:'error');
     }
   },[invalidate,matchOwner]);
   const loadThread=useCallback(async (id:string,append=false,cursor:string|null=null)=>{
@@ -262,9 +266,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     const privacyAtStart=privacyEpoch.current;
     threadEpochs.current[id]=epoch;
     try{
-      const page=await messages(id,30,append?cursor:null);
+      const page=await retryHistoryRead(()=>messages(id,30,append?cursor:null),
+        ()=>!lost.current&&privacyEpoch.current===privacyAtStart&&threadEpochs.current[id]===epoch);
       if(lost.current||privacyEpoch.current!==privacyAtStart||
          threadEpochs.current[id]!==epoch||!matchOwner(page.owner))return;
+      setThreadWarning(current=>current===id?null:current);
       setThreads(all=>{
         if(privacyEpoch.current!==privacyAtStart)return all;
         const prev=all[id];
@@ -277,13 +283,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       });
     }catch(e){
       if(privacyEpoch.current!==privacyAtStart)return;
-      if(invalidate(e)||lost.current)return;
-      if(threadEpochs.current[id]!==epoch)return;
+      if(lost.current||threadEpochs.current[id]!==epoch||invalidate(e))return;
       if(e instanceof HistoryFailure&&e.reason==='invalid'){
         invalidate(new HistoryFailure(401,'unauthorized'),false);return;
       }
-      setThreads(all=>{const next={...all};delete next[id];return next;});
-      setError(failureLabel(e));
+      setThreadWarning(id);
     }
   },[invalidate,matchOwner]);
   const probe=useCallback(async (record:AttemptCheckpoint)=>{
@@ -513,6 +517,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       return;
     }
     jumpOnSend.current=true;
+    restoreComposer.current=true;
     sending.current=true;setBusy(true);setError('');
     setDrafts(all=>({...all,[selected]:''}));
     const attempt:Attempt={record,viewId:selected,question,phase:'sending',attemptId:null,
@@ -612,7 +617,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       <p role="status" data-testid="history-state" className="history-state">
         {listState==='loading'?'در حال بارگذاری…':
         listState==='unauthorized'?'نشست پایان یافته است.':
-        listState==='error'?'تاریخچه در دسترس نیست.':
+        listState==='error'?'بازخوانی تاریخچه کامل نشد.':
         list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
       </p>
       <nav aria-label="مکالمات ثبت‌شده" className="history-list">
@@ -665,10 +670,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         برای مشاهدهٔ گفت‌وگوها باید <Link href="/login">وارد حساب شوید</Link>.
       </p>}
       {error&&<p className="history-error" role="alert">{error}</p>}
-      {listState==='error'&&<p role="alert" data-testid="history-owner-revalidation-required"
-        className="history-error">
-        اتصال برای تأیید مالک و نشست برقرار نیست؛ پیام‌های قبلی موقتاً پنهان
-        و ارسال پرسش تا بازخوانی موفق غیرفعال است.
+      {(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
+        data-testid="history-owner-revalidation-required" className="history-note">
+        بازخوانی گفت‌وگو موقتاً انجام نشد.{' '}
+        <button type="button" onClick={()=>{void loadList();void loadThread(selected);}}>تلاش مجدد</button>
       </p>}
       </div>
       <div ref={messageLog} className="history-message-pane" onScroll={e=>{
@@ -746,7 +751,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         </div>
         <label htmlFor="product-question" className="sr-only">پرسش فارسی</label>
         <div className="composer">
-          <textarea id="product-question" rows={2} data-testid="history-question"
+          <textarea ref={composerInput} id="product-question" rows={2} data-testid="history-question"
             aria-describedby="product-runtime-capability"
             value={drafts[selected]??''} disabled={busy||!verifiedPage||!canSend}
             onKeyDown={e=>{

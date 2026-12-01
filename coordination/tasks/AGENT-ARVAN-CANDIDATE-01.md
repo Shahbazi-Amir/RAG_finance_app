@@ -308,3 +308,12 @@ passed 63 (one skipped). See the test paths above for the focused regressions.
 changed. Live checks cover one approved greeting and responsive/pending-scroll
 behavior. No additional paid grounded financial Send or Module 00/01 Gate is
 asserted.
+
+## SPEC-V02-5C memory, cache and History UX checkpoint
+
+- **Subtask SPEC-V02-5C-CORE.** Module 10 activities 2, 4 and 5 (`P3M10-A02/A04/A05`), Module 14 activities 3, 5 and 9–12 (`P3M14-A03/A05/A09/A10/A11/A12`).
+- **Baseline.** `RAG_finance_app` branch `phase3/completion`, observed local starting HEAD `fcab7a614e0298aa7a31fcd3c377ddd4808941f1`. Existing cache version, engine pin, Product DTO and 012 remain the inputs. Read-only Arvan telemetry informed the diagnostic, without per-question attribution.
+- **Implemented.** `apps/api/product_session_api.py`, `src/phase3/rag_runtime/arvan_live_dispatch.py`, `src/phase3/rag_runtime/arvan_turn_policy.py`, `apps/web/src/history/client.ts`, `apps/web/src/ui/answer-visibility.ts`, `apps/web/src/ui/product-chat.tsx`, `apps/web/app/history/history.css`, `tests/phase3/api/test_arvan_turn_policy.py`, `tests/phase3/ui/arvan-live-dispatch.test.mjs`, `tests/phase3/integration/ui/history_accessibility_browser.mjs`, `tests/phase3/integration/ui/product_chat_browser.py` and the [mission report](../../docs/reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md).
+- **Decision.** Use a bounded local rewrite for a dependent prompt. Keep standalone retrieval independent of private conversation history so shared-cache results cannot inherit it. Preserve review reason in technical telemetry and publish a generic temporary error.
+- **Tested locally.** `python3 -B -m unittest discover -s tests/phase3/api -p test_arvan_live_dispatch.py` (26) and `-p test_response_cache_migration.py` (4). `python3 -B -m pytest -q -p no:cacheprovider tests/phase3/api/test_arvan_turn_policy.py` (38), `TMPDIR=/tmp npm test` (152), `npm run typecheck`, `npm run lint`, `npm run build` and `git diff --check` passed. The cache-write fixture initially raced the generation thread and expected the old log shape. Explicit completion signalling and assertions for the updated event shape fixed the failures.
+- **Review and dependencies.** CI and live evidence pending at this checkpoint. The standard deployment rewrites an Nginx file with mode 0600, so that operation needs reconciliation with the explicit 0600 restriction. Supervisor and real-browser owner acceptance remain separate.

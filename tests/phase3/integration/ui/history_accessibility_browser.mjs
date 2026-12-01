@@ -1,4 +1,4 @@
-// Loopback-only browser coverage. Route fixtures model a read-only History API.
+// Loopback-only browser coverage. History reads and the failed Send are fixtures.
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 
@@ -35,6 +35,8 @@ try {
       await route.fulfill({status: 503});
     } else if(path.endsWith('/daily-quota')){
       await route.fulfill({json:{limit:100,remaining:99}});
+    } else if(path.includes('/message-requests/')){
+      await route.fulfill({status:503});
     } else if (path.endsWith('/conversations')) {
       if (availability === 'offline') return route.fulfill({status: 503});
       if (availability === 'revoked') return route.fulfill({status: 401});
@@ -65,7 +67,7 @@ try {
   const first = nav.getByRole('button', {name: titles[0]});
   const second = nav.getByRole('button', {name: titles[1]});
   await first.waitFor();
-  await log.getByText('پاسخ برای بررسی نگه داشته شد.').waitFor();
+  await log.getByText('پاسخ‌دهی با خطای موقت مواجه شد؛ لطفاً دوباره تلاش کنید.').waitFor();
   assert.equal(await page.getByTestId('history-owner-revalidation-required').count(),0);
   const composer=page.getByTestId('history-question');
   const send=page.getByRole('button',{name:'ارسال پرسش'});
@@ -78,6 +80,8 @@ try {
   assert.equal(new URL(page.url()).hash, '#product-main');
   assert.equal(await page.locator('#product-main').evaluate(el => el === document.activeElement), true);
   await second.click();
+  await composer.focus();
+  assert.equal(await composer.evaluate(el=>getComputedStyle(el).outlineStyle),'none');
   await log.getByText(/پیام گفت‌وگوی دوم/).waitFor();
   assert.equal(await second.getAttribute('aria-current'), 'page');
   assert.equal(await page.getByRole('button', {name:'ارسال پرسش'}).isDisabled(), true);
@@ -101,13 +105,14 @@ try {
   availability = 'offline';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-owner-revalidation-required').waitFor();
-  await log.getByText(/پیام گفت‌وگوی دوم/).waitFor({state:'hidden'});
+  await log.getByText(/پیام گفت‌وگوی دوم/).waitFor({state:'visible'});
   availability = 'ready';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await page.getByTestId('history-owner-revalidation-required').waitFor({state:'hidden'});
   await log.getByText(/پیام گفت‌وگوی دوم/).waitFor();
   assert.equal(await second.getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('.history-error[role=alert]').count(), 0, 'clear the failed History refresh alert after recovery');
-  console.log(engine + ' History: outage hides messages and GET-only recovery retains selection');
+  console.log(engine + ' History: outage keeps messages and GET-only recovery clears the warning');
 
   await page.setViewportSize({width:390,height:844});
   const trigger = page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'});
@@ -133,12 +138,17 @@ try {
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
   console.log(engine + ' mobile: modal semantics, focus trap, Escape and focus restoration, no overflow');
 
+  assert.equal(writes, 0);
+  await composer.fill('پرسش آزمایشی');
+  await send.click();
+  await page.waitForFunction(()=>document.activeElement?.id==='product-question');
+  assert.equal(writes, 1);
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-login-required').waitFor();
   assert.equal(await log.getByText(/پیام گفت‌وگوی دوم/).count(), 0);
-  assert.equal(writes, 0);
-  console.log(engine + ' revoked: History purged after 401, zero writes');
+  assert.equal(writes, 1);
+  console.log(engine + ' revoked: History purged after 401 without another write');
 } finally {
   await context.close();
   await browser.close();

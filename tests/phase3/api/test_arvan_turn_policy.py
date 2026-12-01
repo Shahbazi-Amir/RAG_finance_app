@@ -53,6 +53,45 @@ def test_isolated_turns_and_follow_up_rewrite():
         service.close()
 
 
+def test_standalone_in_open_thread_writes_and_reuses_shared_cache(tmp_path):
+    from threading import Event
+
+    from src.phase3.rag_runtime.arvan_live_dispatch import is_follow_up, rewrite_follow_up, user_live_result
+
+    history = tuple({"question": "سواد مالی چیست؟", "answer": "مدیریت پول"} for _ in range(10))
+    for question in ("بیشتر توضیح بده", "همون رو توضیح بده", "یک مثال عملی از همون بزن", "این یعنی چی؟"):
+        assert is_follow_up(question)
+        assert "سواد مالی" in rewrite_follow_up(question, history)
+    assert user_live_result(public_terminal_result("LIVE_REVIEW_REQUIRED")) == public_terminal_result("LIVE_EXECUTION_ERROR")
+    question = "با بدهی چی کار کنم؟"
+    assert not is_follow_up(question)
+    assert not is_follow_up("برای شغل دوم چه پیشنهادی داری؟؟؟")
+    service = ArvanLiveDispatch(tmp_path / "worker", Mock(return_value=ANSWER),
+                                LiveAnswerStore(tmp_path), rewrite=Mock())
+    service.cache = ResponseCache(tmp_path, 60, "revision")
+    service._exchange = Mock(side_effect=lambda req, _: {
+        "attempt_id": req["attempt_id"], "source": {"question": req["question"]}})
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    def enqueue(target, message, turns):
+        complete = Event()
+        permit = CommittedDispatchPermit("owner", AttemptBinding(
+            target.attempt_id, target.attempt_request_id, target.attempt_trace_id), uuid4())
+        assert service.slots.acquire(blocking=False)
+        service.enqueue(permit, target, question, message, turns, on_complete=lambda *_: complete.set())
+        assert complete.wait(5)
+    try:
+        enqueue(binding, "open-thread", history)
+        second = replace(binding, attempt_id="e" * 32, resolved_conversation_id="fresh-chat")
+        enqueue(second, "new-thread", ())
+        assert service.read(second, "new-thread")["outcome"] == "ANSWER"
+        service._exchange.assert_called_once()
+        service.generate.assert_called_once_with({"question": question}, binding.attempt_id)
+        service.rewrite.assert_not_called()
+    finally:
+        service.close()
+
+
 def test_cache_expiry_version_normalization_and_thread_exclusion():
     with TemporaryDirectory() as folder:
         now = [100]
@@ -157,6 +196,7 @@ def test_cache_hit_persists_new_turn_without_retrieval_or_provider(caplog):
             assert service.read(old, "missing", terminal_code="LIVE_REVIEW_REQUIRED") == held
             assert json.loads(caplog.records[-1].message.removeprefix("ARVAN_CACHE ")) == {
                 "event": "cache_hit", "reason": "VALID_RESULT", "version": "worker-a",
+                "intent": "STANDALONE", "memory_turns": 0,
                 "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
             }
             worker.assert_not_called()
@@ -201,10 +241,14 @@ def test_unusable_cached_result_falls_back_to_fresh_validated_retrieval(tmp_path
         service.generate.assert_called_once()
         assert service.read(binding, "message") == public_result(ANSWER)
         assert service.cache.read(question, contextual=False) == ANSWER
-        assert json.loads(caplog.records[-1].message.removeprefix("ARVAN_CACHE ")) == {
+        event, write = [json.loads(row.message.removeprefix("ARVAN_CACHE ")) for row in caplog.records
+                        if row.message.startswith("ARVAN_CACHE ")]
+        assert event == {
             "event": "cache_fallback", "reason": "INVALID_CACHED_RESULT", "version": "worker",
+            "intent": "STANDALONE", "memory_turns": 0,
             "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
         }
+        assert write == {"event": "cache_write", "intent": "STANDALONE", "trace_id": binding.attempt_trace_id}
     finally:
         service.close()
 

@@ -3,7 +3,21 @@ import test from 'node:test';
 import {
   decodeRuntimeCapability,selectRuntimeCapability
 } from '../../../apps/web/src/ui/runtime-capability.ts';
-import {recoverLiveResult} from '../../../apps/web/src/history/client.ts';
+import {HistoryFailure,recoverLiveResult,retryHistoryRead} from '../../../apps/web/src/history/client.ts';
+
+test('history read retries temporary failures twice and stops on a definitive denial',async()=>{
+  const pauses=[];
+  let calls=0;
+  const value=await retryHistoryRead(async()=>{
+    if(++calls<3)throw new HistoryFailure(503,'unavailable');
+    return 'same-owner';
+  },()=>true,async ms=>{pauses.push(ms);});
+  assert.equal(value,'same-owner');
+  assert.deepEqual(pauses,[500,1500]);
+  const denied=new HistoryFailure(401,'unauthorized');
+  await assert.rejects(retryHistoryRead(async()=>{throw denied;},()=>true,
+    async()=>assert.fail('401 is not retryable')),error=>error===denied);
+});
 
 test('the v2 live capability is opt-in and remains blocked by app-only policy',()=>{
   const input={appOnly:false,approvedNoDispatch:false,ciFixture:false,approvedLive:true};

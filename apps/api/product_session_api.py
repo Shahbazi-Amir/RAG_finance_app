@@ -34,7 +34,9 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
     after_definitive_commit, owner_scoped_claim_status, flag_reporter_unknown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import QuotaExceeded
-from src.phase3.rag_runtime.arvan_live_dispatch import BUSY_RETRY_SECONDS, public_terminal_result
+from src.phase3.rag_runtime.arvan_live_dispatch import (
+    BUSY_RETRY_SECONDS, is_follow_up, public_terminal_result, user_live_result,
+)
 from src.phase3.rag_runtime.dispatch_claim_test_stub import CountOnlyGatewayStub
 from src.phase3.rag_runtime.staging_invited_result_fixture import (
     InvitedBinding, FixedInvitedGatewayStub, PrivateFixtureResultLedger,
@@ -280,7 +282,9 @@ def session_messages(conversation_id: str, request: Request):
         for message, code in terminal_codes_by_message(
                 ctx["conn"], ctx["owner"], conversation_id, missing).items():
             answers[message] = public_terminal_result(code)
-        document["staging_live_answers"] = answers
+        document["staging_live_answers"] = {
+            message: user_live_result(result) for message, result in answers.items()
+        }
         return JSONResponse(document)
 
     return _signed_read(request, path, read, coherent_read=True)
@@ -829,11 +833,11 @@ def _recent_arvan_turns(conn, service, owner, conversation):
     # the actual, still-visible user messages and order by their chronology.
     rows = conn.execute("""SELECT id,body FROM history_l1.messages
          WHERE owner_id=%s AND conversation_id=%s AND role='user' AND id=ANY(%s)
-         ORDER BY created_at DESC,id DESC LIMIT 4""", (owner, conversation, eligible)).fetchall()
+         ORDER BY created_at DESC,id DESC LIMIT 10""", (owner, conversation, eligible)).fetchall()
     completed = service.history(owner, conversation, [row["id"] for row in rows])
-    return tuple({"question": row["body"][:500],
-                  "answer": " ".join(c["text"] for c in completed[row["id"]]["claims"])[:500]}
-                 for row in reversed(rows))
+    return tuple({"question": row["body"][:400],
+                  "answer": " ".join(c["text"] for c in completed[row["id"]]["claims"])[:400]}
+                 for row in reversed(rows) if row["id"] in completed)
 
 
 def _record_arvan_error(proof, attempt_id, state, reason):
@@ -879,7 +883,8 @@ def _run_arvan_send(request, raw_body, payload):
                 payload["client_message_id"], payload["idempotency_key"],
                 history.uid(), ctx["trace_id"])
             permit = claim_within_signed_t2(conn, owner, attempt)
-            turns = _recent_arvan_turns(conn, service, owner, payload["requested_conversation_id"])
+            if is_follow_up(payload["question"]):
+                turns = _recent_arvan_turns(conn, service, owner, payload["requested_conversation_id"])
             binding = _invited_binding_from_status(ctx, {
                 **receipt, "attempt_id": attempt["id"],
                 "attempt_request_id": attempt["attempt_request_id"],
@@ -947,7 +952,7 @@ def session_arvan_live_result(request: Request):
             "contract_version": "staging.arvan_live_result.v1",
             "attempt_id": doc["attempt_id"],
             "attempt_trace_id": doc["attempt_trace_id"],
-            **result,
+            **user_live_result(result),
         })
     return _signed_read(request, _ARVAN_RESULT_PATH, read, coherent_read=True)
 

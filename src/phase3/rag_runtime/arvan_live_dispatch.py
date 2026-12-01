@@ -42,6 +42,33 @@ WORKER_RESPONSE_TIMEOUT_SECONDS = 240
 BUSY_RETRY_SECONDS = 5
 
 
+def is_follow_up(question):
+    words = " ".join(re.sub(r"[^\w\s]", " ", normalized_query(question)).split())
+    return bool(re.search(
+        r"\b(?:همون|همان|همین|این مورد|اون مورد|این یعنی|آن یعنی)\b|"
+        r"^(?:(?:خب|حالا|لطفا) )?(?:بیشتر توضیح|ادامه|مثال بزن|چرا$|چطور$|یعنی چی$|"
+        r"در موردش|درباره اش|توضیح بیشتری)|^(?:یک )?مثال (?:عملی )?بزن$",
+        words,
+    ))
+
+
+def rewrite_follow_up(question, turns):
+    """Anchor a dependent request to the latest explicit topic in owner history."""
+    for turn in reversed(turns):
+        topic = turn["question"].strip()
+        if topic and not is_follow_up(topic):
+            return f"{topic[:350]} — {question[:140]}"
+    if turns and turns[-1]["answer"].strip():
+        return f'{turns[-1]["answer"].strip()[:350]} — {question[:140]}'
+    raise DispatchClaimDenied()
+
+
+def user_live_result(result):
+    if result["state"] == "REVIEW_REQUIRED":
+        return public_terminal_result("LIVE_EXECUTION_ERROR")
+    return result
+
+
 def conversational_reply(question):
     """Only route complete, recognized social prompts without financial content."""
     clean = re.sub(r"[^\w\s]", " ", question.replace("\u200c", " ").translate(
@@ -172,7 +199,7 @@ class ArvanLiveDispatch:
         infra = Path(__file__).resolve().parents[3] / "infra/nb23-v4"
         sys.path.insert(0, str(infra))
         try:
-            from arvan_gateway import (advisory_style, contextualizer,
+            from arvan_gateway import (advisory_style,
                                        metadata_issues, overlay_generation, producer_issue_category, thread_guidance)
             from worker import ENGINE_SHA
         finally:
@@ -185,7 +212,8 @@ class ArvanLiveDispatch:
             if reasoning_retry:
                 instructions += (
                     "\nشمارهٔ قطعه را دوباره با محل نقل‌قول تطبیق بده. برای هر ادعا، یک عبارت کوتاه "
-                    "و پیوسته از همان قطعه عیناً کپی کن. اگر قطعه شاهد ندارد، ادعا را حذف کن."
+                    "و پیوسته از همان قطعه عیناً کپی کن. اگر شواهد هیچ ادعایی را پشتیبانی نمی‌کنند، "
+                    "NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
                 )
             return instructions
 
@@ -208,7 +236,7 @@ class ArvanLiveDispatch:
                     return namespace["generate"](
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
-                        provider_timeout=timeout, reasoning_retry=retry)
+                        provider_timeout=min(timeout, 45) if retry else timeout, reasoning_retry=retry)
             return generate_with_bounded_retry(
                 call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
                 producer_issue_category)
@@ -216,8 +244,7 @@ class ArvanLiveDispatch:
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
             raise DispatchClaimDenied()
-        service = cls(worker_socket, generate, LiveAnswerStore(state),
-                      rewrite=contextualizer(diagnostic_root, gateway_settings))
+        service = cls(worker_socket, generate, LiveAnswerStore(state), rewrite=rewrite_follow_up)
         service.producer_issue_category = producer_issue_category
         if service._exchange({"probe": True}, 5) != {"ready": True}:
             raise DispatchClaimDenied()
@@ -319,8 +346,11 @@ class ArvanLiveDispatch:
         self._observe("start", binding.attempt_id)
         try:
             reply = conversational_reply(question)
-            if reply and self.store is not None:
-                result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply}
+            contextual = is_follow_up(question)
+            if self.store is not None and (reply or contextual and not turns):
+                result = {"state": "READY", "outcome": "NO_ANSWER", "claims": []}
+                if reply:
+                    result.update(outcome="CONVERSATIONAL", reply=reply)
                 try:
                     with self._measure(binding, "save_ms"):
                         self.store.save(binding, message_id, result, {
@@ -329,7 +359,7 @@ class ArvanLiveDispatch:
                     self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
                 else:
                     self._finish(key, result)
-            elif turns:
+            elif turns and contextual:
                 self._submit(self.generation, self._contextualize, key, binding, message_id, question, turns)
             else:
                 self._schedule_retrieval(key, binding, message_id, question, ())
@@ -355,9 +385,7 @@ class ArvanLiveDispatch:
     def _shared_query(query, turns):
         # A standalone first question must include a subject, not merely
         # an unresolved reference carried from outside the conversation.
-        return not turns and not re.match(
-            r"^(?:(?:خب|حالا)\s+)?(?:بیشتر\s+توضیح|ادامه(?:\s|$)|این\s|آن\s|اون\s|همین\s|چرا[؟?]?$)",
-            query.strip())
+        return not turns and not is_follow_up(query)
 
     def _schedule_retrieval(self, key, binding, message_id, question, turns):
         share = self._shared_query(question, turns)
@@ -376,6 +404,7 @@ class ArvanLiveDispatch:
                 cached, event, reason = None, "cache_fallback", "CACHE_STORE_UNAVAILABLE"
             logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
                 "event": event, "reason": reason, "version": self.cache.version,
+                "intent": "STANDALONE" if share else "FOLLOW_UP", "memory_turns": len(turns),
                 "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
             }))
             if cached is not None:
@@ -436,9 +465,13 @@ class ArvanLiveDispatch:
                 with self._measure(binding, "save_ms"):
                     self.store.save(binding, message_id, result, {
                         **producer, "cache_hit": False, "contextualized": bool(turns)})
-                if self.cache and share:
+                if self.cache and share and result["outcome"] == "ANSWER":
                     try:
-                        self.cache.save(source["question"], producer, contextual=False)
+                        if self.cache.save(source["question"], producer, contextual=False):
+                            logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
+                                "event": "cache_write", "intent": "STANDALONE",
+                                "trace_id": binding.attempt_trace_id,
+                            }))
                     except sqlite3.Error:
                         pass  # a cache write cannot hide an already durable answer
         except sqlite3.Error:

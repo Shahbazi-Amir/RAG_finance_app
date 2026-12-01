@@ -138,12 +138,13 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown):Prom
   let response:Response;
   try{
     response=await fetch('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
-      signal:AbortSignal.timeout(240_000),
+      signal:AbortSignal.timeout(method==='GET'&&/^conversations(?:[/?]|$)/.test(path)?8_000:240_000),
       headers:payload===undefined?undefined:{'Content-Type':'application/json'},
       body:payload===undefined?undefined:JSON.stringify(payload)});
   }catch{throw new HistoryFailure(0,'unknown');}
   if(!response.ok){
-    if(response.status===401)throw new HistoryFailure(401,'unauthorized');
+    if(response.status===401||(method==='GET'&&response.status===403))
+      throw new HistoryFailure(response.status,'unauthorized');
     if(method==='POST'&&response.status===429){
       const body=object(await response.json().catch(()=>null));
       if(body.code!=='DAILY_QUOTA_EXCEEDED')return invalid();
@@ -163,6 +164,21 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown):Prom
     throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
   }
   try{return await response.json();}catch{throw new HistoryFailure(0,'invalid');}
+}
+export async function retryHistoryRead<T>(
+  read:()=>Promise<T>, current:()=>boolean,
+  pause:(ms:number)=>Promise<void>=ms=>new Promise(resolve=>setTimeout(resolve,ms)),
+):Promise<T>{
+  for(const ms of [500,1500]){
+    try{return await read();}
+    catch(error){
+      if(!(error instanceof HistoryFailure&&['unknown','unavailable'].includes(error.reason))||!current())
+        throw error;
+      await pause(ms);
+      if(!current())throw error;
+    }
+  }
+  return read();
 }
 function params(input:Record<string,string|number|null>):string{
   const q=new URLSearchParams();

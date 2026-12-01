@@ -143,6 +143,7 @@ class ResponseCache:
             conn.execute("DELETE FROM response_cache WHERE expires<=?", (now,))
             conn.execute("INSERT OR REPLACE INTO response_cache (key,expires,payload,version) VALUES (?,?,?,?)",
                          (self._key(query), now + self.ttl, json.dumps(payload), self.version))
+        return True
 
 
 class QuotaExceeded(Exception):

@@ -403,17 +403,16 @@ def main():
             state["engine_mode"] = "valid"
             page.get_by_test_id("recover-status").click()
             expect(page.get_by_text("بازیابی شواهد کامل شد؛ تولید پاسخ انجام نشده است.")).to_be_visible()
-            # A failed signed owner revalidation cannot preserve old owner
-            # messages/Attempt evidence or permit a new POST. Recovery remains
-            # GET-only after the same valid BFF owner returns.
+            # A temporary transport failure preserves the verified owner's view.
+            # Recovery remains GET-only after the same valid BFF owner returns.
             state["list_mode"] = "unavailable"
             menu.click()
             page.get_by_test_id("refresh-history").click()
             expect(page.get_by_test_id("history-owner-revalidation-required")).to_be_visible()
-            assert page.get_by_test_id("retrieved-sources-observed").count() == 0
-            assert page.locator(".history-messages article").count() == 0
+            expect(page.get_by_test_id("retrieved-sources-observed")).to_be_visible()
+            expect(page.get_by_test_id("history-message-" + user_message)).to_be_visible()
             expect(page.get_by_test_id("history-send")).to_be_disabled()
-            expect(page.get_by_test_id("history-question")).to_be_disabled()
+            expect(page.get_by_test_id("history-question")).to_be_enabled()
             assert state["posts"] == 1
             state["list_mode"] = "valid"
             page.get_by_test_id("refresh-history").click()
@@ -425,8 +424,8 @@ def main():
             # Hold a successful *older* signed-scoped thread GET after the
             # transport response was issued, then pass through owner-list 503
             # and recovery. Old data must not replace the newly fetched row.
-            # This exercises the privacy epoch (not merely the thread counter,
-            # which may restart at 1 when the old list is cleared).
+            # A failed refresh retires outstanding thread reads while keeping
+            # the already-verified view.
             state["thread_text_mode"] = "old"
             page.evaluate("""() => {
                 const previous = window.fetch.bind(window);
@@ -451,7 +450,7 @@ def main():
             menu.click()
             page.get_by_test_id("refresh-history").click()
             expect(page.get_by_test_id("history-owner-revalidation-required")).to_be_visible()
-            assert page.get_by_test_id("history-message-" + user_message).count() == 0
+            expect(page.get_by_test_id("history-message-" + user_message)).to_be_visible()
             state["list_mode"] = "valid"
             page.get_by_test_id("refresh-history").click()
             thread_row = page.get_by_test_id("history-message-" + user_message)
