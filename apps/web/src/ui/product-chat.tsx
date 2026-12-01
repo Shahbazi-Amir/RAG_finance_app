@@ -111,6 +111,10 @@ function LiveProgress({attempt}:{attempt:Attempt}){
   if(attempt.phase==='status_error')return <p role="status">خواندن وضعیت پاسخ از مرورگر ناموفق بود.</p>;
   if(isTerminal(attempt.phase)||attempt.phase==='attempt_unknown')
     return <p role="status">پاسخ در دسترس نیست.</p>;
+  const prompt=attempt.question?.replace(/ي/g,'ی').replace(/ك/g,'ک')
+    .replace(/[^\p{L}\p{N}\s]/gu,' ').trim().replace(/\s+/g,' ');
+  if(prompt&&/^(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) هوش مصنوعی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه)$/.test(prompt))
+    return null;
   return <p className="live-waiting" role="status"><span aria-hidden="true"/>
     در حال جستجو در منابع مالی و نگارش پاسخ...
   </p>;

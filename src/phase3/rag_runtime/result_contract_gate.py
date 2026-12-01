@@ -219,13 +219,17 @@ _PERSIAN_QUOTE_VARIANTS = str.maketrans({
     "ي": "ی", "ى": "ی", "ك": "ک",
     "،": ",", "؛": ";", "؟": "?",
     "«": '"', "»": '"', "“": '"', "”": '"', "‘": "'", "’": "'",
+    "٫": ".", "٬": ",",
+    **dict(zip("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")),
 })
 
 
-def _quote_form(text):
+def _quote_form(text, *, omit_joiner=False):
     """Fold only typographic variants, retaining exact source span indexes."""
     folded, spans = [], []
     for i, char in enumerate(text):
+        if omit_joiner and char == "\u200c":
+            continue
         if char.isspace() or char == "\u200c":
             if folded and folded[-1] == " ":
                 spans[-1] = spans[-1][0], i + 1
@@ -241,17 +245,22 @@ def exact_citation_span(source_text, quote):
     offset = source_text.find(quote)
     if offset >= 0:
         return offset, quote
-    needle, _ = _quote_form(quote)
-    needle = needle.strip(" ")
-    if not needle or not any(char.isalnum() for char in needle):
-        return -1, quote
-    haystack, spans = _quote_form(source_text)
-    offset = haystack.find(needle)
-    if offset < 0:
-        return -1, quote
-    start = spans[offset][0]
-    end = spans[offset + len(needle) - 1][1]
-    return start, source_text[start:end]
+    for omit_joiner in (False, True):
+        needle, _ = _quote_form(quote, omit_joiner=omit_joiner)
+        needle = needle.strip(" ")
+        if not needle or not any(char.isalnum() for char in needle):
+            continue
+        haystack, spans = _quote_form(source_text, omit_joiner=omit_joiner)
+        offset = haystack.find(needle)
+        while offset >= 0:
+            end = offset + len(needle)
+            cuts_start = offset > 0 and haystack[offset - 1].isalnum() and needle[0].isalnum()
+            cuts_end = end < len(haystack) and haystack[end].isalnum() and needle[-1].isalnum()
+            if not (cuts_start or cuts_end):
+                start = spans[offset][0]
+                return start, source_text[start:spans[end - 1][1]]
+            offset = haystack.find(needle, offset + 1)
+    return -1, quote
 
 
 def overlay_citation_match(source):

@@ -15,6 +15,20 @@ ANSWER = {
 
 
 class ResponseCacheMigrationTests(unittest.TestCase):
+    def test_pinned_legacy_version_and_question_mark_are_reused_without_relabeling(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            cache = ResponseCache(root, 60, "active", clock=lambda: 0, compatible_versions=("accepted",))
+            key = cache._legacy_key("نمونه؟", "accepted")
+            with sqlite3.connect(cache.path) as db:
+                db.execute("INSERT INTO response_cache VALUES (?,?,?,NULL)", (key, 60, json.dumps(ANSWER)))
+            self.assertIsNone(cache.read("نمونه", contextual=True))
+            self.assertEqual(cache.read("نمونه", contextual=False), ANSWER)
+            with sqlite3.connect(cache.path) as db:
+                self.assertEqual(db.execute("SELECT version FROM response_cache").fetchone(), ("accepted",))
+            unrelated = ResponseCache(root, 60, "other", clock=lambda: 0)
+            self.assertIsNone(unrelated.read("نمونه", contextual=False))
+
     def test_legacy_rows_survive_and_version_is_lazily_attributed(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)

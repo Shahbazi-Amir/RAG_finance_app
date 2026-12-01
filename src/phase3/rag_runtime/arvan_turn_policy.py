@@ -53,10 +53,11 @@ def account_key(value):
 
 
 class ResponseCache:
-    def __init__(self, folder, ttl_seconds, version, *, clock=time.time):
+    def __init__(self, folder, ttl_seconds, version, *, clock=time.time, compatible_versions=()):
         self.path = private_database(folder, "response-cache.sqlite3")
         self.ttl = ttl_seconds
         self.version = version
+        self.compatible_versions = tuple(compatible_versions)
         self.clock = clock
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("BEGIN IMMEDIATE")
@@ -72,18 +73,27 @@ class ResponseCache:
     def _key(self, query):
         return sha256(json.dumps([normalized_query(query), self.version, "persian-v1"]).encode()).hexdigest()
 
-    def _legacy_key(self, query):
-        return sha256(json.dumps([_legacy_normalized_query(query), self.version]).encode()).hexdigest()
+    def _legacy_key(self, query, version=None):
+        return sha256(json.dumps([_legacy_normalized_query(query), version or self.version]).encode()).hexdigest()
+
+    def _lookup_keys(self, query):
+        yield self._key(query), self.version
+        exact = _legacy_normalized_query(query)
+        stem = exact.rstrip("؟?").rstrip()
+        variants = dict.fromkeys((exact, stem, stem + "؟", stem + "?"))
+        for version in (self.version, *self.compatible_versions):
+            for variant in variants:
+                yield self._legacy_key(variant, version), version
 
     def lookup(self, query, *, contextual, validate=None):
         if contextual:
             return None, "cache_miss", "CONTEXTUAL"
         with closing(sqlite3.connect(self.path)) as conn, conn:
-            for key in (self._key(query), self._legacy_key(query)):
+            for key, candidate_version in self._lookup_keys(query):
                 row = conn.execute(
                     "SELECT expires,payload,version FROM response_cache "
                     "WHERE key=? AND expires>? AND (version=? OR version IS NULL)",
-                    (key, self.clock(), self.version)).fetchone()
+                    (key, self.clock(), candidate_version)).fetchone()
                 if row is None:
                     continue
                 expires, raw, version = row
@@ -99,7 +109,7 @@ class ResponseCache:
                 if version is None:
                     conn.execute(
                         "UPDATE response_cache SET version=? WHERE key=? AND version IS NULL",
-                        (self.version, key))
+                        (candidate_version, key))
                 return payload, "cache_hit", "VALID_RESULT"
         return None, "cache_miss", "ABSENT_OR_EXPIRED"
 

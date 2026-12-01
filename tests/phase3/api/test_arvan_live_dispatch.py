@@ -170,6 +170,12 @@ class ProviderGenerationTests(unittest.TestCase):
 
 
 class PersianQuoteTests(unittest.TestCase):
+    def test_numeric_and_joiner_variants_keep_verbatim_evidence(self):
+        chunk = "نرخ بهره می‌تواند به ۱۲٫۵ درصد برسد."
+        self.assertEqual(exact_citation_span(chunk, "نرخ بهره میتواند به 12.5 درصد برسد."), (0, chunk))
+        for quote in ("نرخ بهره میتواند به 125 درصد برسد.", "نرخ بهره میتواند به 12.6 درصد برسد."):
+            self.assertEqual(exact_citation_span(chunk, quote), (-1, quote))
+
     def test_returns_verbatim_selected_chunk_span_after_typographic_match(self):
         original = "سواد مالي، پول را بودجه‌ بندی می‌کند."
         chunk = "پیشوند: «" + original + "» پسوند"

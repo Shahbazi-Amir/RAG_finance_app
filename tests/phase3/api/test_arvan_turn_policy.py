@@ -230,6 +230,17 @@ def test_financial_and_follow_up_turns_remain_grounded(text):
     assert conversational_reply(text) is None
 
 
+def test_standalone_identity_and_out_of_domain_are_local():
+    from src.phase3.rag_runtime.arvan_live_dispatch import conversational_reply
+
+    for text in ("تو چه مدل هوش مصنوعی هستی؟", "اسمت چیه؟", "تو کی هستی؟", "مدلت چیه؟"):
+        assert conversational_reply(text) == "دستیار هوشمند مشاور سواد مالی"
+    assert "پرسش‌های سواد مالی" in conversational_reply("طرز تهیه کیک")
+    for text in ("برای شغل دوم چه پیشنهادی داری؟", "سلام، برای شغل دوم چه پیشنهادی داری؟",
+                 "هزینه پخت کیک چقدر است؟", "تو کی هستی و سود مرکب چیست؟"):
+        assert conversational_reply(text) is None
+
+
 def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache():
     with TemporaryDirectory() as folder:
         path = Path(folder)

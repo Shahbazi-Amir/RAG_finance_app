@@ -47,6 +47,18 @@ def conversational_reply(question):
     clean = re.sub(r"[^\w\s]", " ", question.replace("\u200c", " ").translate(
         str.maketrans("يك", "یک")))
     words = " ".join(clean.split())
+    if len(words) > 160:
+        return None
+    identity = (r"(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) "
+                r"هوش مصنوعی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه)")
+    if re.fullmatch(identity, words):
+        return "دستیار هوشمند مشاور سواد مالی"
+    if re.fullmatch(
+        r"(?:طرز تهیه (?:کیک|پیتزا|املت)(?: خانگی)?|چطور (?:کیک|پیتزا|املت) (?:بپزم|درست کنم)|"
+        r"(?:هوای|آب و هوای) (?:امروز|فردا)(?: تهران)? (?:چطوره|چطور است)|"
+        r"نتیجه (?:بازی|مسابقه) (?:فوتبال|والیبال) (?:چی شد|چه شد))", words,
+    ):
+        return "برای پرسش‌های سواد مالی اینجا هستم. می‌توانم دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی کمک کنم."
     greeting = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخیر|شب بخیر)"
     smalltalk = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
     thanks = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
@@ -215,7 +227,11 @@ class ArvanLiveDispatch:
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
                                  ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v8").hexdigest()
-        service.cache = ResponseCache(state, cache_ttl, version)
+        # This historical namespace used the same Worker corpus and verified
+        # source quotes. Other Worker fingerprints and candidate models are excluded.
+        compatible = ("3289b7855322ca4204b0af3d8bf824e574bd21976d9f94ec119860e2f67753fc",) if worker_version == (
+            "41ca8d4e9b930e60d22a7a054dd082edef10656845d25c29e8e13e36a705ae54") else ()
+        service.cache = ResponseCache(state, cache_ttl, version, compatible_versions=compatible)
         service.telemetry = AttemptTelemetry(state)
         return service
 
