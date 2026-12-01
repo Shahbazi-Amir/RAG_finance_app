@@ -82,4 +82,10 @@ SPEC-V02-5B closed its code and evidence gate at `fcab7a614e0298aa7a31fcd3c377dd
 | BUG-35 | 2 · Sessions | Focus refresh could hide verified messages on temporary failures. Two backoff retries and an inline retry action preserve the verified view. Definitive denial still clears it. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
 | BUG-36 | 3 · Composer | Typing focus could be lost after sending. It now returns once the editor is available. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
 
+Live rollout of `fe3306663852863a56cb3f82637f267ca1c23a7a` confirmed History retries, composer focus, fourth-device eviction and a standalone cache hit inside an open thread. The exact debt question was already cached, so a new live write for that question was unobserved. The first follow-up returned three cited claims with one memory turn. The second used two memory turns and returned a public technical failure after one internal quote repair. The grounded example remains open as BUG-37.
+
+| ID | Priority | Issue | Status | Evidence |
+| --- | --- | --- | --- | --- |
+| BUG-37 | 1 · Grounded follow-ups | A contextual request for an example can exhaust the one permitted repair on quote mismatch. The API returns a generic temporary error. | OPEN | Deployed `fe3306663852863a56cb3f82637f267ca1c23a7a`, [5C live matrix](reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md). |
+
 Implementation status and live acceptance are tracked separately. [5C evidence](reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md)
