@@ -89,3 +89,19 @@ Live rollout of `fe3306663852863a56cb3f82637f267ca1c23a7a` confirmed History ret
 | BUG-37 | 1 · Grounded follow-ups | A contextual request for an example can exhaust the one permitted repair on quote mismatch. The API returns a generic temporary error. | OPEN | Deployed `fe3306663852863a56cb3f82637f267ca1c23a7a`, [5C live matrix](reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md). |
 
 Implementation status and live acceptance are tracked separately. [5C evidence](reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md)
+
+### SPEC-V02-6A release lock and remaining work
+
+The annotated stable tag `v0.2.4-arvan-100users-stable` points to `f188cefa1bb44ccc664860b940f3237491e08bd7`. Release evidence for 6A is tracked in the [auth and sessions report](reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md).
+
+| ID | Package | Issue | Status |
+| --- | --- | --- | --- |
+| BUG-38 | SPEC-V02-5C | Live cache write for the exact debt question could not be witnessed because the question already hit the cache in both threads. | OPEN |
+| BUG-37 | SPEC-V02-5C | The contextual example exhausted quote repair and returned the public temporary failure. | OPEN |
+| BUG-26 | SPEC-V02-6B | Toggle sidebar solely through the manual arrow. | OPEN |
+| BUG-28 | SPEC-V02-6B | Soft delete chats while retaining their data in PostgreSQL. | OPEN |
+| BUG-39 | SPEC-V02-6B | Offer Stop/Cancel for an in-progress send. | OPEN |
+| BUG-40 | SPEC-V02-6B | Align cold-query polling and timeout presentation so interim state does not show a false no-answer. | OPEN |
+| BUG-29 | SPEC-V02-7 | Email-based password recovery. | OPEN |
+| BUG-30 | SPEC-V02-8 | Simpler, friendlier wording with the citation requirement intact. | OPEN |
+| BUG-31 | Infrastructure | Reassess the absence of AVX2 on the Arvan CPU after the pilot. | DEFERRED |

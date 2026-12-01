@@ -464,7 +464,11 @@ class BootstrapOIDC:
                     key = _digest(label.strip().lower().encode("utf-8"))
                     if key not in keys:
                         keys.append(key)
-        return claims["iss"], claims["sub"], keys
+        sid = claims.get("sid")
+        if (self.runtime_profile != "private_staging" or not isinstance(sid, str)
+                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", sid)):
+            sid = None
+        return claims["iss"], claims["sub"], keys, sid
 
     def _complete(self, p, proof):
         _fields(p, {"attempt_id", "initiator_sha256", "bff_attempt_id",
@@ -523,7 +527,7 @@ class BootstrapOIDC:
                 _uuid(proof.attempt_id), proof.principal, proof.initiator_sha256))
             return 202, {"state": "UNKNOWN_RECONCILIATION_REQUIRED"}
         try:
-            issuer, sub, account_keys = self._validate_idp(reply, nonce)
+            issuer, sub, account_keys, sid = self._validate_idp(reply, nonce)
         except (jwt.PyJWTError, ValueError, KeyError, TypeError):
             raise BootstrapDenied(403) from None
         with self._conn("mapper") as c:
@@ -543,6 +547,7 @@ class BootstrapOIDC:
                      "session_verifier": opaque,
                      "idle_expires_at": issued["idle_expires_at"],
                      "absolute_expires_at": issued["absolute_expires_at"],
+                     **({"idp_session_id": sid} if sid else {}),
                      **({"account_keys": account_keys} if account_keys else {})}
 
     def _status(self, p, proof):

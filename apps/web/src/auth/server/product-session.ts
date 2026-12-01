@@ -52,7 +52,7 @@ async function privateConfig(){
     key:contents[3],issuer,audience,kid};
 }
 export async function productRequest(
-  operation:'history'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send',active:TrustedActive,
+  operation:'history'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
   query='',operationId='',rawBody=''):Promise<ProductReply>{
   if(!/^[A-Za-z0-9_-]{43,256}$/.test(active.sessionVerifier)||
      !/^[A-Za-z0-9_-]{1,128}$/.test(active.ownerId)||
@@ -65,6 +65,9 @@ export async function productRequest(
   const isLiveResult=operation==='live-result';
   if(isLiveResult&&(!stagingRequested()||stagingProfile().send_mode!=='LIVE_DISPATCH'))deny();
   const isSend=operation==='send', isQuota=operation==='daily-quota';
+  const isDevices=operation==='session-devices', isDeviceAction=operation==='session-device-action';
+  if((isDevices||isDeviceAction)&&(!stagingRequested()||query||operationId||
+     (isDeviceAction?!rawBody||Buffer.byteLength(rawBody)>1024:Boolean(rawBody))))deny();
   if(isQuota&&(!stagingRequested()||query||operationId||rawBody))deny();
   const paging=/^\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[A-Za-z0-9_-]{1,512})?$/;
   const statusQuery=/^\?requested_conversation_id=(?:[A-Za-z0-9_-]{0,64})&client_message_id=[A-Za-z0-9_-]{1,64}&idempotency_key=[A-Za-z0-9_-]{8,128}$/;
@@ -78,7 +81,7 @@ export async function productRequest(
       (stagingRequested()?!stagingSendEnabled():
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
   const c=await privateConfig();
-  const rawPath=isQuota?'/v1/daily-quota':isList?'/v1/conversations':
+  const rawPath=isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isMessages?'/v1/conversations/'+operationId+'/messages':
     isStatus?'/v1/message-requests/status':
@@ -86,9 +89,9 @@ export async function productRequest(
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
   const rawQuery=(isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult)?query.slice(1):'';
-  const method=(isRevoke||isSend)?'POST':'GET';
+  const method=(isRevoke||isSend||isDeviceAction)?'POST':'GET';
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
-    isSend?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
+    isSend||isDeviceAction?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,
@@ -114,7 +117,7 @@ export async function productRequest(
       req?.destroy();res?.destroy();
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
-    const timer=setTimeout(()=>settle(),240_000);
+    const timer=setTimeout(()=>settle(),isDevices||isDeviceAction?8_000:240_000);
     try{
       req=httpsRequest({hostname:c.endpoint.hostname,port:c.endpoint.port,
         method,path:rawPath+query,ca:c.ca,cert:c.cert,key:c.key,

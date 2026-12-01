@@ -202,7 +202,15 @@ expect_status() {
 }
 expect_status 200 https://ragfinance.ir/api/product-capabilities \
     --fail --retry 20 --retry-all-errors --retry-delay 2 --max-time 5
-expect_status 200 https://ragfinance.ir/login
+login_redirect=$(curl -qfsS --max-time 10 -o /dev/null -w '%{http_code} %{redirect_url}' https://ragfinance.ir/login) ||
+    fail 'public login request'
+case "$login_redirect" in
+    '303 https://ragfinance.ir/realms/finance-staging/protocol/openid-connect/auth?'*) ;;
+    *) fail 'public login redirect policy' ;;
+esac
+login_form_status=$(curl -qfsS --max-time 10 -o /dev/null -w '%{http_code}' "${login_redirect#303 }" 2>/dev/null) ||
+    fail 'public login form unavailable'
+[[ $login_form_status == 200 ]] || fail 'public login form status'
 discovery=$(curl -qfsS --max-time 10 -w '\n%{http_code}' \
     https://ragfinance.ir/realms/finance-staging/.well-known/openid-configuration) ||
     fail 'public OIDC discovery request'

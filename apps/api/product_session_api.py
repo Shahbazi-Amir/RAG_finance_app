@@ -7,6 +7,7 @@ trusted mTLS, signed session admission and explicit producer startup.
 from __future__ import annotations
 
 import json
+import ipaddress
 import logging
 import os
 import re
@@ -63,6 +64,9 @@ from src.phase3.auth.service_proof import (
 from src.phase3.auth.private_http_no_store import PrivateHttpNoStore
 from src.phase3.auth.transactional_admission import (
     AdmissionSerializationUnavailable, DeviceSessionRejected, protected_transaction,
+)
+from src.phase3.auth.keycloak_device_revocation import (
+    device_revocation_credential, revoke_keycloak_sessions,
 )
 from src.phase3.storage.postgres import auth_session
 # Use the same repository module as History, including its exception classes.
@@ -1082,3 +1086,86 @@ async def session_revoke_one(request: Request):
         return _err(422, "INVALID_REQUEST")
     except (psycopg.Error, RuntimeError, OSError, TypeError):
         return _err(503, "REVOKE_OUTCOME_UNKNOWN")
+
+
+_SESSION_DEVICES_PATH = b"/v1/session-devices"
+_DEVICE_TARGET = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
+
+
+def _session_devices(ctx, action, *, target=None, ip=None, device=None, browser=None, idp=None, idp_available=False):
+    row = ctx["conn"].execute("""SELECT auth_l1.manage_session_devices(
+      %s,%s,%s,%s,%s,%s::uuid,%s::inet,%s,%s,%s::uuid,%s) AS result""", (
+        ctx["owner"], ctx["session_ref_sha256"], ctx["session_epoch"],
+        ctx["session_generation"], action, target, ip, device, browser, idp, idp_available,
+    )).fetchone()
+    result = row["result"]
+    if result is None:
+        raise DeviceSessionRejected()
+    if action == "revoke" and not (result.get("revoked") or result.get("idp_sessions") or result.get("idp_unavailable")):
+        # Another owner's ID, a stale ID and the current ID are indistinguishable.
+        raise history.NotFound()
+    return result
+
+
+@app.get("/v1/session-devices")
+def session_devices_list(request: Request):
+    if request.scope.get("query_string"):
+        return _err(422, "INVALID_REQUEST")
+    return _signed_read(request, _SESSION_DEVICES_PATH,
+                        lambda ctx: JSONResponse({"sessions": _session_devices(ctx, "list")}))
+
+
+@app.post("/v1/session-devices")
+async def session_devices_mutate(request: Request):
+    if request.scope.get("query_string") or request.headers.get("content-type", "").split(";")[0] != "application/json":
+        return _err(422, "INVALID_REQUEST")
+    payload = bytearray()
+    async for part in request.stream():
+        if len(payload) + len(part) > 1024:
+            return _err(413, "REQUEST_TOO_LARGE")
+        payload.extend(part)
+    try:
+        doc = json.loads(payload)
+        if not isinstance(doc, dict):
+            raise ValueError()
+        action = doc.get("action")
+        fields = {}
+        if action == "register" and set(doc) == {"action", "ip", "device", "browser", "idp"}:
+            fields["ip"] = str(ipaddress.ip_address(doc["ip"])) if doc["ip"] is not None else None
+            if (doc["device"] not in ("desktop", "mobile", "tablet", "unknown")
+                    or doc["browser"] not in ("Chrome", "Firefox", "Safari", "Edge", "unknown")
+                    or (doc["idp"] is not None and not _DEVICE_TARGET.fullmatch(doc["idp"]))):
+                raise ValueError()
+            fields.update(device=doc["device"], browser=doc["browser"], idp=doc["idp"])
+        elif action == "revoke" and set(doc) == {"action", "target"} and _DEVICE_TARGET.fullmatch(doc["target"]):
+            fields["target"] = doc["target"]
+        elif action != "revoke_others" or set(doc) != {"action"}:
+            raise ValueError()
+    except (ValueError, TypeError, UnicodeError):
+        return _err(422, "INVALID_REQUEST")
+    try:
+        credential = device_revocation_credential() if action != "register" else None
+        proof, result = await run_in_threadpool(
+            _signed_history, request, bytes(payload), _SESSION_DEVICES_PATH,
+            lambda ctx: _session_devices(ctx, action, idp_available=credential is not None, **fields),
+        )
+        if result.get("idp_unavailable"):
+            return _err(503, "IDP_REVOCATION_UNAVAILABLE")
+        # This runs after COMMIT. Never expose the IdP session identifier.
+        idp_sessions = result.get("idp_sessions", ())
+        if idp_sessions:
+            if not await run_in_threadpool(revoke_keycloak_sessions, credential, idp_sessions):
+                return _err(503, "IDP_REVOCATION_PENDING")
+            def acknowledge_idp():
+                with _conn("history") as conn, conn.transaction():
+                    conn.execute("""SELECT auth_l1.complete_session_device_revocation(
+                       %s,%s,%s,%s,%s::uuid[])""", (
+                        proof.owner_id, session_ref_digest(proof.session_ref), proof.epoch,
+                        proof.generation, idp_sessions,
+                    ))
+            await run_in_threadpool(acknowledge_idp)
+        response = JSONResponse({key: result[key] for key in ("revoked", "registered") if key in result})
+    except _HISTORY_ERRORS as exc:
+        response = _history_error(exc)
+    response.headers["Cache-Control"] = "no-store"
+    return response

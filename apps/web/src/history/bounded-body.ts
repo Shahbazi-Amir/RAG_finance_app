@@ -8,10 +8,10 @@ export type BoundedBody =
   | {ok:true;bytes:Uint8Array}
   | {ok:false;status:413|415|422};
 
-export async function boundedJsonBody(request:Request):Promise<BoundedBody>{
+export async function boundedJsonBody(request:Request,maxBytes=HISTORY_MAX_JSON_BYTES):Promise<BoundedBody>{
   const declared=request.headers.get('content-length');
   // Like the API, Content-Length is only an early rejection hint.
-  if(declared!==null&&(!/^[0-9]+$/.test(declared)||Number(declared)>HISTORY_MAX_JSON_BYTES))
+  if(declared!==null&&(!/^[0-9]+$/.test(declared)||Number(declared)>maxBytes))
     return {ok:false,status:413};
   if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
     return {ok:false,status:415};
@@ -24,7 +24,7 @@ export async function boundedJsonBody(request:Request):Promise<BoundedBody>{
       const {done,value}=await reader.read();
       if(done)break;
       const chunk=value;
-      if(count+chunk.byteLength>HISTORY_MAX_JSON_BYTES){
+      if(count+chunk.byteLength>maxBytes){
         // Don't collect the overflowing chunk or request any more chunks.
         void reader.cancel().catch(()=>undefined);
         return {ok:false,status:413};

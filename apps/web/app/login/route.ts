@@ -3,12 +3,13 @@ import {stagingRequested,stagingProfile} from '../../src/auth/server/private-sta
 import {getActive,productRequest,revokeAlias} from '../../src/auth/initial/index.ts';
 import {loginSessionState} from '../../src/auth/server/initial-browser.ts';
 import {keycloakCookieExpiry} from '../api/auth/logout/keycloak-cookies.ts';
+import {beginLogin} from '../../src/auth/server/start-login.ts';
 export const dynamic='force-dynamic';
 export const runtime='nodejs';
 function html(content:string){
   return '<!doctype html><html lang="fa" dir="rtl"><head>'+
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<title>ورود امن | مشاور مالی</title><style>'+
+    '<title>ورود به مشاور مالی</title><style>'+
     ':root{color-scheme:light}*{box-sizing:border-box}body{margin:0;min-height:100vh;'+
     'background:linear-gradient(125deg,#eff6ff,#f8fafc 58%,#fff8d9);color:#0f172a;'+
     'font-family:Tahoma,system-ui,sans-serif;display:grid;place-items:center;padding:24px}'+
@@ -26,26 +27,29 @@ function html(content:string){
     'border-radius:12px;padding:12px}.error{color:#991b1b;background:#fef2f2;'+
     'border-radius:12px;padding:12px}</style></head><body>'+
     '<main><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>مشاور مالی</div>'+content+
-    '<small>ورود و تاریخچهٔ خصوصی در محیط ایزوله؛ پاسخ زنده فقط پس از اتصال تأییدشدهٔ Runner نمایش داده می‌شود.</small>'+
     '</main></body></html>';
 }
 export async function GET(request:Request):Promise<Response>{
   if(!secureBrowser(request))return new Response('Unavailable',{status:503,headers:noStore});
   try{
+    const staging=stagingRequested();
+    const reason=new URL(request.url).searchParams.get('reason');
     const current=cookie(request,SESSION);
     let active=current?await getActive(current):null;
-    if(active&&stagingRequested()){
+    let expired=reason==='session_expired'||Boolean(current&&!active);
+    if(active&&staging){
       // The BFF alias can outlive an expired or revoked Product session.
       const reply=await productRequest('daily-quota',active,'');
       const state=loginSessionState(reply.status===401&&!reply.sessionInvalid?503:reply.status);
       if(state==='expired'){
         await revokeAlias(current!);
         active=null;
+        expired=true;
       }else if(state==='unavailable'){
         return new Response('Unavailable',{status:503,headers:noStore});
       }
     }
-    if(active&&stagingRequested())return redirectLocal('/');
+    if(active&&staging)return redirectLocal('/');
     if(active){
       const label=stagingRequested()?'نشست دعوت‌شدهٔ معتبر':
         active.ownerId===process.env.AUTH_CI_DEMO_OWNER_A?'حساب نمایشی الف'
@@ -55,11 +59,22 @@ export async function GET(request:Request):Promise<Response>{
         ' — نشست فعال است</p><p><a href="/">بازگشت به گفت‌وگوی خصوصی</a></p>'+
         '<form method="post" action="/api/auth/logout">'+
         '<input type="hidden" name="csrf" value="'+csrf(current!)+'">'+
-        '<button type="submit" data-testid="logout-submit">خروج امن از حساب</button></form>');
+        '<button type="submit" data-testid="logout-submit">خروج از حساب کاربری</button></form>');
       return new Response(content,{headers:{...noStore,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
         'Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"}});
     }
     const init=freshCookie();
+    if(staging&&reason!=='auth_failed'){
+      const authorize=await beginLogin(init);
+      const response=new Response(null,{status:303,headers:{...noStore,
+        Location:authorize.href,'Referrer-Policy':'no-referrer'}});
+      if(expired){
+        appendCookie(response,SESSION,'',0);
+        for(const value of keycloakCookieExpiry())response.headers.append('Set-Cookie',value);
+      }
+      appendCookie(response,INIT,init,180);
+      return response;
+    }
     // A native same-origin form POST obtains a 303 to this precise IdP.
     // CSP form-action also checks the redirect target, not only POST /api/auth/login.
     // Allow ONLY the statically provisioned loopback Keycloak origin in this
@@ -72,7 +87,6 @@ export async function GET(request:Request):Promise<Response>{
       if(!match||port<1||port>65535)throw new Error('CI_PINNED_IDP_REQUIRED');
     }
     const formPolicy="default-src 'none'; style-src 'unsafe-inline'; form-action 'self' "+idpOrigin+"; base-uri 'none'";
-    const reason=new URL(request.url).searchParams.get('reason');
     const result=reason==='logged_out'
       ?'<p class="success" data-testid="logout-success">خروج با ابطال تأییدشدهٔ نشست انجام شد.</p>'
       :reason==='session_expired'
@@ -83,18 +97,18 @@ export async function GET(request:Request):Promise<Response>{
       '<p>برای ادامه از حساب دعوت‌شدهٔ خود استفاده کنید؛ هر نشست فقط تاریخچهٔ خصوصی خود را می‌بیند.</p>':
       '<p>با یکی از حساب‌های مصنوعی «نمایشی الف» یا «نمایشی ب» وارد شوید؛ هر حساب فقط تاریخچهٔ خودش را می‌بیند.</p>'+
       '<p class="label">تاریخچهٔ نمونهٔ سپهر و دماوند؛ اطلاعات غیرواقعی.</p>';
-    const text=html('<h1>ورود به گفت‌وگوی مالی</h1>'+result+accountText+
+    const text=html('<h1>ورود به مشاور مالی</h1>'+result+(staging?'':accountText)+
       '<form method="post" action="/api/auth/login">'+
       '<input type="hidden" name="csrf" value="'+csrf(init)+'">'+
-      '<button type="submit" data-testid="login-submit">ورود</button></form>');
+      '<button type="submit" data-testid="login-submit">'+(staging?'تلاش مجدد برای ورود':'ورود')+'</button></form>');
     const response=new Response(text,{headers:{...noStore,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
       'Content-Security-Policy':formPolicy}});
     appendCookie(response,SESSION,'',0);
-    if(stagingRequested())for(const value of keycloakCookieExpiry())
-      response.headers.append('Set-Cookie',value);
     appendCookie(response,INIT,init,180);
     return response;
   }catch{
+    if(stagingRequested()&&new URL(request.url).searchParams.get('reason')!=='auth_failed')
+      return redirectLocal('/login?reason=auth_failed');
     return new Response('Unavailable',{status:503,headers:noStore});
   }
 }

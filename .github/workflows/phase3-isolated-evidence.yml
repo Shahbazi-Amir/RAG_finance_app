@@ -53,6 +53,8 @@ jobs:
           test "$(git hash-object infra/postgres/migrations/011_external_dispatch_claim.up.sql)" = 031d2f438f000154eb4e2b374ce42181b3d812b3
           test "$(git hash-object infra/postgres/migrations/012_device_session_policy.up.sql)" = 118c95b15fe64aff30e195fb20acb28dda2b7791
           test "$(git hash-object infra/postgres/migrations/012_device_session_policy.down.sql)" = fa646cd3ea8408ddfc6740b5cface415556c79b0
+          test "$(git hash-object infra/postgres/migrations/013_active_session_management.up.sql)" = b0ccf7b27aa3c3127006b5db9aa26b7bde296734
+          test "$(git hash-object infra/postgres/migrations/013_active_session_management.down.sql)" = da40fbb427538cd97a59b7abd8f2f0ba9c1a9af7
       - name: Apply migrations, check rollback, owner isolation and restore
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -123,6 +125,9 @@ jobs:
           apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.up.sql 012
           apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.up.sql 012
           pg -d rollback_ci -f - < tests/phase3/api/device_session_policy_012.sql
+          apply_migration rollback_ci infra/postgres/migrations/013_active_session_management.up.sql 013
+          pg -d rollback_ci -f - < tests/phase3/api/active_session_management_013.sql
+          apply_migration rollback_ci infra/postgres/migrations/013_active_session_management.down.sql 013
           apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.down.sql 012
           test "$(pg -d rollback_ci -Atq -c "SELECT count(*) FROM information_schema.columns WHERE table_schema='auth_l1' AND table_name='sessions' AND column_name='sliding_policy'")" = 0
 
@@ -170,6 +175,7 @@ jobs:
           echo 'PG16_POPULATED_011_AND_RESTART_OWNER_REPLAY_PASS'
           apply_migration history_ci infra/postgres/migrations/012_device_session_policy.up.sql 012
           pg -d history_ci -f - < tests/phase3/api/device_session_policy_012.sql
+          apply_migration history_ci infra/postgres/migrations/013_active_session_management.up.sql 013
           # Keep the dump inside the service container; do not upload it.
           docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc -f /tmp/spec-p309.dump history_ci
           create_db restore_ci
@@ -177,6 +183,7 @@ jobs:
           check_owners restore_ci
           test "$(pg -d restore_ci -Atqc "SELECT to_regclass('history_l1.external_dispatch_claims') IS NOT NULL")" = t
           pg -d restore_ci -f - < tests/phase3/api/device_session_policy_012.sql
+          pg -d restore_ci -f - < tests/phase3/api/active_session_management_013.sql
           docker exec "$PG_CONTAINER" rm -- /tmp/spec-p309.dump
           printf '%s\n' 'PG16_MIGRATION_001_011_ROLLBACK_001_010_RLS_RESTORE_PASS'
 
@@ -233,6 +240,8 @@ jobs:
             export DB_SERVICE="${target%%:*}" DB_NAME="${target#*:}"
             dbpsql -c 'SET ROLE auth_migrator' -f - < "$migration"
             dbpsql -f - < "$policy_test"
+            dbpsql -c 'SET ROLE auth_migrator' -f - < "$SOURCE_REPO/infra/postgres/migrations/013_active_session_management.up.sql"
+            dbpsql -f - < "$SOURCE_REPO/tests/phase3/api/active_session_management_013.sql"
           done
           echo 'PG17_POPULATED_AND_RESTORED_012_PASS'
       - uses: actions/upload-artifact@v4

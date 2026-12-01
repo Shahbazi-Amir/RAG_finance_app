@@ -214,3 +214,10 @@
 .product-shell .live-answer blockquote{border-color:#ead58d;color:#334155}
 .product-shell .live-waiting span{border-color:#dbeafe;border-top-color:#2563eb}
 .product-shell button.history-link{cursor:pointer;font-family:inherit}
+
+.active-sessions{width:min(42rem,calc(100% - 2rem));max-height:85dvh;border:1px solid #bdd2c1;
+  border-radius:14px;padding:1.25rem;background:#fff;color:#203a2b}
+.active-sessions::backdrop{background:#152c2690}
+.active-sessions ul{list-style:none;padding:0}
+.active-sessions li{padding:.75rem 0;border-block-start:1px solid #d5e0d7}
+.active-sessions button{padding:.35rem .7rem;border:1px solid #bdd2c1;border-radius:6px;color:#203a2b;background:#f4faf5}

@@ -1,5 +1,6 @@
 import {stagingRequested,stagingSessionLifetime} from '../../../../src/auth/server/private-staging.ts';
-import {bootstrap} from '../../../../src/auth/initial/index.ts';
+import {bootstrap,productRequest} from '../../../../src/auth/initial/index.ts';
+import {isIP} from 'node:net';
 import {findInitForState,claimInit,digest,equals,fresh,writePending,
   activate,revokeAlias} from '../../../../src/auth/initial/index.ts';
 import {INIT,SESSION,cookie,secureBrowser,appendCookie,noStore,
@@ -28,7 +29,7 @@ export async function GET(request:Request):Promise<Response>{
   const initiator=cookie(request,INIT);
   const params=new URL(request.url).searchParams;
   if(stagingRequested()&&params.size===1&&params.get('state')==='logged_out')
-    return redirectLocal('/login?reason=logged_out');
+    return redirectLocal('/login');
   const code=params.getAll('code'),state=params.getAll('state'),issuer=params.getAll('iss');
   if(!initiator||code.length!==1||state.length!==1||issuer.length>1||
       !code[0]||code[0].length>2048||!state[0]||state[0].length>512||
@@ -44,10 +45,10 @@ export async function GET(request:Request):Promise<Response>{
       bff_attempt_id:init.bffAttemptId,state:state[0],code:code[0]};
     if(issuer.length)payload.callback_issuer=issuer[0];
     const complete=await bootstrap('complete',payload);
-    if(complete.status!==201)return new Response('Login unavailable',
+    if(complete.status!==201)return stagingRequested()?invalid():new Response('Login unavailable',
       {status:complete.status===202?503:401,headers:noStore});
     const pending=parsePending(complete.data,init.attemptId);
-    if(!pending)return new Response('Login unavailable',{status:503,headers:noStore});
+    if(!pending)return stagingRequested()?invalid():new Response('Login unavailable',{status:503,headers:noStore});
     const alias=fresh();
     const abortPayload={...fields,receipt_id:pending.receiptId,
       owner_id:pending.ownerId,epoch:pending.epoch};
@@ -56,7 +57,7 @@ export async function GET(request:Request):Promise<Response>{
     catch{
       // Never issue Cookie. ABORT handles PENDING, not revoke_one ACTIVE.
       await bootstrap('abort',abortPayload).catch(()=>null);
-      return new Response('Login unavailable',{status:503,headers:noStore});
+      return stagingRequested()?invalid():new Response('Login unavailable',{status:503,headers:noStore});
     }
     const ackPayload={...abortPayload,alias_sha256:aliasHash};
     let ack;
@@ -71,17 +72,30 @@ export async function GET(request:Request):Promise<Response>{
     }
     if(ack?.status!==200||ack.data.state!=='ACTIVE'){
       await revokeAlias(alias);
-      return new Response('Login unavailable',{status:503,headers:noStore});
+      return stagingRequested()?invalid():new Response('Login unavailable',{status:503,headers:noStore});
     }
     if(!await activate(alias,pending.receiptId)){
       await revokeAlias(alias);
-      return new Response('Login unavailable',{status:503,headers:noStore});
+      return stagingRequested()?invalid():new Response('Login unavailable',{status:503,headers:noStore});
+    }
+    if(stagingRequested()){
+      const ua=(request.headers.get('user-agent')??'').slice(0,512);
+      const browser=/Edg(?:A|iOS)?\//.test(ua)?'Edge':/(?:Firefox|FxiOS)\//.test(ua)?'Firefox':
+        /(?:Chrome|CriOS)\//.test(ua)?'Chrome':/Safari\//.test(ua)?'Safari':'unknown';
+      const device=/iPad|Tablet|Android(?!.*Mobile)/i.test(ua)?'tablet':
+        /Mobile|iPhone|Android/i.test(ua)?'mobile':ua?'desktop':'unknown';
+      const ip=request.headers.get('x-forwarded-for')??'';
+      const idp=complete.data.idp_session_id;
+      await productRequest('session-device-action',pending,'','',JSON.stringify({
+        action:'register',ip:isIP(ip)?ip:null,device,browser,
+        idp:typeof idp==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(idp)?idp:null,
+      })).catch(()=>undefined);
     }
     const response=redirectLocal('/');
     appendCookie(response,SESSION,alias,stagingSessionLifetime()?.idle_seconds??500);
     appendCookie(response,INIT,'',0);
     return response;
   }catch{
-    return new Response('Login unavailable',{status:503,headers:noStore});
+    return stagingRequested()?invalid():new Response('Login unavailable',{status:503,headers:noStore});
   }
 }

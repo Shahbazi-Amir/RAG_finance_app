@@ -83,7 +83,7 @@ client_json() {
 
 realm_json() {
     kc get realms/finance-staging \
-        --fields realm,enabled,loginTheme,defaultLocale,registrationAllowed,defaultSignatureAlgorithm
+        --fields realm,enabled,loginTheme,defaultLocale,registrationAllowed,defaultSignatureAlgorithm,rememberMe,ssoSessionIdleTimeoutRememberMe,ssoSessionMaxLifespanRememberMe
 }
 
 check_client_base='length == 1 and (.[0] |
@@ -121,9 +121,11 @@ current=$(realm_json)
 jq -e '.realm == "finance-staging" and .enabled and .defaultSignatureAlgorithm == "RS256"' \
     <<<"$current" >/dev/null
 
-desired='.loginTheme == "moshaver-mali" and .defaultLocale == "fa" and .registrationAllowed == false'
+desired='.loginTheme == "moshaver-mali" and .defaultLocale == "fa" and .registrationAllowed == false and
+    .rememberMe == true and .ssoSessionIdleTimeoutRememberMe == 2592000 and .ssoSessionMaxLifespanRememberMe == 7776000'
 if [[ $mode == --apply ]] && ! jq -e "$desired" <<<"$current" >/dev/null; then
     kc update realms/finance-staging -s loginTheme=moshaver-mali -s defaultLocale=fa \
-        -s registrationAllowed=false >/dev/null
+        -s registrationAllowed=false -s rememberMe=true \
+        -s ssoSessionIdleTimeoutRememberMe=2592000 -s ssoSessionMaxLifespanRememberMe=7776000 >/dev/null
     realm_json | jq -e "$desired" >/dev/null
 fi

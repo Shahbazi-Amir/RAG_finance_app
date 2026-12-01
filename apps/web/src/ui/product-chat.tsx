@@ -8,6 +8,7 @@ import type {Answer,Citation} from '../mock/transport';
 import {verifiedSourceUrl,verifiedSourceLocatorLabel,verifiedSourceTypeLabel} from './source-locator';
 import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
+import ActiveSessions from './active-sessions';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
@@ -633,10 +634,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
       </div>
       <div className="history-sidebar-bottom">
+        {logoutCsrf&&recoverExpiredSession&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf}/>}
         {logoutCsrf&&!(recoverExpiredSession&&listState==='unauthorized')?<form action="/api/auth/logout" method="post">
           <input type="hidden" name="csrf" value={logoutCsrf}/>
-          <button type="submit" className="history-link" data-testid="sidebar-logout">خروج امن از حساب</button>
-        </form>:<Link href="/login" className="history-link">حساب کاربری و خروج امن</Link>}
+          <button type="submit" className="history-link" data-testid="sidebar-logout">خروج از حساب کاربری</button>
+        </form>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
     {mobileOpen&&<button type="button" className="history-mobile-scrim"
