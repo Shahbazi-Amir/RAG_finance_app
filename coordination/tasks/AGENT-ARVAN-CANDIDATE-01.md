@@ -324,3 +324,10 @@ asserted.
 - **Implemented.** `apps/api/product_session_api.py` now persists the public failure projection after final rejection, leaving detailed reasons in technical telemetry. `docs/BUGS_AND_FIXES.md` records 5B acceptance evidence and 5C fixes/open queue. The [5C report](../../docs/reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md) records the first CI run and read-only baseline.
 - **Tested.** `python3 -B -m pytest -q -p no:cacheprovider tests/phase3/api/test_arvan_turn_policy.py` passed (38). `git diff --check` passed. `rg -F -l --no-ignore` in the built client static files found zero old review-message matches. Read-only Arvan baseline found five active services, a 0600 Nginx include and 58/58 unexpired cache records.
 - **Accepted.** Supervisor and real-browser acceptance remain pending. Final CI and deployment evidence will be evaluated against the final code SHA. The remaining Arvan operation requires explicit reconciliation of the protected Nginx include rule.
+
+### SPEC-V02-5C-CORE response-body interruption checkpoint
+
+- **Input.** Same `P3M14-A03/A05/A09/A10/A11/A12` mapping. Starting SHA `b03bf824d523aa58bad252503a86a592a6c13c7c`.
+- **Implemented.** `apps/web/src/history/client.ts` treats interruption while reading a JSON response body as a transient transport failure. A syntax error remains invalid. Added the regression to `tests/phase3/ui/arvan-live-dispatch.test.mjs` and linked the result in the [5C report](../../docs/reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md).
+- **Tested.** `TMPDIR=/tmp npm test` (153), `npm run typecheck`, `npm run lint`, `npm run build` and `git diff --check` passed. The build again emitted the existing tracing warnings.
+- **Accepted.** Supervisor acceptance and live evidence remain separate. The 0600 deployment dependency is unchanged.

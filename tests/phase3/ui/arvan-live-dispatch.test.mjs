@@ -3,7 +3,7 @@ import test from 'node:test';
 import {
   decodeRuntimeCapability,selectRuntimeCapability
 } from '../../../apps/web/src/ui/runtime-capability.ts';
-import {HistoryFailure,recoverLiveResult,retryHistoryRead} from '../../../apps/web/src/history/client.ts';
+import {conversations,HistoryFailure,recoverLiveResult,retryHistoryRead} from '../../../apps/web/src/history/client.ts';
 
 test('history read retries temporary failures twice and stops on a definitive denial',async()=>{
   const pauses=[];
@@ -17,6 +17,15 @@ test('history read retries temporary failures twice and stops on a definitive de
   const denied=new HistoryFailure(401,'unauthorized');
   await assert.rejects(retryHistoryRead(async()=>{throw denied;},()=>true,
     async()=>assert.fail('401 is not retryable')),error=>error===denied);
+});
+
+test('aborted response body is temporary while malformed JSON is invalid',async t=>{
+  const fetch=t.mock.method(globalThis,'fetch',async()=>({
+    ok:true,json:async()=>{throw new DOMException('interrupted','AbortError');}
+  }));
+  await assert.rejects(conversations(2,null),error=>error instanceof HistoryFailure&&error.reason==='unknown');
+  fetch.mock.mockImplementation(async()=>new Response('{'));
+  await assert.rejects(conversations(2,null),error=>error instanceof HistoryFailure&&error.reason==='invalid');
 });
 
 test('the v2 live capability is opt-in and remains blocked by app-only policy',()=>{

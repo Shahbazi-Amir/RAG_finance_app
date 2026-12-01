@@ -163,7 +163,10 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown):Prom
     if(method==='POST'&&response.status>=500)throw new HistoryFailure(response.status,'unknown');
     throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
   }
-  try{return await response.json();}catch{throw new HistoryFailure(0,'invalid');}
+  try{return await response.json();}
+  catch(error){
+    throw new HistoryFailure(0,error instanceof SyntaxError?'invalid':'unknown');
+  }
 }
 export async function retryHistoryRead<T>(
   read:()=>Promise<T>, current:()=>boolean,
