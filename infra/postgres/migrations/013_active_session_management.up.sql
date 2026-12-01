@@ -27,7 +27,9 @@ BEGIN
     END IF;
     -- The signed transaction already acquires these locks in owner-first order.
     -- Serialize concurrent mutations with 012 issue/ACK and expiry admission.
-    PERFORM 1 FROM auth_l1.owners WHERE owner_id=p_owner FOR UPDATE;
+    IF p_action <> 'list' THEN
+        PERFORM 1 FROM auth_l1.owners WHERE owner_id=p_owner FOR UPDATE NOWAIT;
+    END IF;
     IF NOT auth_l1.admit_session_fenced(p_owner,p_digest,p_epoch,p_generation) THEN
         RETURN NULL;
     END IF;

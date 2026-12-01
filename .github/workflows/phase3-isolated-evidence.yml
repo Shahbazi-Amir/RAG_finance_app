@@ -53,7 +53,7 @@ jobs:
           test "$(git hash-object infra/postgres/migrations/011_external_dispatch_claim.up.sql)" = 031d2f438f000154eb4e2b374ce42181b3d812b3
           test "$(git hash-object infra/postgres/migrations/012_device_session_policy.up.sql)" = 118c95b15fe64aff30e195fb20acb28dda2b7791
           test "$(git hash-object infra/postgres/migrations/012_device_session_policy.down.sql)" = fa646cd3ea8408ddfc6740b5cface415556c79b0
-          test "$(git hash-object infra/postgres/migrations/013_active_session_management.up.sql)" = b0ccf7b27aa3c3127006b5db9aa26b7bde296734
+          test "$(git hash-object infra/postgres/migrations/013_active_session_management.up.sql)" = 20ec8afc6877609b24e4a241bcd7af426e18bd57
           test "$(git hash-object infra/postgres/migrations/013_active_session_management.down.sql)" = da40fbb427538cd97a59b7abd8f2f0ba9c1a9af7
       - name: Apply migrations, check rollback, owner isolation and restore
         env:

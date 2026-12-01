@@ -105,3 +105,9 @@ The annotated stable tag `v0.2.4-arvan-100users-stable` points to `f188cefa1bb44
 | BUG-29 | SPEC-V02-7 | Email-based password recovery. | OPEN |
 | BUG-30 | SPEC-V02-8 | Simpler, friendlier wording with the citation requirement intact. | OPEN |
 | BUG-31 | Infrastructure | Reassess the absence of AVX2 on the Arvan CPU after the pilot. | DEFERRED |
+
+| ID | 6A correction | Code status | Commit |
+| --- | --- | --- | --- |
+| BUG-23 | Product login and logout return directly to the Keycloak entry; the staging fallback is a short retry screen. | FIXED in code | `80eddac3aeb9682afb22e938ada2aacd590362e6` |
+| BUG-24 | Reproducible Keycloak Remember Me and 30/90-day remembered-session settings. The designated account and rollout checks remain open. | FIXED in code | `80eddac3aeb9682afb22e938ada2aacd590362e6` |
+| BUG-25 | Owner-scoped active device inventory with CSRF-protected manual revocation. Live IdP deletion depends on the scoped service credential. | FIXED in code | `80eddac3aeb9682afb22e938ada2aacd590362e6` |

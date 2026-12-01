@@ -347,3 +347,10 @@ asserted.
 - **Decision.** Product session IDs are random UUIDs independent of verifiers. No IdP ID is included in public JSON. Never delete an IdP session still shared by a surviving active Product session. Use a dedicated credential and preserve retry state after Product COMMIT. Preserve 012, existing logout POST protection and the frozen model/cache.
 - **Tested.** `TMPDIR=/tmp npm test`, `npm run typecheck`, `npm run lint`, `npm run build`, `git diff --check`, `bash -n` on deployment and realm scripts, Python device revocation/bootstrap/service proof unittest suites and turn-policy pytest. CI provides PostgreSQL and browser execution.
 - **Dependencies and acceptance.** Read-only Arvan check confirmed the scoped IdP service credential is absent. Live migration and 0600 replacement approval, service credential provisioning, Firefox and owner acceptance remain separate from this code batch.
+
+### SPEC-V02-6A-CORE isolated CI repair
+
+- **Input.** Same `P3M05-A04/A08/A10`, `P3M06-A03`, `P3M14-A03/A05` and `P3M18-A09`. Starting SHA `80eddac3aeb9682afb22e938ada2aacd590362e6`.
+- **Implemented.** `infra/postgres/migrations/013_active_session_management.up.sql` separates read admission from exclusive update intent. `tests/phase3/api/active_session_management_013.sql` mirrors the signed Product bridge in the isolated PG16 fixture and checks direct table access is unavailable. Updated the new migration pin in `.github/workflows/phase3-isolated-evidence.yml`, `docs/BUGS_AND_FIXES.md` and the [6A report](../../docs/reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md).
+- **Tests and errors.** [Initial CI #46595170938](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46595170938) reported `permission denied for schema auth_l1` in the PG16 rollback fixture. The fixture correction does not change deployed grants. `git diff --check` passed. Firefox baseline had 2/2 writable fields after recovering the local BiDi handshake. No credential was submitted.
+- **Accepted.** Delivery CI and live deployment remain separate. Arvan's credential and live migration/0600 approvals remain outstanding.

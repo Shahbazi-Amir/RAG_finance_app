@@ -1,4 +1,7 @@
 BEGIN;
+-- Match the existing signed Product bridge in disposable schema-only databases.
+GRANT USAGE ON SCHEMA auth_l1 TO history_app;
+GRANT EXECUTE ON FUNCTION auth_l1.admit_session_fenced(text,text,bigint,integer) TO history_app;
 INSERT INTO auth_l1.owners(owner_id) VALUES ('policy013-a'),('policy013-b');
 INSERT INTO auth_l1.sessions (
  digest_sha256,owner_id,session_epoch,generation,status,created_at,last_activity_at,
@@ -13,6 +16,10 @@ SET LOCAL ROLE history_app;
 DO $$
 DECLARE r jsonb;
 BEGIN
+ IF has_table_privilege(current_user,'auth_l1.sessions','SELECT')
+    OR has_table_privilege(current_user,'auth_l1.sessions','UPDATE') THEN
+   RAISE EXCEPTION '013 granted direct session table access';
+ END IF;
  r:=auth_l1.manage_session_devices('policy013-a',repeat('a',64),0,0,'list',NULL,NULL,NULL,NULL,NULL,false);
  IF jsonb_array_length(r)<>3 OR EXISTS (
    SELECT 1 FROM jsonb_array_elements(r) x WHERE x ? 'idp_session_id' OR x ? 'digest_sha256'
