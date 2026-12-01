@@ -223,6 +223,18 @@ jobs:
           bash scripts/21_history_cursor_race_probe.sh
           bash scripts/11_export_sanitized_receipt.sh
           echo 'P311_POPULATED_MIGRATION_RLS_RESTORE_PASS'
+          # Keep the original pinned restore evidence intact, then exercise the
+          # additive upgrade on both populated PostgreSQL 17 databases.
+          source scripts/_lib.sh
+          require_lab_ready
+          migration="$SOURCE_REPO/infra/postgres/migrations/012_device_session_policy.up.sql"
+          policy_test="$SOURCE_REPO/tests/phase3/api/device_session_policy_012.sql"
+          for target in lab-db:rag_finance_f3_lab restore-db:rag_finance_f3_lab_restore; do
+            export DB_SERVICE="${target%%:*}" DB_NAME="${target#*:}"
+            dbpsql -c 'SET ROLE auth_migrator' -f - < "$migration"
+            dbpsql -f - < "$policy_test"
+          done
+          echo 'PG17_POPULATED_AND_RESTORED_012_PASS'
       - uses: actions/upload-artifact@v4
         with:
           name: f3-completion-sanitized-db-receipt
