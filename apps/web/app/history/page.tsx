@@ -15,11 +15,12 @@ export default async function HistoryPage(){
   let logoutCsrf:string|undefined;
   if(authenticated){
     if(!secureBrowser(request))return <p role="alert">ورود امن در دسترس نیست.</p>;
-    const active=handle?await getActive(handle):null;
+    const active=handle?await getActive(handle).catch(()=>undefined):null;
+    if(active===undefined)return <p role="alert">تأیید نشست در دسترس نیست.</p>;
     if(!active||!handle)redirect('/login?reason=session_expired');
     if(staging){
       const result=await productRequest('daily-quota',active);
-      if(result.status===401){
+      if(result.status===401&&result.sessionInvalid){
         await revokeAlias(handle);
         redirect('/login?reason=session_expired');
       }

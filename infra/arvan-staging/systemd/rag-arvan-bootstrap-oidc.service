@@ -9,6 +9,8 @@ Group=rag-arvan-bootstrap
 WorkingDirectory=/opt/rag-finance-staging/phase3/arvan-candidate
 Environment=PATH=/opt/rag-finance-staging/phase3/tools/bin:/usr/bin:/bin
 Environment=PYTHONPATH=/opt/rag-finance-staging/phase3/arvan-candidate
+Environment=AUTH_SESSION_IDLE_SECONDS=2592000
+Environment=AUTH_SESSION_ABSOLUTE_SECONDS=7776000
 ExecStart=/opt/rag-finance-staging/phase3/tools/bin/python3.13 -B -m apps.api.private_staging_bootstrap_asgi --config /etc/rag-arvan-candidate/bootstrap-private.json
 UMask=0077
 NoNewPrivileges=yes

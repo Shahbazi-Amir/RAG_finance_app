@@ -80,5 +80,14 @@ export function stagingProfile():PrivateStaging{
 export const stagingSendEnabled=()=>['NO_DISPATCH_ONLY','LIVE_DISPATCH'].includes(stagingProfile().send_mode);
 
 export function stagingSessionLifetime():SessionLifetime|undefined{
- return stagingRequested()?stagingProfile().session_lifetime:undefined;
+ if(!stagingRequested())return undefined;
+ const profile=stagingProfile();
+ const idle=process.env.AUTH_SESSION_IDLE_SECONDS;
+ const absolute=process.env.AUTH_SESSION_ABSOLUTE_SECONDS;
+ if(idle===undefined&&absolute===undefined)return profile.session_lifetime;
+ if(idle===undefined||absolute===undefined||!/^\d{1,7}$/.test(idle)||!/^\d{1,7}$/.test(absolute))
+  return denied();
+ const i=Number(idle),a=Number(absolute);
+ if(i<3600||a<i||a>7776000)return denied();
+ return {idle_seconds:i,absolute_seconds:a};
 }

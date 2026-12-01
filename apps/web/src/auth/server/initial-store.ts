@@ -49,11 +49,14 @@ async function replace(path:string,obj:unknown){
   finally{await fd.close();}
   await rename(tmp,path);
 }
-async function read(path:string):Promise<Record<string,unknown>|null>{
+async function read(path:string,strict=false):Promise<Record<string,unknown>|null>{
   try{
     const obj:unknown=JSON.parse(await readFile(path,'utf8'));
     return isRecord(obj)?obj:null;
-  }catch{return null;}
+  }catch(error){
+    if(strict&&(error as NodeJS.ErrnoException).code!=='ENOENT')fail();
+    return null;
+  }
 }
 export const digest=sha;
 export const equals=(a:string,b:string)=>{
@@ -118,14 +121,31 @@ export async function revokeAlias(alias:string):Promise<void>{
   try{await unlink(file(c.root,'alias',alias));}catch{}
 }
 export type Active=Readonly<{ownerId:string;epoch:number;generation:number;
-  sessionVerifier:string;receiptId:string;attemptId:string;accountKeys?:string[]}>;
+  sessionVerifier:string;receiptId:string;attemptId:string;accountKeys?:string[];
+  renewal?:Readonly<{activity:number;deadline:number;idle:number}>}>;
+
+export async function renewActive(alias:string,active:Active):Promise<number|undefined>{
+  const renewal=active.renewal;
+  if(!renewal)return;
+  const {root}=await dir(),path=file(root,'alias',alias),now=Date.now();
+  const remaining=Math.floor((renewal.deadline-now)/1000);
+  if(remaining<=0||now-renewal.activity<30000)return;
+  try{
+    const activity=(await stat(path)).mtimeMs;
+    if(now-activity<30000||now-activity>=renewal.idle*1000)return;
+    await utimes(path,now/1000,now/1000);
+    return Math.min(renewal.idle,remaining);
+  }catch(error){
+    if((error as NodeJS.ErrnoException).code!=='ENOENT')fail();
+  }
+}
 export async function getActive(alias:string):Promise<Active|null>{
   if(!valid(alias))return null;
-  const c=await dir(),path=file(c.root,'alias',alias),x=await read(path);
+  const c=await dir(),path=file(c.root,'alias',alias),x=await read(path,true);
   const lifetime=stagingSessionLifetime();
   const now=Date.now();
   if(!x||x.status!=='ACTIVE'||typeof x.created!=='number'||
-      now-x.created>(lifetime?.absolute_seconds??500)*1000)return null;
+      now-x.created>=(lifetime?.absolute_seconds??500)*1000)return null;
   try{
     // The file timestamp records activity without rewriting or recreating the alias.
     const activity=lifetime?(await stat(path)).mtimeMs:0;
@@ -137,9 +157,13 @@ export async function getActive(alias:string):Promise<Active|null>{
       .toString('utf8');
     if(!valid(raw)||typeof x.ownerId!=='string'||
       !Number.isSafeInteger(x.epoch)||!Number.isSafeInteger(x.generation))return null;
-    if(lifetime&&now-activity>=30000)await utimes(path,now/1000,now/1000);
     return {ownerId:x.ownerId,epoch:Number(x.epoch),generation:Number(x.generation),
       sessionVerifier:raw,receiptId:String(x.receiptId),attemptId:String(x.attemptId),
+      ...(lifetime?{renewal:{activity,deadline:x.created+lifetime.absolute_seconds*1000,
+        idle:lifetime.idle_seconds}}:{}),
       ...(Array.isArray(x.accountKeys)?{accountKeys:x.accountKeys}:{} )};
-  }catch{return null;}
+  }catch(error){
+    if((error as NodeJS.ErrnoException).code==='ENOENT')return null;
+    return fail();
+  }
 }

@@ -1,4 +1,4 @@
-import {stagingSessionLifetime} from '../../../../src/auth/server/private-staging.ts';
+import {stagingRequested,stagingSessionLifetime} from '../../../../src/auth/server/private-staging.ts';
 import {bootstrap} from '../../../../src/auth/initial/index.ts';
 import {findInitForState,claimInit,digest,equals,fresh,writePending,
   activate,revokeAlias} from '../../../../src/auth/initial/index.ts';
@@ -27,6 +27,8 @@ export async function GET(request:Request):Promise<Response>{
   if(!secureBrowser(request))return new Response('Unavailable',{status:503,headers:noStore});
   const initiator=cookie(request,INIT);
   const params=new URL(request.url).searchParams;
+  if(stagingRequested()&&params.size===1&&params.get('state')==='logged_out')
+    return redirectLocal('/login?reason=logged_out');
   const code=params.getAll('code'),state=params.getAll('state'),issuer=params.getAll('iss');
   if(!initiator||code.length!==1||state.length!==1||issuer.length>1||
       !code[0]||code[0].length>2048||!state[0]||state[0].length>512||
@@ -76,7 +78,7 @@ export async function GET(request:Request):Promise<Response>{
       return new Response('Login unavailable',{status:503,headers:noStore});
     }
     const response=redirectLocal('/');
-    appendCookie(response,SESSION,alias,stagingSessionLifetime()?.absolute_seconds??500);
+    appendCookie(response,SESSION,alias,stagingSessionLifetime()?.idle_seconds??500);
     appendCookie(response,INIT,'',0);
     return response;
   }catch{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp,readFile,rm,readdir} from 'node:fs/promises';
+import {mkdtemp,readFile,rm,readdir,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {randomBytes,randomUUID} from 'node:crypto';
@@ -9,6 +9,7 @@ import {saveInit,findInitForState,claimInit,readInit,digest,fresh,
   writePending,activate,getActive,revokeAlias} from '../../../apps/web/src/auth/server/initial-store.ts';
 import {csrf,mutationAllowed,secureBrowser,INIT,SESSION,cookie,
   appendCookie} from '../../../apps/web/src/auth/server/initial-browser.ts';
+import {keycloakLogoutUrl} from '../../../apps/web/app/api/auth/logout/keycloak-cookies.ts';
 
 const dir=await mkdtemp(join(tmpdir(),'auth-ui-ci-'));
 process.env.CI='true';
@@ -19,6 +20,32 @@ process.env.AUTH_CI_PUBLIC_ORIGIN='https://127.0.0.1:3443';
 process.env.AUTH_CI_PROXY_SECRET=randomBytes(32).toString('base64url');
 test.after(async()=>{await rm(dir,{recursive:true,force:true});});
 const root=process.cwd().endsWith('/apps/web')?join(process.cwd(),'../..'):process.cwd();
+
+test('three independent browser aliases retain their own CSRF and verifier',async()=>{
+  const devices=await Promise.all(Array.from({length:3},async()=>{
+    const alias=fresh(),sessionVerifier=fresh(),receiptId=randomUUID();
+    await writePending(alias,{attemptId:randomUUID(),receiptId,
+      ownerId:'synthetic_owner_A',epoch:0,generation:0,sessionVerifier});
+    assert.ok(await activate(alias,receiptId));
+    return {alias,sessionVerifier};
+  }));
+  assert.equal(new Set(devices.map(x=>csrf(x.alias))).size,3);
+  for(const device of devices)
+    assert.ok((await getActive(device.alias))?.sessionVerifier===device.sessionVerifier);
+  await revokeAlias(devices[0].alias);
+  assert.equal(await getActive(devices[0].alias),null);
+  for(const device of devices.slice(1))assert.ok(await getActive(device.alias));
+});
+
+test('RP initiated logout uses only public client, callback and state',()=>{
+  const url=keycloakLogoutUrl('https://idp.example.invalid','https://app.example.invalid');
+  assert.equal(url.origin,'https://idp.example.invalid');
+  assert.equal(url.pathname,'/realms/finance-staging/protocol/openid-connect/logout');
+  assert.deepEqual(Object.fromEntries(url.searchParams),{
+    client_id:'rag-finance-web',post_logout_redirect_uri:'https://app.example.invalid/api/auth/callback',
+    state:'logged_out',
+  });
+});
 
 test('UIAUTH01: START state and initiator persist across process and one callback claim',async()=>{
   const attemptId=randomUUID(),bffAttemptId=randomUUID(),state=fresh(),init=fresh();
@@ -94,4 +121,17 @@ test('UIAUTH04: Node -e uses -- to preserve a leading-hyphen data argument',()=>
   ],{cwd:root,encoding:'utf8',env:process.env});
   assert.equal(child.status,0,child.stderr);
   assert.equal(child.stdout,value);
+});
+
+
+test('an unreadable alias is a service failure while a missing alias is invalid',async()=>{
+  const alias=fresh();
+  const path=join(dir,'alias-'+digest(alias)+'.json');
+  assert.equal(await getActive(alias),null);
+  await writeFile(path,'{invalid fixture',{mode:0o600});
+  try{
+    await assert.rejects(getActive(alias),/AUTH_STORE_UNAVAILABLE/);
+  }finally{
+    await rm(path,{force:true});
+  }
 });

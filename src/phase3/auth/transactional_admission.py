@@ -20,6 +20,10 @@ from .service_proof import BFFServiceVerifier, TrustRejected, VerifiedServicePro
 T = TypeVar("T")
 
 
+class DeviceSessionRejected(TrustRejected):
+    """The database denied the exact session carried by a verified assertion."""
+
+
 class AdmissionSerializationUnavailable(Exception):
     """Sanitized, non-auth PostgreSQL retryable-transaction failure (no retry)."""
 
@@ -84,6 +88,8 @@ def protected_transaction(
                 conn, assertion.session_ref, assertion.owner_id,
                 assertion.epoch, assertion.generation,
             )
+            if permitted is False:
+                raise DeviceSessionRejected() from None
             if permitted is not True:
                 raise TrustRejected() from None
             # Critical TOCTOU boundary: replay insert OR the SQL admission

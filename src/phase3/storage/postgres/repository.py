@@ -237,7 +237,8 @@ def finalize_t3(conn,owner,attempt_id,answer,assistant_text,*,rollback=False):
             raise InjectedRollback("T3_BEFORE_COMMIT")
         return answer
 
-def read_status(conn,owner,query,request_id,trace_id, *, session_transaction=False):
+def read_status(conn,owner,query,request_id,trace_id, *, session_transaction=False,
+                include_terminal_code=False):
     check_wire(query,"message_request_status_query")
     # In session_transaction mode the caller provides the writable
     # repeatable-read snapshot for replay admission. No provider call.
@@ -269,7 +270,7 @@ def read_status(conn,owner,query,request_id,trace_id, *, session_transaction=Fal
             if unexpected:
                 raise IntegrityAnomaly("PHANTOM_ANSWER")
         status = att["state"] if att else "persisted"
-        return dict(kind="message_request_status",contract_version="product.v1",
+        doc = dict(kind="message_request_status",contract_version="product.v1",
             request_id=request_id,trace_id=trace_id,owner_user_id=owner,
             requested_conversation_id=r["requested_conversation_id"],
             client_message_id=r["client_message_id"],idempotency_key=r["idempotency_key"],
@@ -280,6 +281,22 @@ def read_status(conn,owner,query,request_id,trace_id, *, session_transaction=Fal
             reserved_answer_id=att["reserved_answer_id"] if att else None,
             answer_id=result["id"] if result else None,
             answer=result["payload"] if result else None)
+        if include_terminal_code:
+            doc["terminal_code"] = att["error_code"] if att else None
+        return doc
+
+
+def terminal_codes_by_message(conn, owner, conversation, messages):
+    if not messages:
+        return {}
+    scoped(conn, owner)
+    rows = conn.execute("""SELECT r.user_message_id, a.error_code
+        FROM history_l1.send_receipts r JOIN history_l1.execution_attempts a
+          ON a.owner_id=r.owner_id AND a.send_receipt_id=r.id
+        WHERE r.owner_id=%s AND r.resolved_conversation_id=%s
+          AND r.user_message_id=ANY(%s) AND a.state IN ('failed','attempt_unknown')
+          AND left(a.error_code,5)='LIVE_'""", (owner, conversation, messages)).fetchall()
+    return {row["user_message_id"]: row["error_code"] for row in rows}
 
 def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_title=False):
     if not 1<=limit<=100:

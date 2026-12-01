@@ -4,8 +4,8 @@
  * The core limits application-collected bytes, not upstream Node/proxy buffers.
  */
 import { boundedJsonBody } from './bounded-body.ts';
-import {SESSION,cookie,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
-import {getActive,revokeAlias} from '../auth/server/initial-store.ts';
+import {SESSION,appendCookie,cookie,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
+import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
 import {productRequest} from '../auth/server/product-session.ts';
 import {conformsToProductV1} from './product-validation.ts';
 import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server/private-staging.ts';
@@ -43,7 +43,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
   if(process.env.AUTH_CI_LOGIN_MODE==='true'||stagingRequested()){
     if(!secureBrowser(request))return new Response(null,{status:503,headers:noStore});
     const handle=cookie(request,SESSION);
-    const active=handle?await getActive(handle):null;
+    const active=handle?await getActive(handle).catch(()=>undefined):null;
+    if(active===undefined)
+      return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
     if(!active)
       return Response.json({error:'AUTH_REQUIRED'},{status:401,headers:noStore});
     if(!stagingRequested()&&process.env.AUTH_CI_DEMO_MODE!=='true')
@@ -111,11 +113,20 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send';
       const actual=await productRequest(
         operation,active,signedQuery,thread?path[1]:'',rawBody);
-      if(actual.status===401&&handle)await revokeAlias(handle);
-      return new Response(actual.body,{
+      if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
+        return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
+      const response=new Response(actual.body,{
         status:actual.status,
         headers:{...noStore,'Content-Type':'application/json; charset=utf-8',...actual.correlation,...(actual.retryAfter?{'Retry-After':actual.retryAfter}:{})},
       });
+      if(handle&&actual.status===401){
+        await revokeAlias(handle);
+      }else if(handle&&actual.status>=200&&actual.status<300){
+        // A store failure cannot replace the receipt for an already committed send.
+        const lifetime=await renewActive(handle,active).catch(()=>undefined);
+        if(lifetime!==undefined)appendCookie(response,SESSION,handle,lifetime);
+      }
+      return response;
     }catch{
       return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},
         {status:503,headers:noStore});

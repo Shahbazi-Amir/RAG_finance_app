@@ -345,23 +345,33 @@ class ArvanLiveDispatch:
 
     def _schedule_retrieval(self, key, binding, message_id, question, turns):
         share = self._shared_query(question, turns)
-        if self.cache and share:
+        if self.cache:
+            result = None
+
+            def validate_cached(payload):
+                nonlocal result
+                result, _ = self._project(binding, payload)
+                return result["state"] == "READY" and result["outcome"] == "ANSWER"
+
             try:
-                cached = self.cache.read(question, contextual=False)
+                cached, event, reason = self.cache.lookup(
+                    question, contextual=not share, validate=validate_cached)
             except sqlite3.Error:
-                cached = None
+                cached, event, reason = None, "cache_fallback", "CACHE_STORE_UNAVAILABLE"
+            logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
+                "event": event, "reason": reason, "version": self.cache.version,
+                "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
+            }))
             if cached is not None:
-                result, _ = self._project(binding, cached)
-                if result["state"] == "READY" and result["outcome"] == "ANSWER":
-                    try:
-                        with self._measure(binding, "save_ms"):
-                            self.store.save(binding, message_id, result, {
-                                **cached, "cache_hit": True, "contextualized": False})
-                    except sqlite3.Error:
-                        self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
-                    else:
-                        self._finish(key, result)
-                    return
+                try:
+                    with self._measure(binding, "save_ms"):
+                        self.store.save(binding, message_id, result, {
+                            **cached, "cache_hit": True, "contextualized": False})
+                except sqlite3.Error:
+                    self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                else:
+                    self._finish(key, result)
+                return
         self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
 
     def _retrieve(self, key, binding, message_id, question, turns, share):
@@ -395,7 +405,7 @@ class ArvanLiveDispatch:
                         if category:
                             return result, category
                 return result, "PRODUCER_EVIDENCE_OR_FORMAT"
-            except (DispatchClaimDenied, KeyError, TypeError):
+            except (DispatchClaimDenied, KeyError, TypeError, IndexError, AttributeError):
                 return self._result("REVIEW_REQUIRED"), "INVALID_PROJECTION"
 
     def _generate(self, key, binding, message_id, source, turns, share):
@@ -450,6 +460,8 @@ class ArvanLiveDispatch:
 
     def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True,
                 review_reason=None, error_kind=None, provider_http_status=None):
+        if result["state"] == "UNKNOWN":
+            result = public_terminal_result(reason)
         with self.lock:
             completion = self.completions.pop(key, None)
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
@@ -480,17 +492,24 @@ class ArvanLiveDispatch:
         return {message: result for message, (_, result) in
                 self.store.read(owner, conversation, messages).items()}
 
-    def read(self, binding, message_id=None):
+    def read(self, binding, message_id=None, *, terminal_code=None):
         if self.store and message_id:
-            saved = self.store.read(binding.owner_user_id, binding.resolved_conversation_id,
-                                    (message_id,)).get(message_id)
-            if saved and saved[0] == binding.attempt_id:
-                return saved[1]
+            try:
+                saved = self.store.read(binding.owner_user_id, binding.resolved_conversation_id,
+                                        (message_id,)).get(message_id)
+            except sqlite3.Error:
+                saved = None
+            if saved:
+                if saved[0] != binding.attempt_id:
+                    return public_terminal_result(terminal_code)
+                result = saved[1]
+                if result["state"] != "UNKNOWN" or "failure" in result:
+                    return result
         with self.lock:
             deadline, result = self.results.get(binding.digest(), (0, None))
             if deadline is None or deadline > monotonic():
                 return result
-            return self._result("UNKNOWN")
+            return public_terminal_result(terminal_code)
 
     def close(self):
         with self.lock:
@@ -500,6 +519,17 @@ class ArvanLiveDispatch:
                 self.expiry.cancel()
         self.generation.shutdown(wait=False, cancel_futures=True)
         self.retrieval.shutdown(wait=False, cancel_futures=True)
+
+
+def public_terminal_result(reason):
+    if reason == "LIVE_REVIEW_REQUIRED":
+        return {"state": "REVIEW_REQUIRED", "outcome": None, "claims": []}
+    failure = {
+        "LIVE_TIMEOUT": "TIMEOUT",
+        "LIVE_QUEUE_TIMEOUT": "TIMEOUT",
+        "LIVE_PROVIDER_ERROR": "PROVIDER_UNAVAILABLE",
+    }.get(reason, "TECHNICAL_ERROR")
+    return {"state": "UNKNOWN", "outcome": None, "claims": [], "failure": failure}
 
 
 def public_result(result):

@@ -51,6 +51,8 @@ jobs:
             test "$(git hash-object "$path")" = "$blob"
           done < infra/postgres/dev_f3_isolated/MIGRATIONS_001_010_PINNED.tsv
           test "$(git hash-object infra/postgres/migrations/011_external_dispatch_claim.up.sql)" = 031d2f438f000154eb4e2b374ce42181b3d812b3
+          test "$(git hash-object infra/postgres/migrations/012_device_session_policy.up.sql)" = 118c95b15fe64aff30e195fb20acb28dda2b7791
+          test "$(git hash-object infra/postgres/migrations/012_device_session_policy.down.sql)" = fa646cd3ea8408ddfc6740b5cface415556c79b0
       - name: Apply migrations, check rollback, owner isolation and restore
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -117,6 +119,13 @@ jobs:
           test "$(pg -d rollback_ci -Atqc "SELECT count(*) FROM pg_namespace WHERE nspname IN ('auth_l1','history_l1')")" = 0
           apply_base rollback_ci
 
+          # Exercise the new device policy without changing the historical pins.
+          apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.up.sql 012
+          apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.up.sql 012
+          pg -d rollback_ci -f - < tests/phase3/api/device_session_policy_012.sql
+          apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.down.sql 012
+          test "$(pg -d rollback_ci -Atq -c "SELECT count(*) FROM information_schema.columns WHERE table_schema='auth_l1' AND table_name='sessions' AND column_name='sliding_policy'")" = 0
+
           # Exercise the 011 duplicate operation through its function and real constraints.
           pg -d history_ci <<'SQL'
           INSERT INTO history_l1.conversations(owner_id,id) VALUES ('owner_a','conv_a'),('owner_b','conv_b');
@@ -159,12 +168,15 @@ jobs:
           check_owners history_ci
           test "$(pg -d history_ci -Atq -c "SET ROLE history_app; SET app.owner_id='owner_a'; $claim_sql")" = f
           echo 'PG16_POPULATED_011_AND_RESTART_OWNER_REPLAY_PASS'
+          apply_migration history_ci infra/postgres/migrations/012_device_session_policy.up.sql 012
+          pg -d history_ci -f - < tests/phase3/api/device_session_policy_012.sql
           # Keep the dump inside the service container; do not upload it.
           docker exec "$PG_CONTAINER" pg_dump -U postgres -Fc -f /tmp/spec-p309.dump history_ci
           create_db restore_ci
           docker exec "$PG_CONTAINER" pg_restore -U postgres --exit-on-error -d restore_ci /tmp/spec-p309.dump
           check_owners restore_ci
           test "$(pg -d restore_ci -Atqc "SELECT to_regclass('history_l1.external_dispatch_claims') IS NOT NULL")" = t
+          pg -d restore_ci -f - < tests/phase3/api/device_session_policy_012.sql
           docker exec "$PG_CONTAINER" rm -- /tmp/spec-p309.dump
           printf '%s\n' 'PG16_MIGRATION_001_011_ROLLBACK_001_010_RLS_RESTORE_PASS'
 

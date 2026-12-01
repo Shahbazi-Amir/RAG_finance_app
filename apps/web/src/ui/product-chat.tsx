@@ -9,7 +9,7 @@ import {verifiedSourceUrl,verifiedSourceLocatorLabel,verifiedSourceTypeLabel} fr
 import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
 import {OwnerFence} from './owner-fence';
-import {isVerifiedLiveAnswer,productOutcomeLabel} from './answer-visibility';
+import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
 import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,statusCorrelators,
   type AttemptCheckpoint} from './attempt-checkpoints';
@@ -91,7 +91,7 @@ function AnswerPanel({answer}:{answer:Answer}){
 
 function LiveAnswer({result}:{result:StagingLiveResult}){
   if(result.state==='REVIEW_REQUIRED')return <p role="status" className="history-answer">پاسخ برای بررسی نگه داشته شد.</p>;
-  if(result.state==='UNKNOWN')return <p role="status" className="history-answer">پاسخ در دسترس نیست.</p>;
+  if(result.state==='UNKNOWN')return <p role="status" className="history-answer">{liveTechnicalFailureLabel(result.failure)}</p>;
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'?<p className="history-message-text">{result.reply}</p>:
       result.outcome==='NO_ANSWER'?<p>شواهد برای پاسخ کافی نبود.</p>:<>
@@ -107,8 +107,9 @@ function LiveAnswer({result}:{result:StagingLiveResult}){
 function LiveProgress({attempt}:{attempt:Attempt}){
   if(attempt.live?.state==='READY')return <LiveAnswer result={attempt.live}/>;
   if(attempt.live?.state==='REVIEW_REQUIRED')return <p role="status">پاسخ برای بررسی نگه داشته شد.</p>;
-  if(attempt.live?.state==='UNKNOWN'||isTerminal(attempt.phase)||
-      ['attempt_unknown','status_error'].includes(attempt.phase))
+  if(attempt.live?.state==='UNKNOWN')return <LiveAnswer result={attempt.live}/>;
+  if(attempt.phase==='status_error')return <p role="status">خواندن وضعیت پاسخ از مرورگر ناموفق بود.</p>;
+  if(isTerminal(attempt.phase)||attempt.phase==='attempt_unknown')
     return <p role="status">پاسخ در دسترس نیست.</p>;
   return <p className="live-waiting" role="status"><span aria-hidden="true"/>
     در حال جستجو در منابع مالی و نگارش پاسخ...

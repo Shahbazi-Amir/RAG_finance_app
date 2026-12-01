@@ -4,6 +4,7 @@ from datetime import datetime
 from hashlib import sha256
 import json
 import os
+import re
 import sqlite3
 import stat
 import time
@@ -13,6 +14,7 @@ from zoneinfo import ZoneInfo
 from src.phase3.rag_runtime.dispatch_claim_bridge import DispatchClaimDenied
 
 _TEHRAN = ZoneInfo("Asia/Tehran")
+_PERSIAN_LETTERS = str.maketrans({"ي": "ی", "ى": "ی", "ك": "ک"})
 
 
 def private_database(folder, name):
@@ -30,8 +32,20 @@ def private_database(folder, name):
     return path
 
 
-def normalized_query(query):
+def _legacy_normalized_query(query):
     return " ".join(unicodedata.normalize("NFC", query).split())
+
+
+def normalized_query(query):
+    canonical = _legacy_normalized_query(query).translate(_PERSIAN_LETTERS)
+    canonical = re.sub(" *\u200c(?: *\u200c)* *", "\u200c", canonical)
+    # Keep internal punctuation, meaningful word boundaries and numeric suffixes.
+    stem = canonical.rstrip("؟?")
+    if stem and stem[-1] in ".!":
+        prefix = stem[:-1].rstrip()
+        if prefix and prefix[-1].isalpha():
+            stem = prefix
+    return stem.rstrip() or canonical
 
 
 def account_key(value):
@@ -44,46 +58,81 @@ class ResponseCache:
         self.ttl = ttl_seconds
         self.version = version
         self.clock = clock
-        with closing(sqlite3.connect(self.path)) as conn:
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            conn.execute("BEGIN IMMEDIATE")
             conn.execute("""CREATE TABLE IF NOT EXISTS response_cache(
-                key TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL)""")
+                key TEXT PRIMARY KEY, expires REAL NOT NULL, payload TEXT NOT NULL,
+                version TEXT)""")
+            columns = {row[1] for row in conn.execute("PRAGMA table_info(response_cache)")}
+            if "version" not in columns:
+                conn.execute("ALTER TABLE response_cache ADD COLUMN version TEXT")
             conn.execute("CREATE INDEX IF NOT EXISTS cache_expiry ON response_cache(expires)")
-            conn.commit()
+            conn.execute("CREATE INDEX IF NOT EXISTS cache_version ON response_cache(version)")
 
     def _key(self, query):
-        return sha256(json.dumps([normalized_query(query), self.version]).encode()).hexdigest()
+        return sha256(json.dumps([normalized_query(query), self.version, "persian-v1"]).encode()).hexdigest()
+
+    def _legacy_key(self, query):
+        return sha256(json.dumps([_legacy_normalized_query(query), self.version]).encode()).hexdigest()
+
+    def lookup(self, query, *, contextual, validate=None):
+        if contextual:
+            return None, "cache_miss", "CONTEXTUAL"
+        with closing(sqlite3.connect(self.path)) as conn, conn:
+            for key in (self._key(query), self._legacy_key(query)):
+                row = conn.execute(
+                    "SELECT expires,payload,version FROM response_cache "
+                    "WHERE key=? AND expires>? AND (version=? OR version IS NULL)",
+                    (key, self.clock(), self.version)).fetchone()
+                if row is None:
+                    continue
+                expires, raw, version = row
+                try:
+                    payload = json.loads(raw)
+                except (ValueError, RecursionError):
+                    payload = None
+                if not isinstance(payload, dict) or (validate and not validate(payload)):
+                    conn.execute(
+                        "DELETE FROM response_cache WHERE key=? AND expires=? AND payload=?",
+                        (key, expires, raw))
+                    return None, "cache_fallback", "INVALID_CACHED_RESULT"
+                if version is None:
+                    conn.execute(
+                        "UPDATE response_cache SET version=? WHERE key=? AND version IS NULL",
+                        (self.version, key))
+                return payload, "cache_hit", "VALID_RESULT"
+        return None, "cache_miss", "ABSENT_OR_EXPIRED"
 
     def read(self, query, *, contextual):
-        if contextual:
-            return None
-        with closing(sqlite3.connect(self.path)) as conn:
-            row = conn.execute("SELECT payload FROM response_cache WHERE key=? AND expires>?",
-                               (self._key(query), self.clock())).fetchone()
-        if row is None:
-            return None
-        try:
-            payload = json.loads(row[0])
-        except (ValueError, RecursionError):
-            return None
-        return payload if isinstance(payload, dict) else None
+        return self.lookup(query, contextual=contextual)[0]
 
     def save(self, query, producer, *, contextual):
         # A threaded answer may contain user-specific continuity. Only
         # context-independent answers enter the shared corpus cache.
         if contextual or producer.get("outcome") != "ANSWER" or producer.get("issues") != []:
             return
-        payload = {k: producer[k] for k in ("outcome", "issues", "claims", "model", "usage",
+        claims = producer.get("claims")
+        if not isinstance(claims, list) or not 1 <= len(claims) <= 5:
+            return
+        safe_claims = []
+        for claim in claims:
+            citation = claim.get("citation") if isinstance(claim, dict) else None
+            if not isinstance(citation, dict) or not all(
+                isinstance(value, str) and value.strip()
+                for value in (claim.get("text"), citation.get("quote"), citation.get("chunk_id"))
+            ):
+                return
+            safe_claims.append({"text": claim["text"], "citation": {
+                "quote": citation["quote"], "chunk_id": citation["chunk_id"],
+            }})
+        payload = {k: producer[k] for k in ("outcome", "issues", "model", "usage",
                    "semantic_support", "locator_openability") if k in producer}
-        # Keep cached material limited to the grounded projection and producer metadata.
-        payload["claims"] = [
-            {"text": c["text"], "citation": {k: c["citation"][k] for k in ("quote", "chunk_id")}}
-            for c in payload["claims"]
-        ]
+        payload["claims"] = safe_claims
         now = self.clock()
         with closing(sqlite3.connect(self.path)) as conn, conn:
             conn.execute("DELETE FROM response_cache WHERE expires<=?", (now,))
-            conn.execute("INSERT OR REPLACE INTO response_cache VALUES (?,?,?)",
-                         (self._key(query), now + self.ttl, json.dumps(payload)))
+            conn.execute("INSERT OR REPLACE INTO response_cache (key,expires,payload,version) VALUES (?,?,?,?)",
+                         (self._key(query), now + self.ttl, json.dumps(payload), self.version))
 
 
 class QuotaExceeded(Exception):

@@ -1,5 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timezone
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock
@@ -7,7 +8,9 @@ from uuid import uuid4
 
 import pytest
 
-from src.phase3.rag_runtime.arvan_live_dispatch import ArvanLiveDispatch, LiveAnswerStore, public_result
+from src.phase3.rag_runtime.arvan_live_dispatch import (
+    ArvanLiveDispatch, LiveAnswerStore, public_result, public_terminal_result,
+)
 from src.phase3.rag_runtime.arvan_turn_policy import DailyQuota, QuotaExceeded, ResponseCache, account_key
 from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
@@ -127,7 +130,7 @@ def test_live_api_exhaustion_response_is_429_without_retry(monkeypatch):
     send.assert_called_once()
 
 
-def test_cache_hit_persists_new_turn_without_retrieval_or_provider():
+def test_cache_hit_persists_new_turn_without_retrieval_or_provider(caplog):
     with TemporaryDirectory() as folder:
         path = Path(folder)
         generate = Mock()
@@ -138,14 +141,24 @@ def test_cache_hit_persists_new_turn_without_retrieval_or_provider():
         service._exchange = worker
         service.cache = ResponseCache(path, 604800, "worker-a")
         service.cache.save("سواد مالی چیست؟", ANSWER, contextual=False)
+        old = replace(binding, attempt_id="e" * 32)
+        held = public_terminal_result("LIVE_REVIEW_REQUIRED")
+        service.store.save(old, "old-question", held, {})
+        assert service.store.answered_messages("second-owner", "new-chat") == []
         permit = CommittedDispatchPermit("second-owner", AttemptBinding(
             binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
         try:
             assert service.slots.acquire(blocking=False)
             service.enqueue(permit, binding, "سواد مالی چیست؟", "new-question")
             assert service.read(binding, "new-question") == public_result(ANSWER)
-            assert service.history("second-owner", "new-chat", ["new-question"]) == {
-                "new-question": public_result(ANSWER)}
+            assert service.history("second-owner", "new-chat", ["old-question", "new-question"]) == {
+                "old-question": held, "new-question": public_result(ANSWER)}
+            assert service.read(binding, "old-question")["state"] == "UNKNOWN"
+            assert service.read(old, "missing", terminal_code="LIVE_REVIEW_REQUIRED") == held
+            assert json.loads(caplog.records[-1].message.removeprefix("ARVAN_CACHE ")) == {
+                "event": "cache_hit", "reason": "VALID_RESULT", "version": "worker-a",
+                "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
+            }
             worker.assert_not_called()
             generate.assert_not_called()
         finally:
@@ -159,7 +172,7 @@ def test_cache_hit_persists_new_turn_without_retrieval_or_provider():
     'null',
     '{malformed JSON',
 ])
-def test_unusable_cached_result_falls_back_to_fresh_validated_retrieval(tmp_path, payload):
+def test_unusable_cached_result_falls_back_to_fresh_validated_retrieval(tmp_path, payload, caplog):
     import sqlite3
     from contextlib import closing
 
@@ -169,13 +182,16 @@ def test_unusable_cached_result_falls_back_to_fresh_validated_retrieval(tmp_path
     service = ArvanLiveDispatch(tmp_path / "unused", Mock(return_value=ANSWER),
                                LiveAnswerStore(tmp_path))
     service.cache = ResponseCache(tmp_path, 60, "worker")
-    service._exchange = Mock(return_value={
-        "attempt_id": binding.attempt_id, "source": {"question": question}})
+    def retrieve(*args):
+        assert service.cache.lookup(question, contextual=False)[1] == "cache_miss"
+        return {"attempt_id": binding.attempt_id, "source": {"question": question}}
+
+    service._exchange = Mock(side_effect=retrieve)
     permit = CommittedDispatchPermit("owner", AttemptBinding(
         binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
     try:
         with closing(sqlite3.connect(service.cache.path)) as db, db:
-            db.execute("INSERT INTO response_cache VALUES (?,?,?)",
+            db.execute("INSERT INTO response_cache (key,expires,payload) VALUES (?,?,?)",
                        (service.cache._key(question), service.cache.clock()+60, payload))
         assert service.reserve_slot("owner")
         service.enqueue(permit, binding, question, "message")
@@ -185,6 +201,10 @@ def test_unusable_cached_result_falls_back_to_fresh_validated_retrieval(tmp_path
         service.generate.assert_called_once()
         assert service.read(binding, "message") == public_result(ANSWER)
         assert service.cache.read(question, contextual=False) == ANSWER
+        assert json.loads(caplog.records[-1].message.removeprefix("ARVAN_CACHE ")) == {
+            "event": "cache_fallback", "reason": "INVALID_CACHED_RESULT", "version": "worker",
+            "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
+        }
     finally:
         service.close()
 
@@ -251,7 +271,7 @@ def test_live_dispatch_signals_timeout_completion_once(tmp_path):
         service.enqueue(permit, binding, "پرسش مالی", "message", on_complete=callback)
         service.retrieval.shutdown(wait=True)
         callback.assert_called_once_with(
-            {"state": "UNKNOWN", "outcome": None, "claims": []}, "LIVE_TIMEOUT")
+            {"state": "UNKNOWN", "outcome": None, "claims": [], "failure": "TIMEOUT"}, "LIVE_TIMEOUT")
         service.generate.assert_not_called()
         assert service.completions == {}
     finally:
@@ -351,7 +371,7 @@ def test_expired_retrieval_queue_does_not_dispatch_and_releases_owner(tmp_path, 
         service.enqueue(permit, binding, "پرسش مالی", on_complete=callback)
         assert expired.wait(5)
         callback.assert_called_once_with(
-            {"state": "UNKNOWN", "outcome": None, "claims": []}, "LIVE_QUEUE_TIMEOUT")
+            {"state": "UNKNOWN", "outcome": None, "claims": [], "failure": "TIMEOUT"}, "LIVE_QUEUE_TIMEOUT")
     finally:
         unblock.set()
         blocker.result(timeout=5)

@@ -42,3 +42,24 @@ test('the live result accepts conversational text without grounded claims',async
   fetch.mock.mockImplementation(async ()=>Response.json({...body,reply:''}));
   await assert.rejects(recoverLiveResult(record,attempt,trace));
 });
+
+test('live technical failure is distinct from an evidence gap and accepts only public codes',async t=>{
+  const attempt='a'.repeat(32),trace='b'.repeat(32);
+  const record={requested_conversation_id:null,client_message_id:'client',idempotency_key:'key12345'};
+  const envelope={kind:'arvan_staging_live_result',contract_version:'staging.arvan_live_result.v1',
+    attempt_id:attempt,attempt_trace_id:trace,claims:[]};
+  const fetch=t.mock.method(globalThis,'fetch',async ()=>Response.json({
+    ...envelope,state:'READY',outcome:'NO_ANSWER'
+  }));
+  assert.deepEqual(await recoverLiveResult(record,attempt,trace),
+    {state:'READY',outcome:'NO_ANSWER',claims:[]});
+  for(const failure of ['TIMEOUT','PROVIDER_UNAVAILABLE','TECHNICAL_ERROR']){
+    fetch.mock.mockImplementation(async ()=>Response.json({...envelope,state:'UNKNOWN',outcome:null,failure}));
+    assert.deepEqual(await recoverLiveResult(record,attempt,trace),
+      {state:'UNKNOWN',outcome:null,claims:[],failure});
+  }
+  fetch.mock.mockImplementation(async ()=>Response.json({
+    ...envelope,state:'UNKNOWN',outcome:null,failure:'LIVE_PROVIDER_ERROR'
+  }));
+  await assert.rejects(recoverLiveResult(record,attempt,trace),/invalid/);
+});

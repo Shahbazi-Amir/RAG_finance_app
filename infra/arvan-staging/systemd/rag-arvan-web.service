@@ -11,6 +11,8 @@ Environment=NODE_ENV=production
 Environment=NEXT_TELEMETRY_DISABLED=1
 Environment=AUTH_RUNTIME_PROFILE=private-staging
 Environment=AUTH_STAGING_CONFIG_FILE=/etc/rag-arvan-candidate/web-private.json
+Environment=AUTH_SESSION_IDLE_SECONDS=2592000
+Environment=AUTH_SESSION_ABSOLUTE_SECONDS=7776000
 ExecStart=/opt/rag-finance-staging/phase3/tools/bin/node node_modules/next/dist/bin/next start -H 127.0.0.1 -p 3000
 StateDirectory=rag-arvan-web
 StateDirectoryMode=0700

@@ -36,7 +36,8 @@ export async function GET(request:Request):Promise<Response>{
     let active=current?await getActive(current):null;
     if(active&&stagingRequested()){
       // The BFF alias can outlive an expired or revoked Product session.
-      const state=loginSessionState((await productRequest('daily-quota',active,'')).status);
+      const reply=await productRequest('daily-quota',active,'');
+      const state=loginSessionState(reply.status===401&&!reply.sessionInvalid?503:reply.status);
       if(state==='expired'){
         await revokeAlias(current!);
         active=null;

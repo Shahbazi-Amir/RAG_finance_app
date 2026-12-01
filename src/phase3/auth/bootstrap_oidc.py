@@ -129,7 +129,8 @@ class BootstrapOIDC:
                  redirect_uri: str, exchange: Callable | None = None,
                  runtime_profile: str = "loopback_fixture",
                  idp_ca_file: str | None = None,
-                 session_absolute_seconds: int | None = None):
+                 session_absolute_seconds: int | None = None,
+                 session_idle_seconds: int | None = None):
         if (not isinstance(service_issuer, str) or not service_issuer.startswith("urn:")
                 or len(service_issuer) > 128 or not audience.startswith("urn:")
                 or not cert_fingerprints or not service_keys or not db_dsn):
@@ -164,9 +165,13 @@ class BootstrapOIDC:
         self.runtime_profile = runtime_profile
         if session_absolute_seconds is not None and (
                 runtime_profile != "private_staging" or type(session_absolute_seconds) is not int
-                or not 3600 <= session_absolute_seconds <= 28800):
+                or not 3600 <= session_absolute_seconds <= 7776000):
             raise BootstrapDenied()
-        self.session_idle = session_absolute_seconds or 120
+        if session_idle_seconds is not None and (
+                type(session_idle_seconds) is not int or session_absolute_seconds is None
+                or not 3600 <= session_idle_seconds <= session_absolute_seconds):
+            raise BootstrapDenied()
+        self.session_idle = session_idle_seconds or session_absolute_seconds or 120
         self.session_absolute = session_absolute_seconds or 500
         from urllib.parse import urlsplit
         expected = self.oidc.get("issuer")

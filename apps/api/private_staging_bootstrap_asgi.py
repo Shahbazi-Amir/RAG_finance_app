@@ -242,6 +242,13 @@ def build_bootstrap_service(cfg: StagingBootstrapConfig, *, check_db=True):
     if not FKEY.fullmatch(seal):
         raise StagingConfigDenied()
     Fernet(seal)  # never log key or sealed login material
+    idle_raw = os.environ.get("AUTH_SESSION_IDLE_SECONDS")
+    absolute_raw = os.environ.get("AUTH_SESSION_ABSOLUTE_SECONDS")
+    if (idle_raw is None) != (absolute_raw is None):
+        raise StagingConfigDenied()
+    if idle_raw is not None and not all(re.fullmatch(r"[0-9]{1,7}", raw)
+                                        for raw in (idle_raw, absolute_raw)):
+        raise StagingConfigDenied()
     service = BootstrapOIDC(
         service_issuer=cfg.issuer, audience=cfg.audience,
         service_keys={cfg.kid: public},
@@ -251,7 +258,8 @@ def build_bootstrap_service(cfg: StagingBootstrapConfig, *, check_db=True):
         db_dsn=cfg.dsns, oidc=cfg.oidc, client_id=cfg.client_id,
         redirect_uri=cfg.redirect_uri,
         runtime_profile="private_staging", idp_ca_file=str(cfg.idp_ca),
-        session_absolute_seconds=cfg.session_absolute_seconds,
+        session_absolute_seconds=int(absolute_raw) if absolute_raw is not None else cfg.session_absolute_seconds,
+        session_idle_seconds=int(idle_raw) if idle_raw is not None else None,
     )
     if check_db:
         verify_bootstrap_roles(cfg.dsns)

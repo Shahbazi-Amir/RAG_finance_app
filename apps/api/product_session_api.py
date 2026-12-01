@@ -34,7 +34,7 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
     after_definitive_commit, owner_scoped_claim_status, flag_reporter_unknown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import QuotaExceeded
-from src.phase3.rag_runtime.arvan_live_dispatch import BUSY_RETRY_SECONDS
+from src.phase3.rag_runtime.arvan_live_dispatch import BUSY_RETRY_SECONDS, public_terminal_result
 from src.phase3.rag_runtime.dispatch_claim_test_stub import CountOnlyGatewayStub
 from src.phase3.rag_runtime.staging_invited_result_fixture import (
     InvitedBinding, FixedInvitedGatewayStub, PrivateFixtureResultLedger,
@@ -60,11 +60,11 @@ from src.phase3.auth.service_proof import (
 )
 from src.phase3.auth.private_http_no_store import PrivateHttpNoStore
 from src.phase3.auth.transactional_admission import (
-    AdmissionSerializationUnavailable, protected_transaction,
+    AdmissionSerializationUnavailable, DeviceSessionRejected, protected_transaction,
 )
 from src.phase3.storage.postgres import auth_session
 # Use the same repository module as History, including its exception classes.
-from repository import finalize_t3, mark_attempt, start_t2
+from repository import finalize_t3, mark_attempt, start_t2, terminal_codes_by_message
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
 
 app = FastAPI(title="Product Session API H1 isolated", docs_url=None,
@@ -191,8 +191,11 @@ def _history_error(exc):
         return history._safe_error(503, "TEMPORARILY_UNAVAILABLE", "technical",
                                    "History unavailable.")
     if isinstance(exc, TrustRejected):
-        return history._safe_error(401, "AUTH_REQUIRED", "authorization",
-                                   "Authentication required.")
+        response = history._safe_error(401, "AUTH_REQUIRED", "authorization",
+                                       "Authentication required.")
+        if isinstance(exc, DeviceSessionRejected):
+            response.headers["X-Product-Session-Invalid"] = "1"
+        return response
     status, code, category = history._exception_code(exc)
     response = history._safe_error(status, code, category, "History unavailable.")
     if status == 503 and code == "ENGINE_BUSY":
@@ -268,7 +271,16 @@ def session_messages(conversation_id: str, request: Request):
             return response
         document = json.loads(response.body)
         questions = [item["message_id"] for item in document["items"] if item["role"] == "user"]
-        document["staging_live_answers"] = service.history(ctx["owner"], conversation_id, questions)
+        try:
+            answers = service.history(ctx["owner"], conversation_id, questions)
+        except sqlite3.Error:
+            answers = {}
+        missing = [message for message in questions if message not in answers
+                   or (answers[message]["state"] == "UNKNOWN" and "failure" not in answers[message])]
+        for message, code in terminal_codes_by_message(
+                ctx["conn"], ctx["owner"], conversation_id, missing).items():
+            answers[message] = public_terminal_result(code)
+        document["staging_live_answers"] = answers
         return JSONResponse(document)
 
     return _signed_read(request, path, read, coherent_read=True)
@@ -923,12 +935,13 @@ def session_arvan_live_result(request: Request):
         query = history._query(request, "message_request_status_query")
         doc = history.read_status(
             ctx["conn"], ctx["owner"], query, ctx["request_id"], ctx["trace_id"],
-            session_transaction=True)
+            session_transaction=True, include_terminal_code=True)
         if doc["owner_user_id"] != ctx["owner"]:
             raise TrustRejected()
         if doc["attempt_id"] is None or doc["status"] not in {"attempt_pending", "attempt_unknown", "failed"}:
             raise history.NotFound()
-        result = service.read(_invited_binding_from_status(ctx, doc), doc["message_id"])
+        result = service.read(_invited_binding_from_status(ctx, doc), doc["message_id"],
+                              terminal_code=doc["terminal_code"])
         return JSONResponse({
             "kind": "arvan_staging_live_result",
             "contract_version": "staging.arvan_live_result.v1",
@@ -1051,6 +1064,10 @@ async def session_revoke_one(request: Request):
                 content={"state": "REVOKED_COMMITTED",
                          "operation_id": payload["operation_id"]},
                 headers={"Cache-Control": "no-store"})
+    except DeviceSessionRejected:
+        response = _err(401, "AUTH_DENIED")
+        response.headers["X-Product-Session-Invalid"] = "1"
+        return response
     except TrustRejected:
         return _err(401, "AUTH_DENIED")
     except AdmissionSerializationUnavailable:
