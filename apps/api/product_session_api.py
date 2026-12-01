@@ -902,7 +902,7 @@ def _run_arvan_send(request, raw_body, payload):
             # current staging SQLite projection rather than creating a T3.
             return
         reviewed = result["state"] == "REVIEW_REQUIRED"
-        reason = "LIVE_REVIEW_REQUIRED" if reviewed else reason
+        reason = "LIVE_EXECUTION_ERROR" if reviewed else reason
         try:
             if not _record_arvan_error(
                 proof, binding.attempt_id, "failed" if reviewed else "attempt_unknown", reason
@@ -912,7 +912,7 @@ def _run_arvan_send(request, raw_body, payload):
             logging.getLogger(__name__).warning("ARVAN_ATTEMPT_STATUS_WRITE_DENIED")
             return
         try:
-            service.store.save(binding, message_id, result, {"failure_code": reason})
+            service.store.save(binding, message_id, user_live_result(result), {"failure_code": reason})
         except (sqlite3.Error, AttributeError):
             # PG status remains durable when the staging result store is down.
             logging.getLogger(__name__).warning("ARVAN_TERMINAL_RESULT_WRITE_DENIED")

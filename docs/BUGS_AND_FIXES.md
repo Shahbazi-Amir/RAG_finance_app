@@ -60,12 +60,26 @@ Here FIXED records a delivered correction with the stated evidence. Owner accept
 
 | ID | Category | Requirement | Status |
 | --- | --- | --- | --- |
-| BUG-23 | 2 · Authentication | Remove the intermediate exit/login screen and Runner copy. Label the action «خروج از حساب کاربری» and return directly to sign-in. | OPEN |
+| BUG-23 | 2 · Authentication | Remove the intermediate exit/login screen and Runner copy. Label the action «خروج از حساب کاربری», use the sign-in title «ورود به مشاور مالی» and return directly to sign-in. | OPEN |
 | BUG-24 | 2 · Authentication | Enable Remember Me and verify sign-in/sign-out for the designated test account in Firefox. | OPEN |
 | BUG-25 | 2 · Sessions | List active sessions with IP display and manually revoke a chosen session. | OPEN |
 | BUG-26 | 3 · SPEC-V02-6 | Toggle the chat sidebar only by the explicit manual arrow. | OPEN |
-| BUG-27 | 3 · SPEC-V02-6 | Replace the red composer box with a simple focus treatment. | OPEN |
+| BUG-27 | 3 · Composer | Replace the red composer outline with the existing green focus treatment. | FIXED in `2604a4451a36c3eabf21764ce459d54c23739531` |
 | BUG-28 | 3 · SPEC-V02-6 | Soft delete chats while retaining their data in PostgreSQL. | OPEN |
 | BUG-29 | 4 · SPEC-V02-7 | Provide email-based forgotten-password recovery. | OPEN |
 | BUG-30 | 4 · SPEC-V02-8 | Use simpler, friendlier wording while preserving citation requirements. | OPEN |
 | BUG-31 | 4 · Infrastructure | Reassess the absence of AVX2 on the current Arvan CPU after the pilot. | DEFERRED |
+
+### SPEC-V02-5C
+
+SPEC-V02-5B closed its code and evidence gate at `fcab7a614e0298aa7a31fcd3c377ddd4808941f1`. Its live account proved the legacy cache hit, fresh cache miss and repeat hit, financial routing for the job question, and the 380 ms identity reply. Later reported review outcomes are tracked separately below. [5B evidence](reports/SPEC-V02-5B-CACHE-ROUTING-HOTFIX-REPORT.md)
+
+| ID | Priority | Issue | Status | Fix commit |
+| --- | --- | --- | --- | --- |
+| BUG-32 | 1 · Grounded answers | Internal review surfaced in chat. The final public outcome is now a temporary technical failure and the existing single repair is time-bounded with explicit quotation and evidence instructions. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
+| BUG-33 | 1 · Memory | Follow-ups had a four-turn limit and depended on a separate provider rewrite. They now read up to ten grounded turns and use a bounded local rewrite with scoped synthesis history. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
+| BUG-34 | 1 · Cache | A history-bearing conversation disabled the shared cache for new independent questions. Intent now determines cache eligibility. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
+| BUG-35 | 2 · Sessions | Focus refresh could hide verified messages on temporary failures. Two backoff retries and an inline retry action preserve the verified view. Definitive denial still clears it. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
+| BUG-36 | 3 · Composer | Typing focus could be lost after sending. It now returns once the editor is available. | FIXED | `2604a4451a36c3eabf21764ce459d54c23739531` |
+
+Implementation status and live acceptance are tracked separately. [5C evidence](reports/SPEC-V02-5C-MEMORY-CACHE-UX-REPORT.md)
