@@ -354,3 +354,10 @@ asserted.
 - **Implemented.** `infra/postgres/migrations/013_active_session_management.up.sql` separates read admission from exclusive update intent. `tests/phase3/api/active_session_management_013.sql` mirrors the signed Product bridge in the isolated PG16 fixture and checks direct table access is unavailable. Updated the new migration pin in `.github/workflows/phase3-isolated-evidence.yml`, `docs/BUGS_AND_FIXES.md` and the [6A report](../../docs/reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md).
 - **Tests and errors.** [Initial CI #46595170938](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46595170938) reported `permission denied for schema auth_l1` in the PG16 rollback fixture. The fixture correction does not change deployed grants. `git diff --check` passed. Firefox baseline had 2/2 writable fields after recovering the local BiDi handshake. No credential was submitted.
 - **Accepted.** Delivery CI and live deployment remain separate. Arvan's credential and live migration/0600 approvals remain outstanding.
+
+### SPEC-V02-6A-CORE isolated gate evidence
+
+- **Input.** Same `P3M05-A04/A08/A10`, `P3M06-A03`, `P3M14-A03/A05` and `P3M18-A09`. Starting code SHA `60501f03f357ef6975ea80948fcbe607fdc02cdf`.
+- **Implemented.** Evidence only in `docs/reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md` and this mission file.
+- **Tested.** [CI #46595669496](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46595669496) 7/7 PASS, including both PostgreSQL jobs, all three browsers and the existing signed Keycloak journey. API and Web Trivy 0 Critical / 0 High. `git diff --check` passed. No live gate was run for 6A.
+- **Dependencies.** Live 013 and 0600 operations, dedicated IdP revocation credential and the designated-account test remain pending. Supervisor acceptance remains separate.
