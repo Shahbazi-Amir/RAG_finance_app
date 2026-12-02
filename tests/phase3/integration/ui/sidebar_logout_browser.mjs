@@ -49,7 +49,7 @@ try {
       let size=0;
       for await (const chunk of req) size+=chunk.length;
       assert.equal(size,0);
-      assert.match(req.headers.authorization,/^Bearer /);
+      assert.match(req.headers.authorization,/^BFF-Assertion /);
       res.setHeader('Content-Type','application/json');
       res.end(JSON.stringify({deleted_at:'2026-01-01T00:00:00Z'}));
       return;
