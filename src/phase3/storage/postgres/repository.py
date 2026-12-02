@@ -64,6 +64,18 @@ def _fetch_conversation(conn, owner, conversation_id, lock=False):
         raise NotFound("NOT_FOUND")
     return row
 
+def soft_delete_conversation(conn, owner, conversation_id):
+    # The state update uses existing owner RLS and locks the same row as Send.
+    # Migration 015 stamps deleted_at in the same transaction.
+    result = conn.execute("""UPDATE history_l1.conversations
+        SET state='deletion_requested'
+        WHERE owner_id=%s AND id=%s AND state='active'
+        RETURNING deleted_at""", (owner, conversation_id)).fetchone()
+    if result is None:
+        raise NotFound("NOT_FOUND")
+    return result["deleted_at"].isoformat()
+
+
 def create_conversation(conn, owner, request, request_id, trace_id, *, rollback=False):
     check_wire(request,"create_conversation_request")
     fp = fingerprint(request, ("client_conversation_id","title"))
@@ -115,9 +127,9 @@ def send_t1(conn, owner, request, request_id, trace_id, *, rollback=False):
           AND client_message_id=%s AND idempotency_key=%s""",
           (owner,orig,request["client_message_id"],request["idempotency_key"])).fetchone()
         if r:
+            _fetch_conversation(conn,owner,r["resolved_conversation_id"],lock=True)
             if r["payload_sha256"] != fp:
                 raise Conflict("IDEMPOTENCY_CONFLICT")
-            _fetch_conversation(conn,owner,r["resolved_conversation_id"],lock=True)
             return _send_receipt(r,request_id,trace_id,"replayed")
         if orig is None:
             cid=uid()

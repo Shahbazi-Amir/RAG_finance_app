@@ -94,7 +94,7 @@ jobs:
             local db=$1 sql=$2 id=$3 role=auth_migrator
             local transaction=()
             case "$id" in
-              001|002|011) role=history_migrator ;;
+              001|002|011|015) role=history_migrator ;;
               006|007|008) transaction=(-1) ;;
             esac
             # SET ROLE persists for this connection, including explicit SQL transactions.
@@ -129,6 +129,10 @@ jobs:
           pg -d rollback_ci -f - < tests/phase3/api/active_session_management_013.sql
           apply_migration rollback_ci infra/postgres/migrations/014_opaque_idp_session_id.up.sql 014
           pg -d rollback_ci -f - < tests/phase3/api/opaque_idp_session_id_014.sql
+          apply_migration rollback_ci infra/postgres/migrations/015_conversation_soft_delete.up.sql 015
+          pg -d rollback_ci -f - < tests/phase3/api/conversation_soft_delete_015.sql
+          apply_migration rollback_ci infra/postgres/migrations/015_conversation_soft_delete.down.sql 015
+          test "$(pg -d rollback_ci -Atqc "SELECT count(*) FROM information_schema.columns WHERE table_schema='history_l1' AND table_name='conversations' AND column_name='deleted_at'")" = 0
           apply_migration rollback_ci infra/postgres/migrations/014_opaque_idp_session_id.down.sql 014
           pg -d rollback_ci -f - < tests/phase3/api/active_session_management_013.sql
           apply_migration rollback_ci infra/postgres/migrations/013_active_session_management.down.sql 013
@@ -192,6 +196,11 @@ jobs:
             apply_migration "$db" infra/postgres/migrations/014_opaque_idp_session_id.up.sql 014
             pg -d "$db" -f - < tests/phase3/api/opaque_idp_session_id_014.sql
           done
+          for db in history_ci restore_ci; do
+            apply_migration "$db" infra/postgres/migrations/015_conversation_soft_delete.up.sql 015
+            pg -d "$db" -f - < tests/phase3/api/conversation_soft_delete_015.sql
+          done
+          echo 'PG16_SOFT_DELETE_015_ROLLBACK_AND_RESTORE_PASS'
           echo 'PG16_POPULATED_AND_RESTORED_014_PASS'
 
           docker exec "$PG_CONTAINER" rm -- /tmp/spec-p309.dump
@@ -254,6 +263,9 @@ jobs:
             dbpsql -f - < "$SOURCE_REPO/tests/phase3/api/active_session_management_013.sql"
             dbpsql -c 'SET ROLE auth_migrator' -f - < "$SOURCE_REPO/infra/postgres/migrations/014_opaque_idp_session_id.up.sql"
             dbpsql -f - < "$SOURCE_REPO/tests/phase3/api/opaque_idp_session_id_014.sql"
+            dbpsql -c 'SET ROLE history_migrator' -f - < "$SOURCE_REPO/infra/postgres/migrations/015_conversation_soft_delete.up.sql"
+            dbpsql -f - < "$SOURCE_REPO/tests/phase3/api/conversation_soft_delete_015.sql"
+
 
           done
           echo 'PG17_POPULATED_AND_RESTORED_012_PASS'
@@ -370,7 +382,7 @@ jobs:
             local db=$1 sql=$2 id=$3 role=auth_migrator
             local transaction=()
             case "$id" in
-              001|002|011) role=history_migrator ;;
+              001|002|011|015) role=history_migrator ;;
               006|007|008) transaction=(-1) ;;
             esac
             # SET ROLE persists for this connection, including explicit SQL transactions.

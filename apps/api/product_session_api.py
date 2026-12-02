@@ -71,7 +71,9 @@ from src.phase3.auth.keycloak_device_revocation import (
 )
 from src.phase3.storage.postgres import auth_session
 # Use the same repository module as History, including its exception classes.
-from repository import finalize_t3, mark_attempt, start_t2, terminal_codes_by_message
+from repository import (
+    finalize_t3, mark_attempt, soft_delete_conversation, start_t2, terminal_codes_by_message,
+)
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
 
 app = FastAPI(title="Product Session API H1 isolated", docs_url=None,
@@ -264,6 +266,26 @@ def session_conversations(request: Request):
                         lambda ctx: history.conversations(
                             request, {**ctx, "derive_title": _arvan_service() is not None}),
                         coherent_read=True)
+
+
+@app.post("/v1/conversations/{conversation_id}/soft-delete")
+async def session_soft_delete(conversation_id: str, request: Request):
+    if not _CONVERSATION_ID.fullmatch(conversation_id):
+        return _history_error(history.NotFound())
+    if request.scope.get("query_string"):
+        return _err(422, "INVALID_REQUEST")
+    async for part in request.stream():
+        if part:
+            return _err(422, "INVALID_REQUEST")
+    path = _HISTORY_PATH + b"/" + conversation_id.encode("ascii") + b"/soft-delete"
+    try:
+        _, deleted_at = await run_in_threadpool(
+            _signed_history, request, b"", path,
+            lambda ctx: soft_delete_conversation(ctx["conn"], ctx["owner"], conversation_id),
+        )
+        return JSONResponse({"deleted_at": deleted_at}, headers={"Cache-Control": "no-store"})
+    except _HISTORY_ERRORS as exc:
+        return _history_error(exc)
 
 
 @app.get("/v1/conversations/{conversation_id}/messages")

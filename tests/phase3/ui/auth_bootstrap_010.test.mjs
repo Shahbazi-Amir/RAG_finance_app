@@ -150,3 +150,39 @@ test('an unreadable alias is a service failure while a missing alias is invalid'
     await rm(path,{force:true});
   }
 });
+
+test('soft-delete requires an authenticated alias, same origin and its CSRF token',async()=>{
+  const {forwardHistoryProxy}=await import('../../../apps/web/src/history/proxy.ts');
+  const alias=fresh(),receiptId=randomUUID();
+  await writePending(alias,{attemptId:randomUUID(),receiptId,ownerId:'fixture-owner',
+    epoch:0,generation:0,sessionVerifier:fresh()});
+  assert.equal(await activate(alias,receiptId),true);
+  const oldLogin=process.env.AUTH_CI_LOGIN_MODE,oldDemo=process.env.AUTH_CI_DEMO_MODE;
+  process.env.AUTH_CI_LOGIN_MODE='true';
+  process.env.AUTH_CI_DEMO_MODE='true';
+  const origin=process.env.AUTH_CI_PUBLIC_ORIGIN;
+  const route=['conversations','thread-1','soft-delete'];
+  const headers={'x-auth-ci-proxy-proof':process.env.AUTH_CI_PROXY_SECRET,
+    origin,'sec-fetch-site':'same-origin',cookie:SESSION+'='+alias};
+  function request(extra={},body){
+    return new Request(origin+'/api/history/'+route.join('/'),{
+      method:'POST',headers:{...headers,...extra},body,
+    });
+  }
+  try{
+    assert.equal((await forwardHistoryProxy(request({cookie:''}),route)).status,401);
+    assert.equal((await forwardHistoryProxy(request(),route)).status,403);
+    assert.equal((await forwardHistoryProxy(request({
+      'x-csrf-token':csrf(alias),origin:'https://other.invalid',
+    }),route)).status,403);
+    assert.equal((await forwardHistoryProxy(request({
+      'x-csrf-token':csrf(alias),
+    },'{}'),route)).status,422);
+  }finally{
+    await revokeAlias(alias);
+    if(oldLogin===undefined)delete process.env.AUTH_CI_LOGIN_MODE;
+    else process.env.AUTH_CI_LOGIN_MODE=oldLogin;
+    if(oldDemo===undefined)delete process.env.AUTH_CI_DEMO_MODE;
+    else process.env.AUTH_CI_DEMO_MODE=oldDemo;
+  }
+});

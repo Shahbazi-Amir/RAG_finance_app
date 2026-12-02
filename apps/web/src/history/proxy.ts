@@ -4,7 +4,7 @@
  * The core limits application-collected bytes, not upstream Node/proxy buffers.
  */
 import { boundedJsonBody } from './bounded-body.ts';
-import {SESSION,appendCookie,cookie,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
+import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
 import {productRequest} from '../auth/server/product-session.ts';
 import {conformsToProductV1} from './product-validation.ts';
@@ -18,11 +18,12 @@ const allowed=(parts:string[],method:string):boolean=>
   (parts.length===2&&parts[0]==='message-requests'&&
     ['status','engine-status','retrieved-sources','live-result'].includes(parts[1])&&method==='GET')||
   (parts.length===3&&parts[0]==='conversations'&&/^[A-Za-z0-9_-]{1,64}$/.test(parts[1])&&
-    parts[2]==='messages'&&method==='GET');
+    ((parts[2]==='messages'&&method==='GET')||(parts[2]==='soft-delete'&&method==='POST')));
 
 export async function forwardHistoryProxy(request:Request,path:string[]):Promise<Response>{
   if(!allowed(path,request.method))return new Response(null,{status:404});
   const liveResult=path.length===2&&path[0]==='message-requests'&&path[1]==='live-result';
+  const deleting=path.length===3&&path[2]==='soft-delete';
   const quota=path.length===1&&path[0]==='daily-quota';
   if(liveResult||quota){
     try{
@@ -62,7 +63,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     const send=path.length===1&&path[0]==='messages'&&request.method==='POST';
     // The pinned #53 signed API has no POST create-conversation endpoint.
     // A new draft becomes a server conversation only with its first Send.
-    if(!(listed||thread||status||engineStatus||sources||liveResult||send||quota))
+    if(!(listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting))
       return Response.json({error:'PRODUCT_ROUTE_NOT_AVAILABLE'},{status:503,headers:noStore});
     if(send&&(stagingRequested()?!stagingSendEnabled():
       process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY'))
@@ -92,6 +93,10 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         return new Response(null,{status:422,headers:noStore});
       signedQuery='?requested_conversation_id='+original+
         '&client_message_id='+client+'&idempotency_key='+key;
+    }else if(deleting){
+      if(query.size!==0||!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
+        return new Response(null,{status:403,headers:noStore});
+      if(request.body!==null)return new Response(null,{status:422,headers:noStore});
     }else if(quota){
       if(query.size!==0)return new Response(null,{status:422,headers:noStore});
     }else{
@@ -109,10 +114,10 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       }catch{return new Response(null,{status:422,headers:noStore});}
     }
     try{
-      const operation=quota?'daily-quota':listed?'history':thread?'messages':
+      const operation=deleting?'soft-delete':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send';
       const actual=await productRequest(
-        operation,active,signedQuery,thread?path[1]:'',rawBody);
+        operation,active,signedQuery,thread||deleting?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
       const response=new Response(actual.body,{
@@ -138,6 +143,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
      process.env.AUTH_CI_PRODUCT_CHAT_MODE!==undefined)
     return Response.json({error:'PRODUCT_AUTH_REQUIRED'},
       {status:503,headers:noStore});
+  if(deleting)return new Response(null,{status:404,headers:noStore});
   const fixed=process.env.HISTORY_UPSTREAM_ORIGIN;
   // No browser-specified upstream or identity. Closed outside isolated CI.
   if(process.env.CI!=='true'||!fixed||
