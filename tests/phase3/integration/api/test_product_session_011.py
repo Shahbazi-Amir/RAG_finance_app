@@ -235,7 +235,8 @@ class RealProductSession011(unittest.TestCase):
                                             history_api.uid(), history_api.uid())
 
     def list(self, pending, *, override=None, token=None, query=""):
-        t = token or self.signed(pending, query=query.encode(), override=override)[0]
+        raw_query = query.removeprefix("?").encode("ascii")
+        t = token or self.signed(pending, query=raw_query, override=override)[0]
         return self.request("GET", LIST, t, query=query)
 
     def test_API011_01_pending_denied_then_A_B_real_owner_lists_and_005_replay(self):
