@@ -368,3 +368,10 @@ asserted.
 - **Implemented.** Evidence only in `docs/reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md` and this mission file. No live writes.
 - **Tested.** [CI #46596149524](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46596149524) matches source and passed 7/7 with 0 Critical / 0 High for both images. Read-only Arvan probes established version 26.8.2, availability of the admin input, absence of the scoped revoker, 5/5 active services, correct engine and proof metadata and 63 unexpired cache rows. The tagged upstream Keycloak source verifies the exact permission dependency.
 - **Decision and dependency.** The Admin API's Realm user-management grant exceeds session-only authority. The owner's decision on the permission boundary is required before provisioning and rollout. The designated-account test and live acceptance remain separate.
+
+### SPEC-V02-6A-HOTFIX auth and browser checkpoint
+
+- **Subtask and baseline.** `SPEC-V02-6A-HOTFIX`. Module 05 activities 4, 8 and 10 (`P3M05-A04/A08/A10`), Module 06 activity 3 (`P3M06-A03`), and Module 18 activity 9 (`P3M18-A09`). RAG_finance_app, `phase3/completion`, baseline `3cf44e703da4bc694991ec1f87c690c11bc32873` with deployed code `b863e6b`. Initial hotfix files are recorded in `5b4d0fe25f48e760c76f5b0f3d6f20ca9bd457e6`.
+- **Implemented.** This checkpoint changes `apps/web/src/ui/product-chat.tsx`, `docs/reports/SPEC-V02-6A-HOTFIX-REPORT.md` and this mission file. Native modal keyboard handling takes precedence over the existing mobile drawer when a dialog is open.
+- **Tested and errors.** `git diff --check` and `npm run typecheck` passed. [CI #46802922278](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46802922278) reported a Chromium timeout reopening the logout dialog after Escape closed the drawer. The updated browser check runs on the next CI.
+- **Dependencies and acceptance.** Owner authorized standard Nginx regeneration with mode and integrity checks. Deployment and live session acceptance are pending green CI and operational proof. [Hotfix report](../../docs/reports/SPEC-V02-6A-HOTFIX-REPORT.md).

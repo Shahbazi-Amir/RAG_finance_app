@@ -448,6 +448,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     const onDesktop=()=>{if(desktop.matches)setMobileOpen(false);};
     desktop.addEventListener('change',onDesktop);
     const onKeys=(event:KeyboardEvent)=>{
+      if(nav?.querySelector('dialog[open]'))return;
       if(event.key==='Escape'){event.preventDefault();setMobileOpen(false);return;}
       if(event.key!=='Tab'||!nav)return;
       const focusables=Array.from(nav.querySelectorAll<HTMLElement>(
