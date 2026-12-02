@@ -55,3 +55,19 @@ The first run timed out on a stale row selector and removed its temporary accoun
 ## CP-4 registry and handoff
 
 The registry records BUG-37, BUG-38 and BUG-42 with the scope of the witnesses above. BUG-05 and BUG-21 remain open for historical attribution. BUG-43 is the future sidebar Pin, Rename, Archive and Delete menu. Supervisor acceptance remains separate.
+
+## Hotfix 1 — Browser Send reconciliation
+
+The supervisor accepted the 6C backend, infrastructure and backlog scope at `d28ed35291502e1e72307fbbeacd0e321fc8a67f` and requested a live browser check before release tagging.
+
+**Cause.** The product component rendered verified History results from its thread state. The global Send guard independently read its local attempt state. A History read could therefore render a READY answer while an acknowledged attempt still had no terminal live result. The live-mode status error path left the attempt pending and continued to rely on the same status lookup. The BFF and the detail API expose separate signed reads for these views. The original Chrome witness did not capture the status HTTP response, so the exact transport failure is unknown.
+
+**Correction.** An owner-validated History READY result now settles the exact conversation and acknowledged message, exits the local waiting state and removes the persisted recovery checkpoint. Polling consults paginated History if the status path stays pending or fails temporarily. Subsequent History pages can resolve the pending message without expanding the visible pagination. A later stale poll cannot regress the READY state. Local cancellation and owner invalidation still take precedence. One user action remains one POST.
+
+**Verification.** `npm --prefix apps/web run typecheck`, `npm --prefix apps/web run lint`, `NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/web run build`, `TMPDIR=/tmp npm --prefix apps/web test` (159/159), and `git diff --check` passed. The browser fixture reproduces HTTP 503 on status after an accepted Send, then exposes READY only through History. It checks a cited answer, NO_ANSWER, clearance of the checkpoint, Send readiness and no duplicate POST. The existing Stop and sidebar coverage ran with it in Chromium, Firefox and WebKit.
+
+**Code and deployment.** `ba1e252a9d0b26c41f3e2d0334b8498eb6317375` passed [CI #46988391848](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46988391848), 7/7 with Trivy 0 Critical and 0 High in both API and Web. On `rag-finance-arvan`, only the changed UI source was staged from the checked commit. `ARVAN_BUILD_USER=rag-arvan-web bash infra/arvan-staging/deploy-arvan.sh` returned zero. Five services were active, protected-file hashes and 0600/0440 modes matched, private smoke and #143 passed, logout GET returned 405, and the cache key intersection was 63/63. The deployment did not access the designated test account.
+
+**Live browser.** `python3 -B /tmp/rag-6c-hotfix-browser.py` exited zero against `https://ragfinance.ir`. The harness verified a usable warm query against read-only SQLite before submitting. Chrome clicked the real Send control for a base question, a contextual follow-up, and a contextual example. Cited replies rendered after 1.45 s, 45.27 s and 152.8 s. The waiting UI and Stop closed for each response. The final unsent draft enabled Send with exactly three POSTs and no page reload or thread reselection between responses.
+
+**Cleanup and acceptance.** The witness only used a newly provisioned disposable account. Keycloak deletion returned 204 and lookup returned 404. Verification showed zero scoped Product rows, SQLite answers, quota and attempt rows and browser aliases. The full response-cache key set exactly matched its 63-key pre-run set under read-only verification. `test1` was excluded from the fixture. The browser acceptance evidence is ready for the supervisor. No tag was created.

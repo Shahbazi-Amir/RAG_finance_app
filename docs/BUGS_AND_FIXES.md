@@ -152,3 +152,11 @@ The annotated stable tag `v0.2.6-arvan-100users-stable` points to `d5f8a9ba2e57b
 | BUG-43 | Future UX backlog | PLANNED | Sidebar row `⋯` menu with Pin, Rename, Archive and Delete, after higher-priority work. |
 
 [6C evidence](reports/SPEC-V02-6C-PILOT-STABILIZATION-REPORT.md)
+
+### SPEC-V02-6C Hotfix 1
+
+| ID | Priority or scope | Status | Evidence |
+| --- | --- | --- | --- |
+| BUG-44 | Live chat continuation | FIXED · live browser witness | A READY History result now settles the matching browser attempt and clears its checkpoint. The browser rendered three cited replies, cleared waiting and Stop, and enabled the next Send without navigation or reload. |
+
+[Hotfix 1 evidence](reports/SPEC-V02-6C-PILOT-STABILIZATION-REPORT.md#hotfix-1--browser-send-reconciliation)
