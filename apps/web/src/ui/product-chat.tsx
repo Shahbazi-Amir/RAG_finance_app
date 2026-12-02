@@ -142,6 +142,35 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const [quota,setQuota]=useState<DailyQuota|null>(null);
   const [mobileOpen,setMobileOpen]=useState(false);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
+  const [conversationListOpen,setConversationListOpen]=useState(true);
+  const [conversationMenu,setConversationMenu]=useState<{
+    conversation:ConversationView;trigger:HTMLButtonElement;x:number;y:number;
+  }|null>(null);
+  const menuButton=useRef<HTMLButtonElement>(null);
+  const longPressTimer=useRef<number|undefined>(undefined);
+  const suppressRowClick=useRef<HTMLButtonElement>(null);
+  const cancelLongPress=useCallback(()=>{
+    window.clearTimeout(longPressTimer.current);
+    longPressTimer.current=undefined;
+  },[]);
+  useEffect(()=>cancelLongPress,[cancelLongPress]);
+  useEffect(()=>{
+    if(!conversationMenu)return;
+    menuButton.current?.focus({preventScroll:true});
+    function dismissOutside(event:PointerEvent){
+      if(event.target instanceof Node&&menuButton.current?.contains(event.target))return;
+      setConversationMenu(null);
+    }
+    function dismissOnScroll(){setConversationMenu(null);}
+    document.addEventListener('pointerdown',dismissOutside,true);
+    window.addEventListener('scroll',dismissOnScroll,true);
+    window.addEventListener('resize',dismissOnScroll);
+    return ()=>{
+      document.removeEventListener('pointerdown',dismissOutside,true);
+      window.removeEventListener('scroll',dismissOnScroll,true);
+      window.removeEventListener('resize',dismissOnScroll);
+    };
+  },[conversationMenu]);
   const logoutDialog=useRef<HTMLDialogElement>(null);
   const messageLog=useRef<HTMLDivElement>(null);
   const nearBottom=useRef(true);
@@ -230,12 +259,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     listEpoch.current++;
     privacyEpoch.current++;
     setAttempts({});setList({items:[],next:null,more:false});
+    setConversationMenu(null);cancelLongPress();
     setThreads({});setSelected('draft:new');setDrafts({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
     setQuota(null);setError('');setListWarning(false);setThreadWarning(null);setBusy(false);
     if(recoverExpiredSession&&confirmed)window.location.replace('/login?reason=session_expired');
     return true;
-  },[recoverExpiredSession]);
+  },[recoverExpiredSession,cancelLongPress]);
   const refreshQuota=useCallback(async()=>{
     if(!liveMode||lost.current)return;
     const epoch=privacyEpoch.current;
@@ -678,7 +708,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         </button>
       </div>
       <div className="history-sidebar-scroll">
-      <p className="nav-section-title">گفت‌وگوهای حساب شما</p>
+      <button type="button" className="nav-section-title conversation-list-toggle"
+        aria-expanded={conversationListOpen} aria-controls="product-conversation-list"
+        onClick={()=>{setConversationListOpen(open=>!open);setConversationMenu(null);cancelLongPress();}}>
+        <span aria-hidden="true">{conversationListOpen?'▾':'◂'}</span>گفت‌وگوهای شما
+      </button>
+      <div id="product-conversation-list" hidden={!conversationListOpen}>
       {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
         {pendingDrafts.map(draft=><button type="button" key={draft}
           className={'nav-thread'+(selected===draft?' is-current':'')}
@@ -693,19 +728,50 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
       </p>
       <nav aria-label="مکالمات ثبت‌شده" className="history-list">
-        {list.items.map(c=><div className="conversation-row" key={c.id}><button type="button"
+        {list.items.map(c=><button type="button" key={c.id}
           className={'nav-thread'+(selected===c.id?' is-current':'')}
           data-testid={'conversation-'+c.id}
           aria-current={selected===c.id?'page':undefined}
-          onClick={()=>setSelected(c.id)}>
+          aria-haspopup={logoutCsrf?'menu':undefined}
+          aria-expanded={logoutCsrf?conversationMenu?.conversation.id===c.id:undefined}
+          onPointerDown={()=>{suppressRowClick.current=null;}}
+          onContextMenu={event=>{
+            if(!logoutCsrf)return;
+            event.preventDefault();
+            if(longPressTimer.current!==undefined)suppressRowClick.current=event.currentTarget;
+            cancelLongPress();
+            if(suppressRowClick.current===event.currentTarget&&conversationMenu?.conversation.id===c.id)return;
+            setConversationMenu({conversation:c,trigger:event.currentTarget,x:event.clientX,y:event.clientY});
+          }}
+          onKeyDown={event=>{
+            if(!logoutCsrf||!(event.key==='ContextMenu'||(event.shiftKey&&event.key==='F10')))return;
+            event.preventDefault();
+            const rect=event.currentTarget.getBoundingClientRect();
+            setConversationMenu({conversation:c,trigger:event.currentTarget,x:rect.right,y:rect.bottom});
+          }}
+          onTouchStart={event=>{
+            cancelLongPress();
+            if(!logoutCsrf||event.touches.length!==1)return;
+            const trigger=event.currentTarget;
+            const {clientX:x,clientY:y}=event.touches[0];
+            longPressTimer.current=window.setTimeout(()=>{
+              longPressTimer.current=undefined;
+              suppressRowClick.current=trigger;
+              setConversationMenu({conversation:c,trigger,x,y});
+            },500);
+          }}
+          onTouchMove={cancelLongPress} onTouchEnd={cancelLongPress} onTouchCancel={cancelLongPress}
+          onClick={event=>{
+            if(event.detail!==0&&suppressRowClick.current===event.currentTarget)return;
+            setConversationMenu(null);
+            setSelected(c.id);
+          }}>
           <span className="nav-thread-text">{c.title??'گفت‌وگو'}</span>
-        </button>
-        {logoutCsrf&&<button type="button" className="conversation-delete"
-          aria-label={'حذف '+(c.title??'گفت‌وگو')}
-          onClick={()=>{setDeleteTarget(c);deleteDialog.current?.showModal();}}>⌫</button>}</div>)}
+        </button>)}
       {list.more&&<button type="button" className="secondary"
         onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
       </nav>
+      </div>
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&recoverExpiredSession&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf}/>}
@@ -723,6 +789,25 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
+    {conversationMenu&&<div className="conversation-context-menu" role="menu" dir="rtl"
+      aria-label="گزینه‌های گفت‌وگو" style={{
+        right:`clamp(8px, ${window.innerWidth-conversationMenu.x}px, 100vw - 10rem - 8px)`,
+        top:`clamp(8px, ${conversationMenu.y}px, 100dvh - 3.5rem)`
+      }}
+      onBlur={event=>{if(!event.currentTarget.contains(event.relatedTarget))setConversationMenu(null);}}
+      onKeyDown={event=>{
+        if(event.key!=='Escape')return;
+        event.preventDefault();
+        conversationMenu.trigger.focus({preventScroll:true});
+        setConversationMenu(null);
+      }}>
+      <button ref={menuButton} type="button" role="menuitem" onClick={()=>{
+        setDeleteTarget(conversationMenu.conversation);
+        conversationMenu.trigger.focus({preventScroll:true});
+        setConversationMenu(null);
+        deleteDialog.current?.showModal();
+      }}>حذف گفت‌وگو</button>
+    </div>}
     <dialog ref={deleteDialog} className="active-sessions" aria-labelledby="delete-thread-title"
       onCancel={e=>{if(deleting)e.preventDefault();}}>
       <h2 id="delete-thread-title">این گفت‌وگو حذف شود؟</h2>

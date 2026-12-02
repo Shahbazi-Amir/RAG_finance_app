@@ -46,7 +46,7 @@ try {
       doc.items = ids.map((id, index) => ({...fixture('valid_conversation'),
         conversation_id: id, title: titles[index],
         created_at: `2026-01-0${2 - index}T00:00:00Z`, updated_at: '2026-01-02T00:00:00Z'}));
-      Object.assign(doc.page, {limit: Number(new URL(req.url()).searchParams.get("limit")), has_more: false, next_cursor: null});
+      Object.assign(doc.page, {limit: Number(new URL(req.url()).searchParams.get("limit")), has_more: true, next_cursor: 'browser_cursor'});
       await route.fulfill({json: doc});
     } else {
       const id = path.split('/').at(-2);
@@ -81,6 +81,19 @@ try {
   await page.keyboard.press('Enter');
   assert.equal(new URL(page.url()).hash, '#product-main');
   assert.equal(await page.locator('#product-main').evaluate(el => el === document.activeElement), true);
+  const disclosure = page.getByRole('button', {name:'گفت‌وگوهای شما', exact:true});
+  const loadMore = page.getByRole('button', {name:'نمایش گفت‌وگوهای بیشتر'});
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await loadMore.waitFor();
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'false');
+  await loadMore.waitFor({state:'hidden'});
+  await second.waitFor({state:'hidden'});
+  await disclosure.click();
+  assert.equal(await disclosure.getAttribute('aria-expanded'), 'true');
+  await loadMore.waitFor();
+  await first.click({button:'right'});
+  assert.equal(await page.getByRole('menu', {name:'گزینه‌های گفت‌وگو'}).count(), 0);
   await second.click();
   await composer.focus();
   assert.equal(await composer.evaluate(el=>getComputedStyle(el).outlineStyle),'none');

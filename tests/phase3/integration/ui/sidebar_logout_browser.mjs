@@ -8,7 +8,7 @@ import {createServer as httpsServer} from 'node:https';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {activate, getActive, writePending} from '../../../../apps/web/src/auth/server/initial-store.ts';
-import {csrf, freshCookie, INIT, SESSION} from '../../../../apps/web/src/auth/server/initial-browser.ts';
+import {freshCookie, INIT, SESSION} from '../../../../apps/web/src/auth/server/initial-browser.ts';
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = new URL('../../../../', import.meta.url);
@@ -33,8 +33,9 @@ try {
   const [key, cert] = await Promise.all([readFile(keyPath), readFile(certPath)]);
   const registry = JSON.parse(await readFile(new URL(
     'packages/contracts/fixtures/product.v1.cases.json', root), 'utf8'));
-  const listFixture=structuredClone(registry.cases.find(entry =>
-    entry.case_id==='valid_paginated_conversations'&&entry.expected_valid).document);
+  const fixture = id => structuredClone(registry.cases.find(entry =>
+    entry.case_id===id&&entry.expected_valid).document);
+  const listFixture=fixture('valid_paginated_conversations');
   listFixture.items=[];
   Object.assign(listFixture.page,{limit:2,has_more:false,next_cursor:null});
   let revokeCalls = 0;
@@ -124,6 +125,7 @@ try {
       epoch:0, generation:0, sessionVerifier:freshCookie()});
     assert.equal(await activate(handle, receiptId), true);
     const context = await browser.newContext({ignoreHTTPSErrors:true,
+      hasTouch:mobile,
       viewport:mobile ? {width:390,height:844} : {width:1280,height:800}});
     const realm = '/realms/finance-staging/';
     const realmCookies = ['KEYCLOAK_IDENTITY', 'KEYCLOAK_SESSION'];
@@ -131,17 +133,67 @@ try {
       ...realmCookies.map(name => ({name,value:'fixture',domain:'127.0.0.1',
         path:realm,secure:true,httpOnly:true}))]);
     const page = await context.newPage();
+    let removed = false;
+    await page.route('**/api/product-capabilities', route=>route.fulfill({json:{
+      kind:'ui_runtime_capabilities',contract_version:'ui.runtime_capabilities.v2',
+      send_mode:'LIVE_DISPATCH',engine_available:true,generation_available:true,
+    }}));
+    await page.route('**/api/history/conversations?*', route=>route.fulfill({json:{
+      ...listFixture,
+      items:removed?[]:[{...fixture('valid_conversation'),conversation_id:'thread-fixture',title:'گفت‌وگوی آزمایشی'}],
+      page:{...listFixture.page,limit:Number(new URL(route.request().url()).searchParams.get('limit'))},
+    }}));
+    await page.route('**/api/history/conversations/thread-fixture/messages?*', route=>{
+      const doc=fixture('valid_history_messages_page');
+      return route.fulfill({json:{...doc,conversation_id:'thread-fixture',items:[],answers:[],
+        page:{limit:30,has_more:false,next_cursor:null}}});
+    });
     await page.goto(origin + (mobile ? '/history' : '/'));
     if (mobile) await page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'}).click();
     assert.equal((await context.request.get(origin+'/api/history/conversations?limit=2')).status(),200);
     const submit = page.getByTestId('sidebar-logout');
     await submit.waitFor();
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
-    const deleted = await page.evaluate(async (token) =>
-      (await fetch('/api/history/conversations/thread-fixture/soft-delete',{
-        method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':token},
-      })).status,csrf(handle));
-    assert.equal(deleted,200,'real Next transport forwards a zero-byte mutation');
+    const row=page.getByTestId('conversation-thread-fixture');
+    const menu=page.getByRole('menu',{name:'گزینه‌های گفت‌وگو'});
+    const deletion=page.getByRole('dialog',{name:'این گفت‌وگو حذف شود؟'});
+    await row.waitFor();
+    assert.equal(await page.locator('.conversation-delete').count(),0);
+    if(mobile){
+      const touch=type=>row.evaluate((el,type)=>{
+        const rect=el.getBoundingClientRect();
+        const point=new Touch({identifier:1,target:el,clientX:rect.x+10,clientY:rect.y+10});
+        el.dispatchEvent(new TouchEvent(type,{bubbles:true,touches:type==='touchend'?[]:[point]}));
+      },type);
+      await touch('touchstart');
+      await touch('touchmove');
+      await assert.rejects(menu.waitFor({timeout:650}),{name:'TimeoutError'});
+      await touch('touchend');
+      await touch('touchstart');
+      await menu.waitFor();
+      await touch('touchend');
+    }else{
+      await row.click({button:'right'});
+      await menu.waitFor();
+      await page.keyboard.press('Escape');
+      await menu.waitFor({state:'hidden'});
+      assert.equal(await row.evaluate(el=>el===document.activeElement),true);
+      await row.press('Shift+F10');
+      await menu.waitFor();
+      await page.locator('#product-main').click();
+      await menu.waitFor({state:'hidden'});
+      await row.click({button:'right'});
+    }
+    await menu.getByRole('menuitem',{name:'حذف گفت‌وگو'}).click();
+    await deletion.waitFor();
+    removed=true;
+    const [deleted]=await Promise.all([
+      page.waitForResponse(res=>res.url().endsWith('/thread-fixture/soft-delete')),
+      deletion.getByRole('button',{name:'حذف گفت‌وگو'}).click(),
+    ]);
+    assert.equal(deleted.status(),200,'real Next transport forwards a zero-byte mutation');
+    await row.waitFor({state:'hidden'});
+    await page.waitForFunction(()=>document.activeElement?.id==='product-question');
     const blocked = await page.evaluate(async () => (await fetch('/api/auth/logout', {
       method:'POST', credentials:'same-origin', body:new URLSearchParams({csrf:'invalid'}),
     })).status);

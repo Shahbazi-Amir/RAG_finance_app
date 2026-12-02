@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {sendMessage,recoverStatus,recoverEngineStatus,newSend,HistoryFailure} from '../../../apps/web/src/history/client.ts';
+import {sendMessage,recoverStatus,recoverEngineStatus,newSend,softDeleteConversation,HistoryFailure} from '../../../apps/web/src/history/client.ts';
 import {conformsToProductV1} from '../../../apps/web/src/history/product-validation.ts';
 import {verifiedSourceUrl} from '../../../apps/web/src/ui/source-locator.ts';
 import {isVerifiedLiveAnswer,productOutcomeLabel} from '../../../apps/web/src/ui/answer-visibility.ts';
@@ -19,6 +19,15 @@ const withFetch=async (handler,task)=>{
   const saved=globalThis.fetch;globalThis.fetch=handler;
   try{return await task();}finally{globalThis.fetch=saved;}
 };
+test('confirmed deletion sends one empty CSRF-protected soft-delete request',async()=>{
+  const requests=[];
+  await withFetch(async(url,init)=>{
+    requests.push({url,method:init.method,csrf:init.headers['X-CSRF-Token'],body:init.body});
+    return response({deleted_at:'2026-01-02T00:00:00Z'});
+  },()=>softDeleteConversation('conv_browser_second','fixture-csrf'));
+  assert.deepEqual(requests,[{url:'/api/history/conversations/conv_browser_second/soft-delete',
+    method:'POST',csrf:'fixture-csrf',body:undefined}]);
+});
 test('one POST creates receipt; subsequent recovery/refesh is GET only, exact original null key',async()=>{
   const original=newSend('قانون بودجه چیست؟',null);
   const r=fixture('valid_send_message_receipt');
