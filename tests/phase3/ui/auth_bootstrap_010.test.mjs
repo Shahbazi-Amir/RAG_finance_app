@@ -92,6 +92,21 @@ test('UIAUTH02: encrypted alias NOT_SERVE until ACK, then shared across worker',
   assert.equal(await getActive(alias),null);
 });
 
+test('logout hint stays encrypted in the alias and is used only in the IdP URL',async()=>{
+  const alias=fresh(),receiptId=randomUUID(),idTokenHint='fixture.header.signature';
+  await writePending(alias,{attemptId:randomUUID(),receiptId,ownerId:'fixture-owner',
+    epoch:0,generation:0,sessionVerifier:fresh(),idTokenHint});
+  const stored=await readFile(join(dir,'alias-'+digest(alias)+'.json'),'utf8');
+  assert.equal(stored.includes(idTokenHint),false);
+  assert.equal(await activate(alias,receiptId),true);
+  const active=await getActive(alias);
+  assert.equal(active?.idTokenHint,idTokenHint);
+  const endpoint=keycloakLogoutUrl('https://ragfinance.ir','https://ragfinance.ir',active.idTokenHint);
+  assert.equal(endpoint.searchParams.get('id_token_hint'),idTokenHint);
+  assert.equal(endpoint.searchParams.get('post_logout_redirect_uri'),'https://ragfinance.ir/api/auth/callback');
+  await revokeAlias(alias);
+});
+
 test('UIAUTH03: same-origin HTTPS/Origin/CSRF, HttpOnly Host-only cookie',()=>{
   const initiator=fresh(),token=csrf(initiator);
   const headers={'origin':'https://127.0.0.1:3443','sec-fetch-site':'same-origin',

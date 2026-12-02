@@ -33,7 +33,7 @@ export async function POST(request:Request):Promise<Response>{
     const profile=stagingRequested()?stagingProfile():null;
     if(!profile&&process.env.AUTH_CI_DEMO_MODE!=='true')return new Response(
       'خروج هنوز به ابطال سروری متصل نشده است.',{status:503,headers:noStore});
-    const endSession=profile?keycloakLogoutUrl(profile.idp_authorization_origin,profile.public_origin):null;
+    const endSession=profile?keycloakLogoutUrl(profile.idp_authorization_origin,profile.public_origin,active.idTokenHint):null;
     const operationId=randomUUID();
     const result=await productRequest('revoke',active,'',operationId);
     if(result.status===401&&result.sessionInvalid&&stagingRequested())return await expired(handle);

@@ -388,10 +388,15 @@ class StagingBootstrapASGITests(unittest.TestCase):
                        "src.phase3.auth.bootstrap_oidc.jwt.decode",
                        return_value={"iss":ISSUER,"sub":"test","nonce":"nonce",
                                      "email_verified":True}):
+                sid="72a0bbff-d648-4ed1-b774-9d6f397ee5d8"
                 r=type("Reply",(),{
-                    "status_code":200,"json":lambda self:{"id_token":"synthetic"}
+                    "status_code":200,"json":lambda self:{"id_token":"synthetic",
+                                                         "session_state":sid}
                 })()
-                self.service._validate_idp(r,"nonce")
+                self.assertEqual(self.service._validate_idp(r,"nonce")[3:],(sid,"synthetic"))
+                with patch.object(r,"json",return_value={"id_token":"synthetic"}):
+                    with self.assertRaises(BootstrapDenied):
+                        self.service._validate_idp(r,"nonce")
             self.assertIs(client.call_args.args[1],
                           self.service.idp_tls_context)
             self.assertEqual(client.call_args.args[0],OIDC["jwks_uri"])

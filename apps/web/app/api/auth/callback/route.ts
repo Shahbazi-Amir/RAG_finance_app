@@ -1,6 +1,7 @@
 import {stagingRequested,stagingSessionLifetime} from '../../../../src/auth/server/private-staging.ts';
 import {bootstrap,productRequest} from '../../../../src/auth/initial/index.ts';
 import {isIP} from 'node:net';
+import {validIdTokenHint,type Pending} from '../../../../src/auth/server/initial-store.ts';
 import {findInitForState,claimInit,digest,equals,fresh,writePending,
   activate,revokeAlias} from '../../../../src/auth/initial/index.ts';
 import {INIT,SESSION,cookie,secureBrowser,appendCookie,noStore,
@@ -8,8 +9,6 @@ import {INIT,SESSION,cookie,secureBrowser,appendCookie,noStore,
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
-type Pending={attemptId:string;receiptId:string;ownerId:string;epoch:number;
-  generation:number;sessionVerifier:string;accountKeys?:string[]};
 function parsePending(v:Record<string,unknown>,attemptId:string):Pending|null{
   if(v.state!=='ISSUED_PENDING_BINDING'||v.attempt_id!==attemptId||
      typeof v.receipt_id!=='string'||typeof v.owner_id!=='string'||
@@ -19,6 +18,7 @@ function parsePending(v:Record<string,unknown>,attemptId:string):Pending|null{
   return {attemptId,receiptId:v.receipt_id,ownerId:v.owner_id,
     epoch:Number(v.epoch),generation:Number(v.generation),
     sessionVerifier:v.session_verifier,
+    ...(validIdTokenHint(v.id_token_hint)?{idTokenHint:v.id_token_hint}:{}),
     ...(Array.isArray(v.account_keys)&&v.account_keys.length>=1&&v.account_keys.length<=2&&
       v.account_keys.every(k=>typeof k==='string'&&/^[a-f0-9]{64}$/.test(k))
       ?{accountKeys:v.account_keys}:{})};
@@ -86,10 +86,16 @@ export async function GET(request:Request):Promise<Response>{
         /Mobile|iPhone|Android/i.test(ua)?'mobile':ua?'desktop':'unknown';
       const ip=request.headers.get('x-forwarded-for')??'';
       const idp=complete.data.idp_session_id;
-      await productRequest('session-device-action',pending,'','',JSON.stringify({
+      const registered=typeof idp==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(idp)&&pending.idTokenHint
+        ?await productRequest('session-device-action',pending,'','',JSON.stringify({
         action:'register',ip:isIP(ip)?ip:null,device,browser,
-        idp:typeof idp==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(idp)?idp:null,
-      })).catch(()=>undefined);
+        idp,
+      })).catch(()=>null):null;
+      if(registered?.status!==200){
+        await revokeAlias(alias);
+        await productRequest('revoke',pending,'',crypto.randomUUID()).catch(()=>null);
+        return invalid();
+      }
     }
     const response=redirectLocal('/');
     appendCookie(response,SESSION,alias,stagingSessionLifetime()?.idle_seconds??500);

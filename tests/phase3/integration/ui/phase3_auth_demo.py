@@ -408,6 +408,7 @@ class Demo:
                 lambda r: r.url.endswith("/api/auth/logout") and
                 r.request.method=="POST",timeout=25000) as posted:
                 await logout.click()
+                await other_tab.get_by_role("button",name="بله، خروج").click()
             receipt=await posted.value
             assert receipt.status==303,("NO_COMMIT_RECEIPT",receipt.status)
             headers=await receipt.header_values("set-cookie")

@@ -102,7 +102,8 @@ The annotated stable tag `v0.2.4-arvan-100users-stable` points to `f188cefa1bb44
 | BUG-28 | SPEC-V02-6B | Soft delete chats while retaining their data in PostgreSQL. | OPEN |
 | BUG-39 | SPEC-V02-6B | Offer Stop/Cancel for an in-progress send. | OPEN |
 | BUG-40 | SPEC-V02-6B | Align cold-query polling and timeout presentation so interim state does not show a false no-answer. | OPEN |
-| BUG-29 | SPEC-V02-7 | Email-based password recovery. | OPEN |
+| BUG-41 | SPEC-V02-6B | The sidebar offers more conversations after only two items. Size the initial list to the available viewport height and place the load-more action at the end of the list. | OPEN |
+| BUG-29 | SPEC-V02-7 | Connect the password recovery entry to verified email delivery and SMTP. The 6A hotfix adds an in-form help disclosure. | OPEN |
 | BUG-30 | SPEC-V02-8 | Simpler, friendlier wording with the citation requirement intact. | OPEN |
 | BUG-31 | Infrastructure | Reassess the absence of AVX2 on the Arvan CPU after the pilot. | DEFERRED |
 
@@ -111,3 +112,16 @@ The annotated stable tag `v0.2.4-arvan-100users-stable` points to `f188cefa1bb44
 | BUG-23 | Product login and logout return directly to the Keycloak entry; the staging fallback is a short retry screen. | FIXED in code | `80eddac3aeb9682afb22e938ada2aacd590362e6` |
 | BUG-24 | Reproducible Keycloak Remember Me and 30/90-day remembered-session settings. The designated account and rollout checks remain open. | FIXED in code | `80eddac3aeb9682afb22e938ada2aacd590362e6` |
 | BUG-25 | Owner-scoped active device inventory with CSRF-protected manual revocation. Live IdP deletion depends on the scoped service credential. | FIXED in code | `80eddac3aeb9682afb22e938ada2aacd590362e6` |
+
+
+### SPEC-V02-6A-HOTFIX
+
+The 6A release ran at `b863e6bbd2401261aa71d9137bd5744e2907d33e`. Live evidence at `3cf44e703da4bc694991ec1f87c690c11bc32873` confirmed the login labels, Remember Me, removal of Runner in the checked assets, and Product-only device revocation. Direct logout and IdP revocation remained open. [6A rollout](reports/SPEC-V02-6A-AUTH-SESSIONS-REPORT.md)
+
+| ID | Proposed correction | Status |
+| --- | --- | --- |
+| BUG-23 | Encrypt the server-held logout hint and confirm sign-out inside chat. | Review |
+| BUG-24 | Preserve native Keycloak autocomplete and Remember Me. Check error indicator placement and recovery help. | Review |
+| BUG-25 | Require a valid IdP session identifier for new sessions. Add confirmed logout across devices. | Review |
+
+[Hotfix evidence and open checks](reports/SPEC-V02-6A-HOTFIX-REPORT.md)

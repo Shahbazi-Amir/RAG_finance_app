@@ -139,6 +139,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const [quota,setQuota]=useState<DailyQuota|null>(null);
   const [mobileOpen,setMobileOpen]=useState(false);
   const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
+  const logoutDialog=useRef<HTMLDialogElement>(null);
   const messageLog=useRef<HTMLDivElement>(null);
   const nearBottom=useRef(true);
   const jumpOnSend=useRef(false);
@@ -635,10 +636,18 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&recoverExpiredSession&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf}/>}
-        {logoutCsrf&&!(recoverExpiredSession&&listState==='unauthorized')?<form action="/api/auth/logout" method="post">
-          <input type="hidden" name="csrf" value={logoutCsrf}/>
-          <button type="submit" className="history-link" data-testid="sidebar-logout">خروج از حساب کاربری</button>
-        </form>:<Link href="/login" className="history-link">حساب کاربری</Link>}
+        {logoutCsrf&&!(recoverExpiredSession&&listState==='unauthorized')?<>
+          <button type="button" className="history-link" data-testid="sidebar-logout"
+            onClick={()=>logoutDialog.current?.showModal()}>خروج از حساب کاربری</button>
+          <dialog ref={logoutDialog} className="active-sessions" aria-labelledby="product-logout-title" dir="rtl">
+            <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
+            <form action="/api/auth/logout" method="post">
+              <input type="hidden" name="csrf" value={logoutCsrf}/>
+              <button type="submit">بله، خروج</button>
+              <button type="button" autoFocus onClick={()=>logoutDialog.current?.close()}>انصراف</button>
+            </form>
+          </dialog>
+        </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
     {mobileOpen&&<button type="button" className="history-mobile-scrim"

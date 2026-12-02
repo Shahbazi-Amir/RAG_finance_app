@@ -97,12 +97,15 @@ type Alias=Readonly<{attemptId:string;receiptId:string;ownerId:string;epoch:numb
   generation:number;ciphertext:string;iv:string;tag:string;status:'NOT_SERVE'|'ACTIVE';
   created:number;accountKeys?:string[]}>;
 export type Pending=Readonly<{attemptId:string;receiptId:string;ownerId:string;
-  epoch:number;generation:number;sessionVerifier:string;accountKeys?:string[]}>;
+  epoch:number;generation:number;sessionVerifier:string;accountKeys?:string[];idTokenHint?:string}>;
+export const validIdTokenHint=(value:unknown):value is string=>
+  typeof value==='string'&&value.length<=6000&&/^[\w-]+\.[\w-]+\.[\w-]+$/.test(value);
 export async function writePending(alias:string,p:Pending):Promise<string>{
   if(!valid(alias)||!valid(p.sessionVerifier))fail();
   const c=await dir(),iv=randomBytes(12);
   const cipher=createCipheriv('aes-256-gcm',c.key,iv);
-  const ciphertext=Buffer.concat([cipher.update(p.sessionVerifier,'utf8'),cipher.final()]);
+  const raw=p.idTokenHint?JSON.stringify([p.sessionVerifier,p.idTokenHint]):p.sessionVerifier;
+  const ciphertext=Buffer.concat([cipher.update(raw,'utf8'),cipher.final()]);
   const x:Alias={attemptId:p.attemptId,receiptId:p.receiptId,ownerId:p.ownerId,
     epoch:p.epoch,generation:p.generation,ciphertext:ciphertext.toString('base64url'),
     iv:iv.toString('base64url'),tag:cipher.getAuthTag().toString('base64url'),
@@ -121,7 +124,7 @@ export async function revokeAlias(alias:string):Promise<void>{
   try{await unlink(file(c.root,'alias',alias));}catch{}
 }
 export type Active=Readonly<{ownerId:string;epoch:number;generation:number;
-  sessionVerifier:string;receiptId:string;attemptId:string;accountKeys?:string[];
+  sessionVerifier:string;receiptId:string;attemptId:string;accountKeys?:string[];idTokenHint?:string;
   renewal?:Readonly<{activity:number;deadline:number;idle:number}>}>;
 
 export async function renewActive(alias:string,active:Active):Promise<number|undefined>{
@@ -155,10 +158,12 @@ export async function getActive(alias:string):Promise<Active|null>{
     dec.setAuthTag(Buffer.from(String(x.tag),'base64url'));
     const raw=Buffer.concat([dec.update(Buffer.from(String(x.ciphertext),'base64url')),dec.final()])
       .toString('utf8');
-    if(!valid(raw)||typeof x.ownerId!=='string'||
+    const [verifier,hint]:unknown[]=raw.startsWith('[')?JSON.parse(raw):[raw];
+    if(typeof verifier!=='string'||!valid(verifier)||typeof x.ownerId!=='string'||
       !Number.isSafeInteger(x.epoch)||!Number.isSafeInteger(x.generation))return null;
     return {ownerId:x.ownerId,epoch:Number(x.epoch),generation:Number(x.generation),
-      sessionVerifier:raw,receiptId:String(x.receiptId),attemptId:String(x.attemptId),
+      sessionVerifier:verifier,receiptId:String(x.receiptId),attemptId:String(x.attemptId),
+      ...(validIdTokenHint(hint)?{idTokenHint:hint}:{}),
       ...(lifetime?{renewal:{activity,deadline:x.created+lifetime.absolute_seconds*1000,
         idle:lifetime.idle_seconds}}:{}),
       ...(Array.isArray(x.accountKeys)?{accountKeys:x.accountKeys}:{} )};

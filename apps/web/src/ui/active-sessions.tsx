@@ -9,13 +9,15 @@ const time=(value:string)=>new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',ti
 
 export default function ActiveSessions({csrf}:{csrf:string}){
   const dialog=useRef<HTMLDialogElement>(null);
+  const logoutAllForm=useRef<HTMLFormElement>(null);
+  const [confirmAll,setConfirmAll]=useState(false);
   const busyRef=useRef(false);
   const [sessions,setSessions]=useState<Session[]>([]);
   const [error,setError]=useState('');
   const [failedAction,setFailedAction]=useState<Revoke>();
   const [busy,setBusy]=useState(false);
   const login=()=>window.location.replace('/login?reason=session_expired');
-  async function load(action?:Revoke){
+  async function load(action?:Revoke,logoutCurrent=false){
     if(busyRef.current)return;
     busyRef.current=true;
     setBusy(true);
@@ -27,6 +29,10 @@ export default function ActiveSessions({csrf}:{csrf:string}){
           headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(action)});
         if(result.status===401){login();return;}
         if(!result.ok)throw new Error();
+        if(logoutCurrent){
+          logoutAllForm.current?.requestSubmit();
+          return;
+        }
       }
       const result=await fetch('/api/auth/sessions',{cache:'no-store'});
       if(result.status===401){login();return;}
@@ -41,12 +47,12 @@ export default function ActiveSessions({csrf}:{csrf:string}){
     finally{busyRef.current=false;setBusy(false);}
   }
   return <>
-    <button className="history-link" type="button" onClick={()=>{dialog.current?.showModal();void load();}}>نشست‌های فعال</button>
+    <button className="history-link" type="button" onClick={()=>{setConfirmAll(false);dialog.current?.showModal();void load();}}>نشست‌های فعال</button>
     <dialog ref={dialog} aria-label="نشست‌های فعال" className="active-sessions">
       <h2>نشست‌های فعال</h2>
       <button type="button" onClick={()=>dialog.current?.close()}>بستن</button>
       {busy&&<p role="status">در حال به‌روزرسانی…</p>}
-      {error&&<p role="status">{error} <button type="button" disabled={busy} onClick={()=>void load(failedAction)}>تلاش مجدد</button></p>}
+      {error&&<p role="status">{error} <button type="button" disabled={busy} onClick={()=>void load(failedAction,confirmAll&&failedAction?.action==='revoke_others')}>تلاش مجدد</button></p>}
       <ul>{sessions.map(session=><li key={session.session_id}>
         <strong>{devices[session.device??'']??'دستگاه نامشخص'} · {session.browser&&session.browser!=='unknown'?session.browser:'مرورگر نامشخص'}</strong>
         {session.is_current&&<span> · نشست فعلی</span>}
@@ -56,8 +62,15 @@ export default function ActiveSessions({csrf}:{csrf:string}){
           <button type="submit" disabled={busy}>خروج از این دستگاه</button>
         </form>:<button type="button" disabled={busy} onClick={()=>void load({action:'revoke',target:session.session_id})}>خروج از این دستگاه</button>}
       </li>)}</ul>
-      <button type="button" disabled={busy||!sessions.some(session=>!session.is_current)}
-        onClick={()=>void load({action:'revoke_others'})}>خروج از سایر دستگاه‌ها</button>
+      {confirmAll?<div role="group" aria-label="تأیید خروج از تمامی دستگاه‌ها">
+        <p>از تمامی دستگاه‌ها، از جمله این دستگاه، خارج می‌شوید؟</p>
+        <button type="button" disabled={busy} onClick={()=>void load({action:'revoke_others'},true)}>بله، خروج</button>
+        <button type="button" disabled={busy} onClick={()=>setConfirmAll(false)}>انصراف</button>
+      </div>:<button type="button" disabled={busy||!sessions.some(session=>session.is_current)}
+        onClick={()=>setConfirmAll(true)}>خروج از تمامی دستگاه‌ها</button>}
+      <form ref={logoutAllForm} method="post" action="/api/auth/logout" hidden>
+        <input type="hidden" name="csrf" value={csrf}/>
+      </form>
     </dialog>
   </>;
 }

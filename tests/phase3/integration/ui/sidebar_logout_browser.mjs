@@ -134,10 +134,19 @@ try {
     assert.equal(blocked, 403);
     assert.equal(revokeCalls, mobile ? 1 : 0);
     assert.ok(await getActive(handle));
+    await submit.click();
+    const confirmation = page.getByRole('dialog', {name:'از حساب کاربری خارج می‌شوید؟'});
+    await confirmation.getByRole('button', {name:'انصراف'}).click();
+    assert.equal(await confirmation.isVisible(),false);
+    assert.ok(await getActive(handle));
+    await submit.click();
+    await page.keyboard.press('Escape');
+    assert.equal(await confirmation.isVisible(),false);
+    await submit.click();
     const [receipt] = await Promise.all([
       page.waitForResponse(res => res.url() === origin + '/api/auth/logout' &&
         res.request().method() === 'POST'),
-      submit.click(),
+      confirmation.getByRole('button', {name:'بله، خروج'}).click(),
     ]);
     assert.equal(receipt.status(), 303);
     assert.ok((await receipt.headerValues('set-cookie')).some(value=>

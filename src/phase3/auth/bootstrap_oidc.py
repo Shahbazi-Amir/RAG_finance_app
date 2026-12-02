@@ -434,7 +434,8 @@ class BootstrapOIDC:
     def _validate_idp(self, reply, nonce):
         if reply.status_code != 200:
             raise BootstrapDenied(409)
-        id_token = reply.json().get("id_token")
+        token_response = reply.json()
+        id_token = token_response.get("id_token")
         if not isinstance(id_token, str) or len(id_token) > 16000:
             raise BootstrapDenied()
         hdr = jwt.get_unverified_header(id_token)
@@ -464,11 +465,15 @@ class BootstrapOIDC:
                     key = _digest(label.strip().lower().encode("utf-8"))
                     if key not in keys:
                         keys.append(key)
-        sid = claims.get("sid")
-        if (self.runtime_profile != "private_staging" or not isinstance(sid, str)
-                or not re.fullmatch(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", sid)):
-            sid = None
-        return claims["iss"], claims["sub"], keys, sid
+        sid = None
+        if self.runtime_profile == "private_staging":
+            # Use only the validated ID token and its TLS-protected token reply.
+            # The browser callback's session_state is not an authoritative binding.
+            sid = claims.get("sid") or token_response.get("session_state")
+            if not isinstance(sid, str) or not re.fullmatch(
+                    r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", sid):
+                raise BootstrapDenied(409)
+        return claims["iss"], claims["sub"], keys, sid, id_token
 
     def _complete(self, p, proof):
         _fields(p, {"attempt_id", "initiator_sha256", "bff_attempt_id",
@@ -527,7 +532,7 @@ class BootstrapOIDC:
                 _uuid(proof.attempt_id), proof.principal, proof.initiator_sha256))
             return 202, {"state": "UNKNOWN_RECONCILIATION_REQUIRED"}
         try:
-            issuer, sub, account_keys, sid = self._validate_idp(reply, nonce)
+            issuer, sub, account_keys, sid, id_token = self._validate_idp(reply, nonce)
         except (jwt.PyJWTError, ValueError, KeyError, TypeError):
             raise BootstrapDenied(403) from None
         with self._conn("mapper") as c:
@@ -547,7 +552,7 @@ class BootstrapOIDC:
                      "session_verifier": opaque,
                      "idle_expires_at": issued["idle_expires_at"],
                      "absolute_expires_at": issued["absolute_expires_at"],
-                     **({"idp_session_id": sid} if sid else {}),
+                     **({"idp_session_id": sid, "id_token_hint": id_token} if sid else {}),
                      **({"account_keys": account_keys} if account_keys else {})}
 
     def _status(self, p, proof):

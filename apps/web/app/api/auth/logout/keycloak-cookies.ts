@@ -5,10 +5,11 @@ function keycloakRealmPath():string{
   return path;
 }
 
-export function keycloakLogoutUrl(origin:string,publicOrigin:string):URL{
+export function keycloakLogoutUrl(origin:string,publicOrigin:string,idTokenHint?:string):URL{
   // The protected profile pins the realm and both public origins.
   const endpoint=new URL(keycloakRealmPath()+'protocol/openid-connect/logout',origin);
   endpoint.searchParams.set('client_id','rag-finance-web');
+  if(idTokenHint)endpoint.searchParams.set('id_token_hint',idTokenHint);
   endpoint.searchParams.set('post_logout_redirect_uri',new URL('/api/auth/callback',publicOrigin).href);
   endpoint.searchParams.set('state','logged_out');
   return endpoint;
