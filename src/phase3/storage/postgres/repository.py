@@ -67,6 +67,7 @@ def _fetch_conversation(conn, owner, conversation_id, lock=False):
 def soft_delete_conversation(conn, owner, conversation_id):
     # The state update uses existing owner RLS and locks the same row as Send.
     # Migration 015 stamps deleted_at in the same transaction.
+    scoped(conn, owner)
     result = conn.execute("""UPDATE history_l1.conversations
         SET state='deletion_requested'
         WHERE owner_id=%s AND id=%s AND state='active'

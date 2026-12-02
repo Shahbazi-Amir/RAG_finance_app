@@ -34,7 +34,10 @@ class SoftDeleteRouteTests(unittest.TestCase):
                 )
                 response = self.client.post(self.path)
                 self.assertEqual(response.status_code, status)
-                statement, params = conn.execute.call_args.args
+                scope_call, update_call = conn.execute.call_args_list[-2:]
+                self.assertEqual(scope_call.args, (
+                    "SELECT set_config('app.owner_id', %s, true)", ("verified-owner",)))
+                statement, params = update_call.args
                 self.assertIn("state='active'", statement)
                 self.assertEqual(params, ("verified-owner", "thread-1"))
                 self.assertEqual(response.headers["cache-control"], "no-store")

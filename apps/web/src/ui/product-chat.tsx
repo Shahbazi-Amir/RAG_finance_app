@@ -501,10 +501,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       await softDeleteConversation(id,logoutCsrf);
     }catch(e){
       if(invalidate(e))return;
-      if(!(e instanceof HistoryFailure&&e.status===404)){
-        setError('حذف گفت‌وگو انجام نشد. دوباره تلاش کنید.');
-        return;
-      }
+      setError('حذف گفت‌وگو انجام نشد. دوباره تلاش کنید.');
+      if(e instanceof HistoryFailure&&e.status===404)void loadList();
+      return;
     }finally{setDeleting(false);}
     if(lost.current)return;
     deletedThreads.current.add(id);
