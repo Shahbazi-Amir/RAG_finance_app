@@ -20,7 +20,9 @@ const browser = await playwright[engine].launch({
 const context = await browser.newContext({viewport: {width: 1280, height: 800}});
 let availability = 'ready';
 let writes = 0;
-  let finishSend;
+let finishSend;
+let acceptedSend = null;
+let historyReady = false;
 try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -33,6 +35,17 @@ try {
     const path = new URL(req.url()).pathname;
     if (req.method() !== 'GET') {
       writes++;
+      if (acceptedSend&&path.endsWith('/messages')) {
+        const request=req.postDataJSON();
+        return route.fulfill({status:202,json:{
+          ...fixture('valid_send_message_receipt'),
+          requested_conversation_id:request.requested_conversation_id,
+          resolved_conversation_id:ids[1],
+          client_message_id:request.client_message_id,
+          idempotency_key:request.idempotency_key,
+          message_id:acceptedSend.id,
+        }});
+      }
       if(path.endsWith('/messages'))await new Promise(resolve=>{finishSend=resolve;});
       await route.fulfill({status:503}).catch(()=>undefined);
     } else if(path.endsWith('/daily-quota')){
@@ -59,6 +72,12 @@ try {
       doc.staging_live_answers = {[doc.items[0].message_id]:{
         state:id===ids[0]?'REVIEW_REQUIRED':'UNKNOWN',outcome:null,claims:[]
       }};
+      if(id===ids[1]&&acceptedSend){
+        const item={...fixture('valid_user_message'),conversation_id:id,message_id:acceptedSend.id,
+          created_at:'2026-02-02T00:00:00Z',text:acceptedSend.question};
+        doc.items.push(item);
+        if(historyReady)doc.staging_live_answers[item.message_id]=acceptedSend.result;
+      }
       Object.assign(doc.page, {limit: 30, has_more: false, next_cursor: null});
       await route.fulfill({json: doc});
     }
@@ -156,11 +175,38 @@ try {
   finishSend?.();
   assert.equal(await stop.count(),0);
   assert.equal(writes, 1);
+  const settleFromHistory=async(id,question,result)=>{
+    acceptedSend={id,question,result};
+    historyReady=false;
+    await composer.fill(question);
+    const unavailableStatus=page.waitForResponse(response=>
+      response.url().includes('/message-requests/status?')&&response.status()===503);
+    await send.click();
+    await unavailableStatus;
+    await page.waitForFunction(()=>document.querySelector('.live-waiting')!==null);
+    historyReady=true;
+    await log.getByText(question,{exact:true}).waitFor();
+    await page.locator('.live-waiting').waitFor({state:'hidden'});
+    await stop.waitFor({state:'hidden'});
+    await page.waitForFunction(()=>JSON.parse(
+      sessionStorage.getItem('rag-finance-attempt-correlation-v1')??'[]').length===0);
+  };
+  await settleFromHistory('msg_history_ready','پرسش آماده در تاریخچه',{
+    state:'READY',outcome:'ANSWER',claims:[{text:'پاسخ مستند تاریخچه',quote:'شاهد پاسخ',chunk_id:'chunk_1'}],
+  });
+  await log.getByText('پاسخ مستند تاریخچه',{exact:true}).waitFor();
+  await settleFromHistory('msg_history_no_answer','پیگیری بدون شاهد',{
+    state:'READY',outcome:'NO_ANSWER',claims:[],
+  });
+  await log.getByTestId('live-no-answer').waitFor();
+  await composer.fill('پرسش بعدی آماده است');
+  assert.equal(await send.isEnabled(),true);
+  assert.equal(writes,3,'History recovery issued no duplicate POST');
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-login-required').waitFor();
   assert.equal(await log.getByText(/پیام گفت‌وگوی دوم/).count(), 0);
-  assert.equal(writes, 1);
+  assert.equal(writes, 3);
   console.log(engine + ' revoked: History purged after 401 without another write');
 } finally {
   await context.close();

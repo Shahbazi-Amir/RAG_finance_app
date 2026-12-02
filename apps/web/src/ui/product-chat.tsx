@@ -215,6 +215,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const restoreQueue=useRef<AttemptCheckpoint[]>([]);
   useEffect(()=>{attemptsRef.current=attempts},[attempts]);
   useEffect(()=>{
+    const storage=sessionStore();
+    if(!storage)return;
+    for(const attempt of Object.values(attempts)){
+      if(attempt.live?.state==='READY')forgetCheckpoint(storage,attempt.record.client_message_id);
+    }
+  },[attempts]);
+  useEffect(()=>{
     let active=true;
     let generation=0;
     const load=async()=>{
@@ -320,7 +327,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       setListState(current=>current==='ready'?current:'error');
     }
   },[invalidate,matchOwner]);
-  const loadThread=useCallback(async (id:string,append=false,cursor:string|null=null)=>{
+  const loadThread=useCallback(async (id:string,append=false,cursor:string|null=null,pendingMessage:string|null=null)=>{
     if(lost.current||id.startsWith('draft:'))return;
     const epoch=(threadEpochs.current[id]??0)+1;
     const privacyAtStart=privacyEpoch.current;
@@ -341,6 +348,34 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
           next:page.next,more:page.more
         }};
       });
+      function reconcile(page:Awaited<ReturnType<typeof messages>>){
+        setAttempts(all=>{
+          if(privacyEpoch.current!==privacyAtStart||lost.current||deletedThreads.current.has(id))return all;
+          let next=all;
+          for(const [key,attempt] of Object.entries(all)){
+            if(attempt.viewId!==id||!attempt.messageId||attempt.live?.state==='READY'||
+               attempt.phase==='cancelled'||cancelled.current.has(key))continue;
+            const result=page.liveAnswers[attempt.messageId];
+            if(result?.state!=='READY')continue;
+            const question=page.items.find(message=>message.id===attempt.messageId)?.text;
+            next={...next,[key]:{...attempt,live:result,question:attempt.question??question??null}};
+          }
+          return next;
+        });
+      }
+      reconcile(page);
+      // History is oldest-first. A pending turn may be beyond the visible page.
+      // Inspect subsequent pages without changing the user's pagination.
+      let candidate=page;
+      const seen=new Set<string>();
+      while(pendingMessage&&!candidate.items.some(message=>message.id===pendingMessage)&&
+            candidate.next&&!seen.has(candidate.next)){
+        seen.add(candidate.next);
+        candidate=await messages(id,30,candidate.next);
+        if(lost.current||privacyEpoch.current!==privacyAtStart||
+           threadEpochs.current[id]!==epoch||!matchOwner(candidate.owner))return;
+        reconcile(candidate);
+      }
     }catch(e){
       if(privacyEpoch.current!==privacyAtStart)return;
       if(lost.current||threadEpochs.current[id]!==epoch||invalidate(e))return;
@@ -357,6 +392,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     controllers.current.set(record.client_message_id,controller);
     const privacyAtStart=privacyEpoch.current;
     polling.current.add(record.client_message_id);
+    let historyTarget=attemptsRef.current[record.client_message_id];
+    let needsHistory=liveMode;
     try{
       const status=await recoverStatus(statusCorrelators(record),controller.signal);
       if(lost.current||controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
@@ -370,9 +407,24 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       }
       const resultPhase=status.status==='answer_committed'&&!isVerifiedLiveAnswer(status.answer)
         ?'invalid_answer':status.status;
+      const confirmedId=status.id;
+      if(liveMode&&historyTarget&&confirmedId&&status.messageId&&!historyTarget.messageId){
+        const messageId=status.messageId;
+        historyTarget={...historyTarget,viewId:confirmedId,messageId};
+        setAttempts(all=>{
+          const previous=all[record.client_message_id];
+          if(!previous||controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return all;
+          return {...all,[record.client_message_id]:{
+            ...previous,viewId:confirmedId,messageId,confirmed:true,
+          }};
+        });
+        const priorView=attemptsRef.current[record.client_message_id]?.viewId;
+        setSelected(current=>priorView===current&&current.startsWith('draft:')?confirmedId:current);
+      }
       const live=liveMode&&status.attemptId&&['attempt_pending','attempt_unknown','failed'].includes(status.status)
         ?await recoverLiveResult(statusCorrelators(record),status.attemptId,status.attemptTraceId,controller.signal)
         :undefined;
+      needsHistory=liveMode&&live?.state!=='READY';
       let technical:EngineStatus|null=null;
       let engineUnavailable=false;
       if(!liveMode&&status.status!=='not_found'){
@@ -407,24 +459,26 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       setAttempts(all=>{
         if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return all;
         const previous=all[record.client_message_id];
-        if(!previous||isTerminal(previous.phase))return all;
+        if(!previous||isTerminal(previous.phase)||previous.live?.state==='READY')return all;
         return {...all,[record.client_message_id]:{
           ...previous,phase:resultPhase,attemptId:status.attemptId??previous.attemptId,
-          messageId:status.messageId,answer:status.answer,live,
+          messageId:status.messageId??previous.messageId,answer:status.answer,live,
           engine:technical,engineUnavailable,
           sources,sourcesUnavailable,
           record:status.id?{...previous.record,resolved_conversation_id:status.id}:previous.record,
           viewId:status.id??previous.viewId,
-          confirmed:status.status!=='not_found'
+          confirmed:previous.confirmed||status.status!=='not_found'
         }};
       });
-      const confirmedId=status.id;
+      if(historyTarget&&confirmedId&&status.messageId)
+        historyTarget={...historyTarget,viewId:confirmedId,messageId:status.messageId};
       if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
       if(confirmedId&&status.status!=='not_found'){
         const s=sessionStore();
         if(s){
           if(live?.state==='READY')forgetCheckpoint(s,record.client_message_id);
-          else retainCheckpoint(s,{...record,resolved_conversation_id:confirmedId});
+          else if(attemptsRef.current[record.client_message_id]?.live?.state!=='READY')
+            retainCheckpoint(s,{...record,resolved_conversation_id:confirmedId});
         }
         setSelected(current=>old?.viewId===current&&current.startsWith('draft:')?confirmedId:current);
         if(!old?.confirmed||old.messageId!==status.messageId)void loadList();
@@ -440,7 +494,15 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
             {...prev,phase:'status_error',answer:null,live:undefined,engine:null,engineUnavailable:true,
                sources:null,sourcesUnavailable:true,attemptId:null,messageId:null}}:all;
         });
-    }finally{polling.current.delete(record.client_message_id);}
+    }finally{
+      try{
+        if(needsHistory&&historyTarget?.messageId&&
+           attemptsRef.current[record.client_message_id]?.live?.state!=='READY'&&
+           !lost.current&&!controller.signal.aborted&&
+           privacyEpoch.current===privacyAtStart&&!deletedThreads.current.has(historyTarget.viewId))
+          await loadThread(historyTarget.viewId,false,null,historyTarget.messageId);
+      }finally{polling.current.delete(record.client_message_id);}
+    }
   },[invalidate,loadList,loadThread,liveMode]);
   useEffect(()=>{
     let active=true;
@@ -500,7 +562,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     };
   },[loadList]);
   useEffect(()=>{
-    const timer=window.setInterval(()=>{
+    const poll=()=>{
       if(lost.current||listState!=='ready'||document.visibilityState==='hidden')return;
       for(const attempt of Object.values(attemptsRef.current)){
         if(isTerminal(attempt.phase)||(liveMode&&attempt.live&&attempt.live.state!=='PENDING'))continue;
@@ -515,8 +577,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         }
         void probe(attempt.record);
       }
-    },liveMode?2000:4500);
-    return ()=>window.clearInterval(timer);
+    };
+    const timer=window.setInterval(poll,liveMode?2000:4500);
+    if(liveMode){
+      window.addEventListener('focus',poll);
+      document.addEventListener('visibilitychange',poll);
+    }
+    return ()=>{
+      window.clearInterval(timer);
+      window.removeEventListener('focus',poll);
+      document.removeEventListener('visibilitychange',poll);
+    };
   },[probe,listState,liveMode]);
   function newConversation(){
     if(lost.current||listState!=='ready'||!canSend)return;
