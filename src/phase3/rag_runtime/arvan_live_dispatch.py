@@ -33,6 +33,14 @@ from src.phase3.rag_runtime.result_contract_gate import (
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
+CITATION_REPAIR_GUIDANCE = (
+    "\nاصلاح را از متن قطعه‌های بازیابی‌شده شروع کن. ابتدا یک جملهٔ کوتاه و پیوسته "
+    "را عیناً کپی کن و شمارهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
+    "همان نقل‌قول پشتیبانی می‌کند. در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
+    "یا یک گام عملی مستند را توضیح بده و کمبود شاهد برای مثال را روشن بگو. "
+    "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
+    "نمی‌کنند، NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
+)
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
@@ -211,11 +219,7 @@ class ArvanLiveDispatch:
         def citation_advisory(*, reasoning_retry=False):
             instructions = advisory_style(reasoning_retry=reasoning_retry)
             if reasoning_retry:
-                instructions += (
-                    "\nشمارهٔ قطعه را دوباره با محل نقل‌قول تطبیق بده. برای هر ادعا، یک عبارت کوتاه "
-                    "و پیوسته از همان قطعه عیناً کپی کن. اگر شواهد هیچ ادعایی را پشتیبانی نمی‌کنند، "
-                    "NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
-                )
+                instructions += CITATION_REPAIR_GUIDANCE
             return instructions
 
         def answer_metadata_issues(doc, message, usage, profile):

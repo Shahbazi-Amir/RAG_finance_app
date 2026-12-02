@@ -11,7 +11,10 @@ import unittest
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from src.phase3.rag_runtime.arvan_live_dispatch import ArvanLiveDispatch, LiveAnswerStore, PROVIDER_RESPONSE_ISSUES, public_result
+from src.phase3.rag_runtime.arvan_live_dispatch import (
+    ArvanLiveDispatch, CITATION_REPAIR_GUIDANCE, LiveAnswerStore, PROVIDER_RESPONSE_ISSUES,
+    is_follow_up, public_result,
+)
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
 from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
@@ -170,6 +173,32 @@ class ProviderGenerationTests(unittest.TestCase):
 
 
 class PersianQuoteTests(unittest.TestCase):
+    def test_contextual_example_repair_must_quote_the_selected_chunk(self):
+        from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
+
+        self.assertTrue(is_follow_up("برای این مورد یک مثال بزن"))
+        self.assertIn("در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن",
+                      CITATION_REPAIR_GUIDANCE)
+        self.assertIn("نقل‌قول از تاریخچه نساز", CITATION_REPAIR_GUIDANCE)
+        source = "برای مدیریت بدهی ابتدا بدهی‌ها را فهرست کنید."
+        invalid = "برای مدیریت بدهی ابتدا بدهی‌های کوچک را پرداخت کنید."
+
+        for repair_quote, expected in ((source, "READY"), (invalid, "REVIEW_REQUIRED")):
+            calls = []
+
+            def call(timeout, repair):
+                calls.append(repair)
+                offset, quote = exact_citation_span(source, repair_quote if repair else invalid)
+                issues = ["CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK"] if offset < 0 else []
+                return {"outcome": "ANSWER", "issues": issues, "claims": [
+                    {"text": "بدهی‌ها را فهرست کنید.", "citation": {"chunk_id": "c1", "quote": quote}},
+                ]}
+
+            producer = generate_with_bounded_retry(
+                call, (), producer_issue_category, clock=lambda: 0)
+            self.assertEqual(calls, [False, True])
+            self.assertEqual(public_result(producer)["state"], expected)
+
     def test_numeric_and_joiner_variants_keep_verbatim_evidence(self):
         chunk = "نرخ بهره می‌تواند به ۱۲٫۵ درصد برسد."
         self.assertEqual(exact_citation_span(chunk, "نرخ بهره میتواند به 12.5 درصد برسد."), (0, chunk))

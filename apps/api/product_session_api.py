@@ -230,18 +230,50 @@ def _signed_read(request, path, action, *, coherent_read=False):
              "detail" if path.startswith(_HISTORY_PATH + b"/") and path.endswith(b"/messages") else None)
     started = time.monotonic_ns()
     correlation = {}
+    phase = "admission"
+    failure = {}
     def observe(ctx):
+        nonlocal phase
         if route is not None:
             correlation.update(request_id=ctx["request_id"], trace_id=ctx["trace_id"])
-        return action(ctx)
+        phase = "action"
+        result = action(ctx)
+        phase = "commit"
+        return result
     try:
-        _, response = _signed_history(request, b"", path, observe,
-                                      coherent_read=coherent_read)
+        try:
+            _, response = _signed_history(request, b"", path, observe,
+                                          coherent_read=coherent_read)
+        except AdmissionSerializationUnavailable:
+            if route != "list":
+                raise
+            # The failed transaction rolled back the replay insert. Verify the
+            # same proof again and admit it against a fresh database snapshot.
+            phase = "admission"
+            failure = {"transaction_retries": 1}
+            _, response = _signed_history(request, b"", path, observe,
+                                          coherent_read=coherent_read)
     except _HISTORY_ERRORS as exc:
         response = _history_error(exc)
         if route is not None:
             doc = json.loads(response.body)
             correlation = {k: doc[k] for k in ("request_id", "trace_id")}
+            if route == "list" and response.status_code == 503:
+                if isinstance(exc, (AdmissionSerializationUnavailable,
+                                    psycopg.errors.SerializationFailure,
+                                    psycopg.errors.DeadlockDetected)):
+                    kind = "transaction_conflict"
+                elif isinstance(exc, psycopg.OperationalError):
+                    kind = "database_unavailable"
+                elif isinstance(exc, psycopg.Error):
+                    kind = "database_error"
+                elif isinstance(exc, history.ApiFailure) and exc.code == "CURSOR_CONFIGURATION":
+                    kind = "cursor_configuration"
+                elif isinstance(exc, history.IntegrityAnomaly):
+                    kind = "integrity_anomaly"
+                else:
+                    kind = "unclassified"
+                failure.update(failure_phase=phase, failure_kind=kind)
     response.headers["Cache-Control"] = "no-store"
     if route is not None:
         assert all(isinstance(correlation.get(k), str) and
@@ -252,7 +284,7 @@ def _signed_read(request, path, action, *, coherent_read=False):
         event = dict(event="signed_history_read", route=route,
                      status=response.status_code,
                      elapsed_ms=(time.monotonic_ns()-started)//1_000_000,
-                     **correlation)
+                     **correlation, **failure)
         # A complete structured line is one write, serialized among all
         # signed History reader threads. Never expose actor or raw request.
         with _HISTORY_EVENT_LOCK:

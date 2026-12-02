@@ -137,3 +137,18 @@ The hotfix rollout at `d404eee9c6fdb1c77130a469fe015cb786308a4d` exposed a UUID 
 | BUG-25 | Migration 014 and strict text validation support the exact 24-character Keycloak IDs and UUIDs. The modal proved 2/2 bindings, single revocation and logout from all devices. | FIXED | `f83724d0bf2b9fbcef487100d9c241aa79a70027` |
 
 [Hotfix 2 evidence](reports/SPEC-V02-6A-HOTFIX-2-REPORT.md)
+
+### SPEC-V02-6C pilot stabilization
+
+The annotated stable tag `v0.2.6-arvan-100users-stable` points to `d5f8a9ba2e57b36158975d3fe303ea50857ee398`. Its baseline passed [CI #46971971743](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46971971743).
+
+| ID | Priority or scope | Status | Evidence or remaining work |
+| --- | --- | --- | --- |
+| BUG-37 | 1 · Grounded follow-ups | In review | The example retry starts from verbatim evidence and states any gap in available examples. The exact historical output was unavailable. Live grounded follow-ups remain required. |
+| BUG-38 | Cache | OPEN | Live miss, write, hit and scoped cleanup of a new test entry remain required. |
+| BUG-42 | History list availability | In review | Two `/v1/conversations` 503s at 2026-12-02 05:46:08 UTC coincide with two PostgreSQL concurrent updates in session admission. One fresh transaction retries a rolled-back admission conflict for list reads. |
+| BUG-05 | Provider generation | OPEN | The historical wrapped error lacks an upstream cause. The current pipeline distinguishes allowlisted timeouts and HTTP failures and bounds retry attempts. |
+| BUG-21 | Job and income routing | OPEN | The exact prompt routed to financial retrieval and the social classifier requires a full match. Historical origin remains unverified. |
+| BUG-43 | Future UX backlog | PLANNED | Sidebar row `⋯` menu with Pin, Rename, Archive and Delete, after higher-priority work. |
+
+[6C evidence](reports/SPEC-V02-6C-PILOT-STABILIZATION-REPORT.md)
