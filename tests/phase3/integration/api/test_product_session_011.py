@@ -99,6 +99,8 @@ class RealProductSession011(unittest.TestCase):
                 API_PRODUCT_PROOF_ISSUER=ISSUER,
                 API_PRODUCT_PROOF_AUDIENCE=AUDIENCE,
                 API_PRODUCT_PROOF_KID=KID,
+                API_CURSOR_KEY=secrets.token_urlsafe(32),
+                API_CURSOR_TTL_SECONDS="300",
             )
             command = [
                 sys.executable, "-m", "uvicorn", "apps.api.product_session_api:app",
@@ -270,6 +272,43 @@ class RealProductSession011(unittest.TestCase):
         self.assertEqual(self.request("GET", LIST, headers={"X-Owner-ID": a["owner_id"]}).status_code, 401)
         self.assertIsNone(self.request("GET", LIST, self.signed(a)[0], cert=False))
         print("API011_REAL_HISTORY_PENDING_REPLAY_OWNER_AB_MTLS_PASS", flush=True)
+
+    def test_API011_01_signed_conversation_cursor_pages_at_sidebar_limit(self):
+        a = self.login("A")
+        b = self.login("B")
+        titles = {f"صفحۀ آزمایشی {i}" for i in range(22)}
+
+        def page(query):
+            response = self.list(a, query=query)
+            self.assertEqual(response.status_code, 200, response.text)
+            document = response.json()
+            history_api.VALIDATOR.validate(document)
+            self.assertEqual(document["scope_user_id"], a["owner_id"])
+            return document
+
+        baseline = page("?limit=100")
+        self.assertFalse(baseline["page"]["has_more"])
+        expected = {item["title"] for item in baseline["items"]}
+        self.assertTrue(titles.isdisjoint(expected))
+        for title in sorted(titles):
+            self.seed(a, title)
+        self.seed(b, "Pagination foreign conversation")
+
+        first = page("?limit=20")
+        self.assertEqual(len(first["items"]), 20)
+        self.assertTrue(first["page"]["has_more"])
+        cursor = first["page"]["next_cursor"]
+        self.assertRegex(cursor, r"^[A-Za-z0-9_-]{1,512}$")
+        second = page(f"?limit=20&cursor={cursor}")
+        total = len(baseline["items"]) + len(titles)
+        self.assertEqual(len(second["items"]), total - 20)
+        self.assertEqual(second["page"],
+                         {"limit": 20, "has_more": False, "next_cursor": None})
+        items = first["items"] + second["items"]
+        self.assertEqual({item["title"] for item in items}, expected | titles)
+        self.assertEqual(len({item["conversation_id"] for item in items}), total)
+        self.assertTrue(all(item["owner_user_id"] == a["owner_id"] for item in items))
+        self.assertEqual(self.list(b, query=f"?limit=20&cursor={cursor}").status_code, 404)
 
     def test_API011_02_private_revoke_commit_fresh_A_401_B_200(self):
         a, b = self.login("A"), self.login("B")

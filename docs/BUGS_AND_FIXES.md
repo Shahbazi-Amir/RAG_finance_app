@@ -98,11 +98,11 @@ The annotated stable tag `v0.2.4-arvan-100users-stable` points to `f188cefa1bb44
 | --- | --- | --- | --- |
 | BUG-38 | SPEC-V02-5C | Live cache write for the exact debt question could not be witnessed because the question already hit the cache in both threads. | OPEN |
 | BUG-37 | SPEC-V02-5C | The contextual example exhausted quote repair and returned the public temporary failure. | OPEN |
-| BUG-26 | SPEC-V02-6B | Toggle sidebar solely through the manual arrow. | OPEN |
-| BUG-28 | SPEC-V02-6B | Soft delete chats while retaining their data in PostgreSQL. | OPEN |
-| BUG-39 | SPEC-V02-6B | Offer Stop/Cancel for an in-progress send. | OPEN |
-| BUG-40 | SPEC-V02-6B | Align cold-query polling and timeout presentation so interim state does not show a false no-answer. | OPEN |
-| BUG-41 | SPEC-V02-6B | The sidebar offers more conversations after only two items. Size the initial list to the available viewport height and place the load-more action at the end of the list. | OPEN |
+| BUG-26 | SPEC-V02-6B | Toggle sidebar solely through the manual arrow. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
+| BUG-28 | SPEC-V02-6B | Soft delete chats while retaining their data in PostgreSQL. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
+| BUG-39 | SPEC-V02-6B | Offer Stop/Cancel for an in-progress send. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
+| BUG-40 | SPEC-V02-6B | Align cold-query polling and timeout presentation so interim state does not show a false no-answer. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
+| BUG-41 | SPEC-V02-6B | The sidebar offers more conversations after only two items. Size the initial list to the available viewport height and place the load-more action at the end of the list. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
 | BUG-29 | SPEC-V02-7 | Connect the password recovery entry to verified email delivery and SMTP. The 6A hotfix adds an in-form help disclosure. | OPEN |
 | BUG-30 | SPEC-V02-8 | Simpler, friendlier wording with the citation requirement intact. | OPEN |
 | BUG-31 | Infrastructure | Reassess the absence of AVX2 on the Arvan CPU after the pilot. | DEFERRED |
