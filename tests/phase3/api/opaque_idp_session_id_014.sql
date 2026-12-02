@@ -33,7 +33,7 @@ BEGIN
  END IF;
  IF NOT auth_l1.valid_idp_session_id('00000000-0000-4000-8000-000000000010')
    OR NOT auth_l1.valid_idp_session_id('Keycloak_26-opaque-ID_01')
-   OR EXISTS (SELECT 1 FROM unnest(ARRAY['','tooShort','abcdefgh/ijk','abcdefgh..ij',
+   OR EXISTS (SELECT 1 FROM unnest(ARRAY['','seven77','abcdefgh/ijk','abcdefgh..ij',
        'abcdefgh?ij','abcdefgh#ij', E'abcdefgh\n',NULL]) id
        WHERE auth_l1.valid_idp_session_id(id)) THEN
    RAISE EXCEPTION '014 invalid validator result';

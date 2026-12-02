@@ -389,3 +389,5 @@ asserted.
 - **Implemented.** Auth and device revocation validation, BFF registration receipt, migration 014 and SQL fixtures, CI populated/restore checks, and login error stylesheet. Exact paths are in the associated Git change and [report](../../docs/reports/SPEC-V02-6A-HOTFIX-2-REPORT.md).
 - **Decision.** Preserve UUID public device IDs and historical migrations. Convert only internal IdP identifiers to bounded case-sensitive text. Guard downgrade from losing opaque bindings.
 - **Test and acceptance.** Local syntax, type and Web checks are separate from CI, live matrix and supervisor acceptance. Awaiting all required CI and live checks.
+
+- **CI correction.** On code `4c196296091b8072959f3bc61b3d4016390d776b`, PG16 rejected the fixture assertion because its designated short value had the allowed minimum length. Replaced it with a seven-character fixture and made the SQL length and character tests explicit. Changed the 014 UP migration, its SQL fixture, this mission file and the hotfix report. No live migration executed. [CI #46805728949](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46805728949).

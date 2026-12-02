@@ -2,7 +2,8 @@ BEGIN;
 CREATE FUNCTION auth_l1.valid_idp_session_id(value text) RETURNS boolean
 LANGUAGE sql IMMUTABLE SET search_path = pg_catalog
 AS $$
-    SELECT coalesce(value COLLATE "C" ~ '^[A-Za-z0-9_~-]{8,128}$', false);
+    SELECT coalesce(length(value) BETWEEN 8 AND 128
+        AND value COLLATE "C" !~ '[^A-Za-z0-9_~-]', false);
 $$;
 ALTER TABLE auth_l1.sessions
     ALTER COLUMN idp_session_id TYPE text USING idp_session_id::text,
