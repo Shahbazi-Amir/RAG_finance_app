@@ -40,9 +40,9 @@ try {
   let revokeCalls = 0;
   const privatePort = await listen(httpsServer({key, cert, ca:cert,
     requestCert:true, rejectUnauthorized:true}, async (req, res) => {
-    if (req.method==='GET'&&req.url==='/v1/conversations?limit=2') {
+    if (req.method==='GET'&&/^\/v1\/conversations\?limit=(?:2|20)$/.test(req.url)) {
       res.setHeader('Content-Type','application/json');
-      res.end(JSON.stringify(listFixture));
+      res.end(JSON.stringify({...listFixture,page:{...listFixture.page,limit:Number(req.url.split("=")[1])}}));
       return;
     }
     if (req.method !== 'POST' || req.url !== '/internal/auth/session/v1/revoke-one') {

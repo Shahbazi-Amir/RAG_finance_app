@@ -44,7 +44,7 @@ try {
       doc.items = ids.map((id, index) => ({...fixture('valid_conversation'),
         conversation_id: id, title: titles[index],
         created_at: `2026-01-0${2 - index}T00:00:00Z`, updated_at: '2026-01-02T00:00:00Z'}));
-      Object.assign(doc.page, {limit: 2, has_more: false, next_cursor: null});
+      Object.assign(doc.page, {limit: Number(new URL(req.url()).searchParams.get("limit")), has_more: false, next_cursor: null});
       await route.fulfill({json: doc});
     } else {
       const id = path.split('/').at(-2);
@@ -117,26 +117,17 @@ try {
   await page.setViewportSize({width:390,height:844});
   const trigger = page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'});
   await trigger.click();
-  const drawer = page.getByRole('dialog', {name:'فهرست گفتگوها'});
-  const close = drawer.getByRole('button', {name:'بستن فهرست'});
-  await close.waitFor();
-  assert.equal(await drawer.getAttribute('aria-modal'), 'true');
-  assert.equal(await close.evaluate(el => el === document.activeElement), true);
-  assert.equal(await page.locator('.history-main').evaluate(el => el.inert), true);
-  await page.keyboard.press('Shift+Tab');
-  assert.equal(await drawer.getByRole('link').evaluate(el => el === document.activeElement), true);
-  await page.keyboard.press('Tab');
-  assert.equal(await close.evaluate(el => el === document.activeElement), true);
-  assert.ok(await close.evaluate(el => {
-    const style = getComputedStyle(el);
-    return style.outlineStyle !== 'none' && parseFloat(style.outlineWidth) >= 2;
-  }), 'visible keyboard focus');
+  const drawer = page.locator('#product-chat-sidebar');
+  await drawer.waitFor({state:'visible'});
   await page.keyboard.press('Escape');
+  assert.equal(await drawer.isVisible(), true);
+  await drawer.getByTestId('conversation-'+ids[1]).click();
+  assert.equal(await drawer.isVisible(), true);
+  assert.equal(await page.locator('.history-main').evaluate(el => el.inert), false);
+  await page.getByRole('button', {name:'بستن فهرست گفت‌وگوها'}).click();
   await drawer.waitFor({state:'hidden'});
-  assert.equal(await trigger.evaluate(el => el === document.activeElement), true);
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
-  console.log(engine + ' mobile: modal semantics, focus trap, Escape and focus restoration, no overflow');
 
   assert.equal(writes, 0);
   await composer.fill('پرسش آزمایشی');

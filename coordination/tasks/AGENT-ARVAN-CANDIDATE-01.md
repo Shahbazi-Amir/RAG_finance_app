@@ -403,3 +403,9 @@ asserted.
 - **Decision.** Reuse the RLS owner column `owner_id` and existing `deletion_requested` state. Send and soft-delete lock the same conversation row. Rollback removes 015's schema additions while preserving tombstone state and retained data.
 - **Tested.** `TMPDIR=/tmp CI=true node --experimental-strip-types --test tests/phase3/ui/auth_bootstrap_010.test.mjs tests/phase3/ui/history-proxy.test.mjs` passed 20 tests. `npm run typecheck`, `npm run lint` and `git diff --check` passed. `python3.13 -B -m unittest discover -s tests/phase3/api -p test_conversation_soft_delete.py` passed 4 tests from a disposable source copy on Arvan. A disposable network-disabled PG17 cluster ran 001 UP, 015 UP, the SQL fixture and 015 DOWN with `psql -X -v ON_ERROR_STOP=1`. A pre-down tombstone survived and the timestamp column was removed.
 - **Open and acceptance.** No PG16 binary or cached PG16 image was available. PG16 upgrade/rollback and populated/restore checks and PG17 CI checks are wired for the CP-4 push. No live database migration or deployment occurred. CP-2 and supervisor acceptance remain separate.
+
+### SPEC-V02-6B CP-2 conversation sidebar
+
+- **Subtask and baseline.** Module 14 activities 3 and 5 (`P3M14-A03/A05`) and Module 15 activity 4 (`P3M15-A04`). Started on `phase3/completion` at `c6421e8f08a6b5cab7e9853a70c6adbd8d65f34f`.
+- **Implemented.** `apps/web/src/ui/product-chat.tsx`, `apps/web/app/history/history.css` and `apps/web/src/history/client.ts` add explicit arrow controls, 20-item sidebar pagination and the CSRF-protected soft-delete confirmation. Updated the History client and three existing browser fixtures for the 20-item request and manual mobile sidebar behavior.
+- **Tested.** `TMPDIR=/tmp CI=true node --experimental-strip-types --test tests/phase3/ui/history-client.test.mjs tests/phase3/ui/product-chat-client.test.mjs` passed 68 tests. Browser CI and live proof remain part of CP-4. CP-3 follows separately.

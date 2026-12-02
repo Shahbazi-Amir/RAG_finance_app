@@ -353,7 +353,7 @@ class Demo:
         await page.locator('input[name="username"]').fill(self.kc.accounts[label]["email"])
         await page.locator('input[name="password"]').fill(self.kc.accounts[label]["password"])
         async with page.expect_response(
-            lambda r: "/api/history/conversations?limit=2" in r.url
+            lambda r: "/api/history/conversations?limit=20" in r.url
             and r.request.method=="GET",timeout=30000) as response_wait:
             await page.locator("#kc-login").click()
         response=await response_wait.value
@@ -426,7 +426,7 @@ class Demo:
             assert result_b.json()["scope_user_id"]==self.owners["B"]
             print("DEMO_"+mode+"_REAL_API_A_401_B_200_AFTER_REVOKE_PASS",flush=True)
             async with page_a.expect_response(
-                lambda r: "/api/history/conversations?limit=2" in r.url
+                lambda r: "/api/history/conversations?limit=20" in r.url
                 and r.request.method=="GET",timeout=15000) as denied:
                 await page_a.get_by_test_id("refresh-history").click()
             denied_response=await denied.value
@@ -437,7 +437,7 @@ class Demo:
                 assert title not in await page_a.locator("main.history-shell").inner_text()
             print("DEMO_"+mode+"_OLD_BROWSER_COOKIE_401_PURGED_PASS",flush=True)
             async with page_b.expect_response(
-                lambda r: "/api/history/conversations?limit=2" in r.url
+                lambda r: "/api/history/conversations?limit=20" in r.url
                 and r.request.method=="GET",timeout=15000) as refreshed_b:
                 await page_b.get_by_test_id("refresh-history").click()
             assert (await refreshed_b.value).status==200

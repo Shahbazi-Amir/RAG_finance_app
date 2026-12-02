@@ -182,7 +182,7 @@ test('unknown state and inconsistent T1/T2/T3 never confirm persistence',async t
 test('conversation list: owner, required fields, cursor and limit',async t=>{
  const good=valid('valid_paginated_conversations');good.page.limit=2;
  await withFetch(async()=>reply(good),async()=>{
-  const result=await conversations();assert.equal(result.items[0].id,'conv_1');
+  const result=await conversations(2);assert.equal(result.items[0].id,'conv_1');
  });
  const badCases=[
   ['missing scope owner',v=>{delete v.scope_user_id}],
@@ -195,7 +195,7 @@ test('conversation list: owner, required fields, cursor and limit',async t=>{
   ['limit different than requested',v=>{v.page.limit=20}]
  ];
  for(const [name,change] of badCases)
-  await t.test(name,()=>reject(()=>conversations(),mutate(good,change)));
+  await t.test(name,()=>reject(()=>conversations(2),mutate(good,change)));
 });
 test('message page requires exactly one related Answer for each assistant Message',async t=>{
  const good=answeredPage();
@@ -263,4 +263,13 @@ test('ENGINE_BUSY shows the server retry delay in Persian',async()=>{
    return true;
   });
  });
+});
+
+test('sidebar requests twenty conversations by default',async()=>{
+  const result=valid('valid_paginated_conversations');
+  result.page.limit=20;
+  await withFetch(async url=>{
+    assert.equal(url,'/api/history/conversations?limit=20');
+    return reply(result);
+  },()=>conversations());
 });

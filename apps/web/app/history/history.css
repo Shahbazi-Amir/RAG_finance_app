@@ -221,3 +221,14 @@
 .active-sessions ul{list-style:none;padding:0}
 .active-sessions li{padding:.75rem 0;border-block-start:1px solid #d5e0d7}
 .active-sessions button{padding:.35rem .7rem;border:1px solid #bdd2c1;border-radius:6px;color:#203a2b;background:#f4faf5}
+
+.product-shell .history-sidebar-scroll{overflow-anchor:none}
+.conversation-row{display:flex;align-items:center;gap:4px;min-width:0}
+.conversation-row .nav-thread{flex:1;min-width:0}
+.conversation-delete{flex:none;padding:6px;border:0;background:transparent;color:#475569}
+@media(max-width:767px){
+  .product-shell .history-sidebar.is-mobile-open{
+    position:relative;inset:auto;width:100%;height:auto;max-height:42dvh;
+    flex:0 1 auto;box-shadow:none;padding-block:8px;
+  }
+}

@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import Link from 'next/link';
-import {conversations,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
+import {conversations,softDeleteConversation,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,mergeUnique,type ConversationView,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
@@ -144,18 +144,22 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const nearBottom=useRef(true);
   const jumpOnSend=useRef(false);
   const seenReplies=useRef(new Set<string>());
-  const mobileMenu=useRef<HTMLElement|null>(null);
-  const menuTrigger=useRef<HTMLButtonElement|null>(null);
+  const deleteDialog=useRef<HTMLDialogElement>(null);
+  const [deleteTarget,setDeleteTarget]=useState<ConversationView|null>(null);
+  const [deleting,setDeleting]=useState(false);
+  const deletedThreads=useRef(new Set<string>());
+  const initialSelection=useRef(true);
+  const paged=useRef(false);
   const [busy,setBusy]=useState(false);
   const [runtimeCapability,setRuntimeCapability]=useState<RuntimeCapability>(blockedCapability());
   const [capabilityState,setCapabilityState]=useState<'loading'|'ready'|'unavailable'>('loading');
   const liveMode=capabilityState==='ready'&&runtimeCapability.send_mode==='LIVE_DISPATCH';
   const canSend=capabilityState==='ready'&&runtimeCapability.send_mode!=='DISABLED';
   useEffect(()=>{
-    if(!restoreComposer.current||busy||listState!=='ready'||!canSend||mobileOpen)return;
+    if(!restoreComposer.current||busy||listState!=='ready'||!canSend)return;
     restoreComposer.current=false;
     composerInput.current?.focus({preventScroll:true});
-  },[busy,listState,canSend,mobileOpen]);
+  },[busy,listState,canSend,selected]);
   const lost=useRef(false);
   // Never mix a former account's in-flight History with a new owner's page.
   const ownerFence=useRef(new OwnerFence());
@@ -211,7 +215,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     setAttempts({});setList({items:[],next:null,more:false});
     setThreads({});setSelected('draft:new');setDrafts({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
-    setQuota(null);setError('');setListWarning(false);setThreadWarning(null);setMobileOpen(false);setBusy(false);
+    setQuota(null);setError('');setListWarning(false);setThreadWarning(null);setBusy(false);
     if(recoverExpiredSession&&confirmed)window.location.replace('/login?reason=session_expired');
     return true;
   },[recoverExpiredSession]);
@@ -240,16 +244,23 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     if(lost.current)return;
     const epoch=++listEpoch.current;
     try{
-      // Keep the existing #49 browser A/B harness query `limit=2` stable.
-      const page=await retryHistoryRead(()=>conversations(2,append?cursor:null),
+      const page=await retryHistoryRead(()=>conversations(20,append?cursor:null),
         ()=>!lost.current&&listEpoch.current===epoch);
       if(lost.current||listEpoch.current!==epoch||!matchOwner(page.owner))return;
-      setList(prev=>({items:append?mergeUnique(prev.items,page.items,x=>x.id):page.items,
-        next:page.next,more:page.more}));
+      const visible=page.items.filter(item=>!deletedThreads.current.has(item.id));
+      if(append)paged.current=true;
+      setList(prev=>({
+        items:append?mergeUnique(prev.items,visible,x=>x.id):
+          paged.current?mergeUnique(visible,prev.items,x=>x.id):visible,
+        next:!append&&paged.current?prev.next:page.next,
+        more:!append&&paged.current?prev.more:page.more,
+      }));
       setListState('ready');
       setListWarning(false);
-      if(!append)setSelected(current=>current==='draft:new'&&page.items.length?
-        page.items[0].id:current);
+      if(!append&&initialSelection.current){
+        initialSelection.current=false;
+        if(visible.length)setSelected(current=>current==='draft:new'?visible[0].id:current);
+      }
     }catch(e){
       if(lost.current||listEpoch.current!==epoch||invalidate(e))return;
       // An invalid owner-bearing page cannot safely coexist with a prior
@@ -439,42 +450,6 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     };
   },[loadList]);
   useEffect(()=>{
-    if(!mobileOpen)return;
-    const nav=mobileMenu.current;
-    const trigger=menuTrigger.current;
-    const close=nav?.querySelector<HTMLButtonElement>('.history-mobile-close');
-    close?.focus();
-    const desktop=window.matchMedia('(min-width: 768px)');
-    const onDesktop=()=>{if(desktop.matches)setMobileOpen(false);};
-    desktop.addEventListener('change',onDesktop);
-    const onKeys=(event:KeyboardEvent)=>{
-      if(nav?.querySelector('dialog[open]'))return;
-      if(event.key==='Escape'){event.preventDefault();setMobileOpen(false);return;}
-      if(event.key!=='Tab'||!nav)return;
-      const focusables=Array.from(nav.querySelectorAll<HTMLElement>(
-        'button:not([disabled]),a[href]')).filter(el=>el.getClientRects().length>0);
-      if(!focusables.length)return;
-      const first=focusables[0],last=focusables[focusables.length-1];
-      // A programmatic focus escape must not expose the background to
-      // keyboard or assistive-tech users while the modal drawer is active.
-      if(!nav.contains(document.activeElement)){
-        event.preventDefault();(event.shiftKey?last:first).focus();return;
-      }
-      if(event.shiftKey&&document.activeElement===first){
-        event.preventDefault();last.focus();
-      }else if(!event.shiftKey&&document.activeElement===last){
-        event.preventDefault();first.focus();
-      }
-    };
-    window.addEventListener('keydown',onKeys);
-    return ()=>{
-      window.removeEventListener('keydown',onKeys);
-      desktop.removeEventListener('change',onDesktop);
-      if(trigger?.getClientRects().length)trigger.focus();
-      else document.getElementById('product-main')?.focus();
-    };
-  },[mobileOpen]);
-  useEffect(()=>{
     const timer=window.setInterval(()=>{
       if(lost.current||listState!=='ready'||document.visibilityState==='hidden')return;
       for(const attempt of Object.values(attemptsRef.current)){
@@ -496,7 +471,32 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   function newConversation(){
     if(lost.current||listState!=='ready'||!canSend)return;
     const id='draft:'+crypto.randomUUID();
-    setSelected(id);setDrafts(all=>({...all,[id]:''}));setMobileOpen(false);
+    setSelected(id);setDrafts(all=>({...all,[id]:''}));
+  }
+  async function confirmDelete(){
+    if(!deleteTarget||!logoutCsrf||deleting)return;
+    const id=deleteTarget.id;
+    setDeleting(true);
+    try{
+      await softDeleteConversation(id,logoutCsrf);
+    }catch(e){
+      if(invalidate(e))return;
+      if(!(e instanceof HistoryFailure&&e.status===404)){
+        setError('حذف گفت‌وگو انجام نشد. دوباره تلاش کنید.');
+        return;
+      }
+    }finally{setDeleting(false);}
+    if(lost.current)return;
+    deletedThreads.current.add(id);
+    threadEpochs.current[id]=(threadEpochs.current[id]??0)+1;
+    setList(old=>({...old,items:old.items.filter(item=>item.id!==id)}));
+    setThreads(old=>{const next={...old};delete next[id];return next;});
+    if(selected===id){
+      restoreComposer.current=true;
+      setSelected('draft:'+crypto.randomUUID());
+    }
+    deleteDialog.current?.close();
+    void loadList();
   }
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
@@ -592,14 +592,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     jumpOnSend.current=false;
   },[attempts,selected]);
   return <main className={'history-shell product-shell'+(sidebarCollapsed?' sidebar-collapsed':'')} dir="rtl">
-    <a href="#product-main" className="history-skip" inert={mobileOpen}>
+    <a href="#product-main" className="history-skip">
       رفتن به محتوای اصلی گفت‌وگو
     </a>
-    <aside ref={mobileMenu} id="product-chat-sidebar" className={'history-sidebar'+(mobileOpen?' is-mobile-open':'')}
-      role={mobileOpen?'dialog':undefined} aria-modal={mobileOpen?'true':undefined}
+    <aside id="product-chat-sidebar" className={'history-sidebar'+(mobileOpen?' is-mobile-open':'')}
       aria-label="فهرست گفتگوها">
       <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
-        onClick={()=>setMobileOpen(false)}>×</button>
+        onClick={()=>setMobileOpen(false)}>→</button>
       <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
         <strong>مشاور مالی</strong></div>
       <div className="history-actions">
@@ -613,7 +612,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
         {pendingDrafts.map(draft=><button type="button" key={draft}
           className={'nav-thread'+(selected===draft?' is-current':'')}
-          onClick={()=>{setSelected(draft);setMobileOpen(false);}}>
+          onClick={()=>setSelected(draft)}>
           <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
         </button>)}
       </div>}
@@ -624,16 +623,19 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
       </p>
       <nav aria-label="مکالمات ثبت‌شده" className="history-list">
-        {list.items.map(c=><button type="button" key={c.id}
+        {list.items.map(c=><div className="conversation-row" key={c.id}><button type="button"
           className={'nav-thread'+(selected===c.id?' is-current':'')}
           data-testid={'conversation-'+c.id}
           aria-current={selected===c.id?'page':undefined}
-          onClick={()=>{setSelected(c.id);setMobileOpen(false);}}>
+          onClick={()=>setSelected(c.id)}>
           <span className="nav-thread-text">{c.title??'گفت‌وگو'}</span>
-        </button>)}
-      </nav>
+        </button>
+        {logoutCsrf&&<button type="button" className="conversation-delete"
+          aria-label={'حذف '+(c.title??'گفت‌وگو')}
+          onClick={()=>{setDeleteTarget(c);deleteDialog.current?.showModal();}}>⌫</button>}</div>)}
       {list.more&&<button type="button" className="secondary"
         onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
+      </nav>
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&recoverExpiredSession&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf}/>}
@@ -651,13 +653,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
-    {mobileOpen&&<button type="button" className="history-mobile-scrim"
-      aria-hidden="true" tabIndex={-1} onClick={()=>setMobileOpen(false)}/>}
-    <section className="history-main" aria-labelledby="product-main" inert={mobileOpen}>
+    <dialog ref={deleteDialog} className="active-sessions" aria-labelledby="delete-thread-title"
+      onCancel={e=>{if(deleting)e.preventDefault();}}>
+      <h2 id="delete-thread-title">این گفت‌وگو حذف شود؟</h2>
+      <button type="button" disabled={deleting} onClick={()=>void confirmDelete()}>حذف گفت‌وگو</button>
+      <button type="button" autoFocus disabled={deleting} onClick={()=>deleteDialog.current?.close()}>انصراف</button>
+    </dialog>
+    <section className="history-main" aria-labelledby="product-main">
       <header className="history-heading">
-        <button className="history-mobile-toggle" type="button" ref={menuTrigger}
-          aria-label="بازکردن فهرست گفت‌وگوها" aria-controls="product-chat-sidebar"
-          aria-expanded={mobileOpen} onClick={()=>setMobileOpen(true)}>←</button>
+        <button className="history-mobile-toggle" type="button"
+          aria-label={mobileOpen?'بستن فهرست گفت‌وگوها':'بازکردن فهرست گفت‌وگوها'} aria-controls="product-chat-sidebar"
+          aria-expanded={mobileOpen} onClick={()=>setMobileOpen(value=>!value)}>{mobileOpen?'→':'←'}</button>
         <button className="history-desktop-toggle" type="button" aria-controls="product-chat-sidebar"
           aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed?'بازکردن فهرست گفت‌وگوها':'بستن فهرست گفت‌وگوها'}
           onClick={()=>setSidebarCollapsed(value=>!value)}>{sidebarCollapsed?'←':'→'}</button>

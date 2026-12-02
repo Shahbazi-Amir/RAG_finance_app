@@ -188,7 +188,23 @@ function params(input:Record<string,string|number|null>):string{
   for(const [k,v] of Object.entries(input)) if(v!==null)q.set(k,String(v));
   return q.toString();
 }
-export async function conversations(limit=2,cursor:string|null=null):Promise<HistoryPage<ConversationView>>{
+export async function softDeleteConversation(id:string,csrf:string):Promise<void>{
+  if(!/^[A-Za-z0-9_-]{1,64}$/.test(id))invalid();
+  let response:Response;
+  try{
+    response=await fetch('/api/history/conversations/'+id+'/soft-delete',{
+      method:'POST',credentials:'same-origin',cache:'no-store',
+      headers:{'X-CSRF-Token':csrf},signal:AbortSignal.timeout(10_000),
+    });
+  }catch{throw new HistoryFailure(0,'unknown');}
+  if(response.status===401)throw new HistoryFailure(401,'unauthorized');
+  if(response.status===404)throw new HistoryFailure(404,'unknown');
+  if(!response.ok)throw new HistoryFailure(response.status,'unknown');
+  const doc=await response.json().catch(()=>null);
+  if(!doc||typeof doc.deleted_at!=='string'||!Number.isFinite(Date.parse(doc.deleted_at)))invalid();
+}
+
+export async function conversations(limit=20,cursor:string|null=null):Promise<HistoryPage<ConversationView>>{
   const o=doc(await api('conversations?'+params({limit,cursor})),'conversation_page');
   const owner=text(o.scope_user_id);
   const raw=list(o.items),seen:string[]=[];
