@@ -181,7 +181,21 @@ try {
     /^3px 6px, 3px 10px, 3px 15px/);
   assert.equal(await page.locator('.pf-v5-c-form-control__utilities').isVisible(), false);
   assert.equal(await page.locator('.kc-feedback-text').isVisible(), true);
-  console.log('mobile theme CSS: inherited border removed, ascending bars, error text visible');
+  const errorCss = await readFile(new URL('infra/arvan-staging/themes/moshaver-mali/login/resources/css/field-errors-v2.css', root), 'utf8');
+  await page.setContent(`<style>.pf-v5-c-form-control__utilities{display:flex}${errorCss}</style>
+    <form id="kc-form-login"><span class="pf-v5-c-form-control pf-m-error">
+      <input id="username" aria-invalid="true" value="test1">
+      <span class="pf-v5-c-form-control__utilities">!</span>
+    </span></form>`);
+  assert.equal(await page.locator('.pf-v5-c-form-control__utilities').isVisible(), false);
+  const marker = await page.locator('#username').evaluate(el => {
+    const css = getComputedStyle(el);
+    return {padding:css.paddingRight, position:css.backgroundPosition, image:css.backgroundImage};
+  });
+  assert.equal(marker.padding,'36px');
+  assert.match(marker.position,/calc\(100% - 12px\) 50%$/);
+  assert.match(marker.image,/radial-gradient/);
+  console.log('mobile theme CSS: inherited border removed, ascending bars, error marker in reserved gutter');
 } finally {
   await browser?.close();
   if (next?.exitCode === null) next.kill();

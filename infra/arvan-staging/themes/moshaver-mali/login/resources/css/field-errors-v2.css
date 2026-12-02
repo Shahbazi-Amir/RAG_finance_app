@@ -4,8 +4,13 @@
   text-align: left !important;
 }
 
-/* Place the custom indicator after the text using physical coordinates.
-   Suppress PatternFly's locale-sensitive indicator in moshaver.css. */
+/* Remove the visible PatternFly overlay only for the two login fields. */
+#kc-form-login .pf-v5-c-form-control:has(:is(#username, #password)[aria-invalid="true"])
+  > .pf-v5-c-form-control__utilities {
+  display: none !important;
+}
+
+/* Place the custom indicator after the text using physical coordinates. */
 #kc-form-login :is(#username, #password)[aria-invalid="true"] {
   padding-right: 36px !important;
   background-color: #fffafa !important;
@@ -14,6 +19,8 @@
     linear-gradient(white, white),
     radial-gradient(circle, #991b1b 68%, transparent 72%) !important;
   background-size: 2px 6px, 2px 2px, 16px 16px !important;
-  background-position: right 19px center, right 19px calc(50% + 5px), right 12px center !important;
+  background-position: calc(100% - 19px) 50%,
+    calc(100% - 19px) calc(50% + 5px),
+    calc(100% - 12px) 50% !important;
   background-repeat: no-repeat !important;
 }
