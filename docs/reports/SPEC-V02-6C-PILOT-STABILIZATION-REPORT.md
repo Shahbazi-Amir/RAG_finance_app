@@ -15,3 +15,43 @@
 - `python3 -B -m unittest discover -s tests/phase3/api -p test_arvan_live_dispatch.py` passed 27 tests. `python3 -B -m unittest discover -s tests/phase3/contracts -p test_history.py` passed 17.
 - `npm --prefix apps/web run typecheck`, `npm --prefix apps/web run lint`, `NEXT_TELEMETRY_DISABLED=1 npm --prefix apps/web run build`, `TMPDIR=/tmp npm --prefix apps/web test` (159 tests), and `git diff --check` passed.
 - The local signed API and turn-policy suites were blocked by missing Python dependencies. The hosted suites and operational gates remain pending. Supervisor acceptance remains separate.
+
+## CP-2 deployment and health
+
+Code `e1df554bbfa9044e8f1879f85be561ddddaddbd4` passed [CI #46978489501](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/46978489501), 7/7. The API suite ran 277 tests, turn policy 38, and the hosted signed Product session test suite 6 with real isolated PostgreSQL and Keycloak. Trivy recorded 0 Critical and 0 High for both images. An offline attempt to complete the remaining local Python tests located cached psycopg/pytest and a bundled PyJWT. The available cryptography build needed a newer Python ABI and the newer interpreter lacked a compatible local Pydantic core. The signed API and full turn-policy suites were verified on CI.
+
+The deployment staged the two changed runtime files from that commit after comparing them to the host baseline, then ran `ARVAN_BUILD_USER=rag-arvan-web bash infra/arvan-staging/deploy-arvan.sh` on `rag-finance-arvan`. Both staged file hashes matched the commit. The deploy and follow-up checks returned these results.
+
+| Check | Result |
+| --- | --- |
+| Units | rag-arvan-worker, rag-arvan-api, rag-arvan-bootstrap-oidc, rag-arvan-web and nginx active (5/5) |
+| Public health | Login (followed redirect) 50/50 and product capabilities 50/50 HTTP 200 |
+| #143 | Protected ingress smoke passed, logout GET returned 405, private mTLS passed |
+| PostgreSQL | 012/013 column and function witnesses, validated 014 text constraint and 015 timestamp column present |
+| Protected files | Protected source file bytes and 0600 modes matched preflight. Runtime systemd credential mount 0440 |
+| Worker and model | Active INT8 model file, offline retrieval returned `fresh_reranker_pairs=100`, generation constant `Gemini-2.5-Flash-lite` |
+| SQLite | 63 keys before, 63 after, intersection 63/63 |
+
+## CP-3 live matrix and cleanup
+
+The browser witness ran on `https://ragfinance.ir` under a unique temporary account. It used the browser for sign-in and sidebar checks, and same-origin History requests from the authenticated browser for the final model and cache proofs. The final `python3 -B /tmp/rag-6c-browser.py` run exited zero.
+
+| Witness | Observed result |
+| --- | --- |
+| BUG-42 sequential | 12 complete cursor traversals, 24/24 HTTP 200, 20 + 3 rows with 23 unique IDs in each traversal |
+| BUG-42 overlapping | Eight same-session request pairs, 16/16 HTTP 200 and zero 503 |
+| 6B sidebar | Disclosure collapsed and reopened. Row context menu opened the delete confirmation and Cancel closed it |
+| BUG-38 cold | A previously absent personal-budget question gave `READY/ANSWER`, one quoted claim, 42.49 s. Its trace recorded `cache_miss` then `cache_write`. All 63 baseline rows remained, with one additional row at the exact computed test key |
+| BUG-38 warm | The identical question sent into a new conversation gave `READY/ANSWER`, one quoted claim, 0.16 s. Its trace recorded `cache_hit` |
+| BUG-37 first follow-up | Same warm conversation, `READY/ANSWER`, two quoted claims, 41.25 s |
+| BUG-37 contextual example | Same conversation after that follow-up, `READY/ANSWER`, three quoted claims, 45.55 s |
+
+The live harness sent one POST per question and polled the corresponding message in History every two seconds until completion. Each accepted result had a nonempty quote and chunk ID for every claim. The retry-and-revalidate branch is covered by the synthetic regression. The live example establishes the cited user journey at the History API.
+
+The cache witness derived the key from the configured worker fingerprint, gateway bytes, model and question normalization. It verified absence across the current and compatible key candidates before dispatch, and verified all 63 baseline keys had at least 20 minutes remaining. The tagged test key was removed after the witness. The complete post-cleanup key set equaled the pre-run set (63/63). Keycloak deletion returned 204 and subsequent lookup 404. Scoped Product rows, SQLite answers, quota and attempt rows and browser aliases were removed. The witness used only its temporary account.
+
+The first run timed out on a stale row selector and removed its temporary account. The second confirmed pagination, sidebar and a real cache write. History already returned a quoted result while the browser still displayed a pending state. Reselecting the thread displayed the result, but the next Send remained disabled. That run removed its temporary account and test key and restored the exact 63-key baseline. The final run verified the model/cache path via the same-origin History API. The browser Send readiness observation remains open and separate from the API pass. The underlying polling cause was not established.
+
+## CP-4 registry and handoff
+
+The registry records BUG-37, BUG-38 and BUG-42 with the scope of the witnesses above. BUG-05 and BUG-21 remain open for historical attribution. BUG-43 is the future sidebar Pin, Rename, Archive and Delete menu. Supervisor acceptance remains separate.

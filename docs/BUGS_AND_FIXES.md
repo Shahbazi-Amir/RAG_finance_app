@@ -144,9 +144,9 @@ The annotated stable tag `v0.2.6-arvan-100users-stable` points to `d5f8a9ba2e57b
 
 | ID | Priority or scope | Status | Evidence or remaining work |
 | --- | --- | --- | --- |
-| BUG-37 | 1 · Grounded follow-ups | In review | The example retry starts from verbatim evidence and states any gap in available examples. The exact historical output was unavailable. Live grounded follow-ups remain required. |
-| BUG-38 | Cache | OPEN | Live miss, write, hit and scoped cleanup of a new test entry remain required. |
-| BUG-42 | History list availability | In review | Two `/v1/conversations` 503s at 2026-12-02 05:46:08 UTC coincide with two PostgreSQL concurrent updates in session admission. One fresh transaction retries a rolled-back admission conflict for list reads. |
+| BUG-37 | 1 · Grounded follow-ups | FIXED · live API witness | A follow-up and a contextual example in the same conversation both returned cited answers (2 and 3 claims). The original rejected payload was unavailable. The synthetic replay tests quote repair and continued rejection of a bad quote. |
+| BUG-38 | Cache | FIXED · live witness | A new controlled question missed, wrote one SQLite row, then hit on repeat. Exact cleanup restored the original 63/63 keys. |
+| BUG-42 | History list availability | FIXED · live witness | Two historical 503s coincided with concurrent updates in `auth_l1.admit_session_fenced`. List reads retry one rolled-back conflict in a fresh transaction. Live cursor calls passed 24/24 and overlapping calls 16/16, with zero 503. |
 | BUG-05 | Provider generation | OPEN | The historical wrapped error lacks an upstream cause. The current pipeline distinguishes allowlisted timeouts and HTTP failures and bounds retry attempts. |
 | BUG-21 | Job and income routing | OPEN | The exact prompt routed to financial retrieval and the social classifier requires a full match. Historical origin remains unverified. |
 | BUG-43 | Future UX backlog | PLANNED | Sidebar row `⋯` menu with Pin, Rename, Archive and Delete, after higher-priority work. |
