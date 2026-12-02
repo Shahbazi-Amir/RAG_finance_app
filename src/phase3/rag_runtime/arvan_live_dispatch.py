@@ -536,6 +536,9 @@ class ArvanLiveDispatch:
             if key in self.cancelled:
                 self.cancelled.remove(key)
                 completion = None
+                reason = "USER_CANCELLED"
+                result = self._result("CANCELLED")
+                review_reason = error_kind = provider_http_status = None
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:

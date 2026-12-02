@@ -447,7 +447,12 @@ jobs:
           BROWSER: ${{ matrix.browser }}
         run: |
           npm install --prefix "$RUNNER_TEMP/p309-playwright" --no-audit --no-fund --save-exact playwright@1.65.1
-          "$RUNNER_TEMP/p309-playwright/node_modules/.bin/playwright" install --with-deps "$BROWSER"
+          if [[ "$BROWSER" == chromium ]] && command -v google-chrome >/dev/null; then
+            echo "CHROMIUM_EXECUTABLE=$(command -v google-chrome)" >> "$GITHUB_ENV"
+            google-chrome --version
+          else
+            "$RUNNER_TEMP/p309-playwright/node_modules/.bin/playwright" install --with-deps "$BROWSER"
+          fi
       - name: Browser History and accessibility against loopback Next
         env:
           HISTORY_BROWSER_ENGINE: ${{ matrix.browser }}
