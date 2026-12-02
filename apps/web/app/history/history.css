@@ -232,3 +232,5 @@
     flex:0 1 auto;box-shadow:none;padding-block:8px;
   }
 }
+.live-technical-error{border-inline-start:3px solid #a03742;background:#fff2f3}
+.live-technical-error .secondary{margin-block-start:8px}

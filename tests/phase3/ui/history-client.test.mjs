@@ -273,3 +273,22 @@ test('sidebar requests twenty conversations by default',async()=>{
     return reply(result);
   },()=>conversations());
 });
+
+test('Stop aborts the same Send and status requests without another POST',async()=>{
+  const send=newSend('پرسش مالی',null);
+  const controller=new AbortController();
+  const requests=[];
+  await withFetch((url,options)=>{
+    requests.push([url,options.method]);
+    return new Promise((resolve,reject)=>{
+      options.signal.addEventListener('abort',()=>reject(options.signal.reason),{once:true});
+    });
+  },async()=>{
+    const post=sendMessage(send,controller.signal);
+    const status=recoverStatus(send,controller.signal);
+    controller.abort();
+    await assert.rejects(post,HistoryFailure);
+    await assert.rejects(status,HistoryFailure);
+  });
+  assert.equal(requests.filter(([,method])=>method==='POST').length,1);
+});

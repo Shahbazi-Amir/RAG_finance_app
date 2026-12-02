@@ -15,6 +15,7 @@ const allowed=(parts:string[],method:string):boolean=>
   (parts.length===1&&parts[0]==='conversations'&&['GET','POST'].includes(method))||
   (parts.length===1&&parts[0]==='messages'&&method==='POST')||
   (parts.length===1&&parts[0]==='daily-quota'&&method==='GET')||
+  (parts.length===2&&parts[0]==='message-requests'&&parts[1]==='cancel'&&method==='POST')||
   (parts.length===2&&parts[0]==='message-requests'&&
     ['status','engine-status','retrieved-sources','live-result'].includes(parts[1])&&method==='GET')||
   (parts.length===3&&parts[0]==='conversations'&&/^[A-Za-z0-9_-]{1,64}$/.test(parts[1])&&
@@ -23,6 +24,7 @@ const allowed=(parts:string[],method:string):boolean=>
 export async function forwardHistoryProxy(request:Request,path:string[]):Promise<Response>{
   if(!allowed(path,request.method))return new Response(null,{status:404});
   const liveResult=path.length===2&&path[0]==='message-requests'&&path[1]==='live-result';
+  const cancelling=path[0]==='message-requests'&&path[1]==='cancel';
   const deleting=path.length===3&&path[2]==='soft-delete';
   const quota=path.length===1&&path[0]==='daily-quota';
   if(liveResult||quota){
@@ -63,12 +65,15 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     const send=path.length===1&&path[0]==='messages'&&request.method==='POST';
     // The pinned #53 signed API has no POST create-conversation endpoint.
     // A new draft becomes a server conversation only with its first Send.
-    if(!(listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting))
+    if(!(listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting||cancelling))
       return Response.json({error:'PRODUCT_ROUTE_NOT_AVAILABLE'},{status:503,headers:noStore});
     if(send&&(stagingRequested()?!stagingSendEnabled():
       process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY'))
       return Response.json({error:'LIVE_RUNNER_NOT_APPROVED'},
         {status:503,headers:noStore});
+    if(cancelling&&(!handle||request.body!==null||
+       !mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle))))
+      return new Response(null,{status:403,headers:noStore});
     let signedQuery='',rawBody='';
     if(listed||thread){
       if([...query.keys()].some(k=>!['limit','cursor'].includes(k)||
@@ -79,7 +84,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
          (cursor!==null&&!/^[A-Za-z0-9_-]{1,512}$/.test(cursor)))
         return new Response(null,{status:422,headers:noStore});
       signedQuery='?limit='+limit+(cursor===null?'':'&cursor='+cursor);
-    }else if(status||engineStatus||sources||liveResult){
+    }else if(status||engineStatus||sources||liveResult||cancelling){
       const keys=['requested_conversation_id','client_message_id','idempotency_key'];
       if([...query.keys()].some(k=>!keys.includes(k)||query.getAll(k).length!==1)||
          keys.some(k=>!query.has(k)))
@@ -114,7 +119,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       }catch{return new Response(null,{status:422,headers:noStore});}
     }
     try{
-      const operation=deleting?'soft-delete':quota?'daily-quota':listed?'history':thread?'messages':
+      const operation=cancelling?'cancel':deleting?'soft-delete':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send';
       const actual=await productRequest(
         operation,active,signedQuery,thread||deleting?path[1]:'',rawBody);
@@ -143,7 +148,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
      process.env.AUTH_CI_PRODUCT_CHAT_MODE!==undefined)
     return Response.json({error:'PRODUCT_AUTH_REQUIRED'},
       {status:503,headers:noStore});
-  if(deleting)return new Response(null,{status:404,headers:noStore});
+  if(deleting||cancelling)return new Response(null,{status:404,headers:noStore});
   const fixed=process.env.HISTORY_UPSTREAM_ORIGIN;
   // No browser-specified upstream or identity. Closed outside isolated CI.
   if(process.env.CI!=='true'||!fixed||

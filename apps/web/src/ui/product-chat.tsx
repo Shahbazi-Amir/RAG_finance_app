@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import Link from 'next/link';
-import {conversations,softDeleteConversation,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
+import {conversations,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,mergeUnique,type ConversationView,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
@@ -90,12 +90,16 @@ function AnswerPanel({answer}:{answer:Answer}){
   </div>;
 }
 
-function LiveAnswer({result}:{result:StagingLiveResult}){
-  if(result.state==='REVIEW_REQUIRED')return <p role="status" className="history-answer">{liveTechnicalFailureLabel('TECHNICAL_ERROR')}</p>;
-  if(result.state==='UNKNOWN')return <p role="status" className="history-answer">{liveTechnicalFailureLabel(result.failure)}</p>;
+function LiveAnswer({result,onRetry}:{result:StagingLiveResult;onRetry?:()=>void}){
+  if(result.state==='CANCELLED')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
+  if(result.state==='REVIEW_REQUIRED'||result.state==='UNKNOWN')return <section
+    role="status" className="history-answer live-technical-error" data-testid="live-technical-error">
+    <p>{liveTechnicalFailureLabel(result.failure??'TECHNICAL_ERROR')}</p>
+    {onRetry&&<button type="button" className="secondary" onClick={onRetry}>تلاش مجدد</button>}
+  </section>;
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'?<p className="history-message-text">{result.reply}</p>:
-      result.outcome==='NO_ANSWER'?<p>شواهد برای پاسخ کافی نبود.</p>:<>
+      result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">اطلاعات مربوط به این پرسش در منابع مالی فعلی وجود ندارد.</p>:<>
       <p className="history-message-text">{result.claims.map(claim=>claim.text.trim()).join(' ')}</p>
       <details>
         <summary>مشاهده منابع و نقل‌قول‌ها</summary>
@@ -105,18 +109,17 @@ function LiveAnswer({result}:{result:StagingLiveResult}){
   </section>;
 }
 
-function LiveProgress({attempt}:{attempt:Attempt}){
-  if(attempt.live?.state==='READY')return <LiveAnswer result={attempt.live}/>;
-  if(attempt.live?.state==='REVIEW_REQUIRED'||attempt.live?.state==='UNKNOWN')return <LiveAnswer result={attempt.live}/>;
-  if(attempt.phase==='status_error')return <p role="status">خواندن وضعیت پاسخ از مرورگر ناموفق بود.</p>;
-  if(isTerminal(attempt.phase)||attempt.phase==='attempt_unknown')
-    return <p role="status">پاسخ در دسترس نیست.</p>;
+function LiveProgress({attempt,onRetry}:{attempt:Attempt;onRetry?:()=>void}){
+  if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer result={attempt.live} onRetry={onRetry}/>;
+  if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
+  if(isTerminal(attempt.phase))
+    return <LiveAnswer result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
   const prompt=attempt.question?.replace(/ي/g,'ی').replace(/ك/g,'ک')
     .replace(/[^\p{L}\p{N}\s]/gu,' ').trim().replace(/\s+/g,' ');
   if(prompt&&/^(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) هوش مصنوعی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه)$/.test(prompt))
     return null;
   return <p className="live-waiting" role="status"><span aria-hidden="true"/>
-    در حال جستجو در منابع مالی و نگارش پاسخ...
+    در حال بررسی منابع و آماده‌سازی پاسخ...
   </p>;
 }
 
@@ -164,6 +167,15 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   // Never mix a former account's in-flight History with a new owner's page.
   const ownerFence=useRef(new OwnerFence());
   const sending=useRef(false);
+  const activeSend=useRef<string|null>(null);
+  const controllers=useRef(new Map<string,AbortController>());
+  const cancelled=useRef(new Set<string>());
+  const [locallyStoppedMessages,setLocallyStoppedMessages]=useState<ReadonlySet<string>>(new Set());
+  const [stopNotice,setStopNotice]=useState(false);
+  useEffect(()=>{
+    const active=controllers.current;
+    return ()=>{for(const controller of active.values())controller.abort();};
+  },[]);
   const polling=useRef(new Set<string>());
   const attemptsRef=useRef(attempts);
   const threadEpochs=useRef<Record<string,number>>({});
@@ -208,6 +220,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     lost.current=true;
     ownerFence.current.invalidate();
     const s=sessionStore();if(s)forgetCheckpoints(s);
+    for(const controller of controllers.current.values())controller.abort();
+    controllers.current.clear();
+    cancelled.current.clear();
+    setLocallyStoppedMessages(new Set());
+    setStopNotice(false);
     attemptsRef.current={};
     threadEpochs.current={};
     listEpoch.current++;
@@ -304,15 +321,18 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     }
   },[invalidate,matchOwner]);
   const probe=useCallback(async (record:AttemptCheckpoint)=>{
-    if(lost.current||polling.current.has(record.client_message_id))return;
+    if(lost.current||cancelled.current.has(record.client_message_id)||
+       polling.current.has(record.client_message_id))return;
+    const controller=controllers.current.get(record.client_message_id)??new AbortController();
+    controllers.current.set(record.client_message_id,controller);
     const privacyAtStart=privacyEpoch.current;
     polling.current.add(record.client_message_id);
     try{
-      const status=await recoverStatus(statusCorrelators(record));
-      if(lost.current||privacyEpoch.current!==privacyAtStart)return;
+      const status=await recoverStatus(statusCorrelators(record),controller.signal);
+      if(lost.current||controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
       const old=attemptsRef.current[record.client_message_id];
       if(old?.attemptId&&status.attemptId&&old.attemptId!==status.attemptId){
-        setAttempts(all=>privacyEpoch.current!==privacyAtStart?all:{...all,[record.client_message_id]:{
+        setAttempts(all=>controller.signal.aborted||privacyEpoch.current!==privacyAtStart?all:{...all,[record.client_message_id]:{
           ...all[record.client_message_id],phase:'status_error',
           sources:null,sourcesUnavailable:true,engine:null,engineUnavailable:true,
           answer:null,live:undefined,attemptId:null,messageId:null}});
@@ -321,7 +341,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       const resultPhase=status.status==='answer_committed'&&!isVerifiedLiveAnswer(status.answer)
         ?'invalid_answer':status.status;
       const live=liveMode&&status.attemptId&&['attempt_pending','attempt_unknown','failed'].includes(status.status)
-        ?await recoverLiveResult(statusCorrelators(record),status.attemptId,status.attemptTraceId)
+        ?await recoverLiveResult(statusCorrelators(record),status.attemptId,status.attemptTraceId,controller.signal)
         :undefined;
       let technical:EngineStatus|null=null;
       let engineUnavailable=false;
@@ -334,7 +354,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
                technical.attemptTraceId!==status.attemptTraceId)))
             throw new HistoryFailure(0,'invalid');
         }catch(e){
-          if(privacyEpoch.current!==privacyAtStart)return;
+          if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
           if(invalidate(e)||lost.current)return;
           engineUnavailable=true;
         }
@@ -348,14 +368,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
              sources.attemptTraceId!==status.attemptTraceId))
             throw new HistoryFailure(0,'invalid');
         }catch(e){
-          if(privacyEpoch.current!==privacyAtStart)return;
+          if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
           if(invalidate(e)||lost.current)return;
           sourcesUnavailable=true;
         }
       }
-      if(lost.current||privacyEpoch.current!==privacyAtStart)return;
+      if(lost.current||controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
       setAttempts(all=>{
-        if(privacyEpoch.current!==privacyAtStart)return all;
+        if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return all;
         const previous=all[record.client_message_id];
         if(!previous||isTerminal(previous.phase))return all;
         return {...all,[record.client_message_id]:{
@@ -369,21 +389,21 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         }};
       });
       const confirmedId=status.id;
-      if(privacyEpoch.current!==privacyAtStart)return;
+      if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
       if(confirmedId&&status.status!=='not_found'){
         const s=sessionStore();
         if(s){
           if(live?.state==='READY')forgetCheckpoint(s,record.client_message_id);
           else retainCheckpoint(s,{...record,resolved_conversation_id:confirmedId});
         }
-        setSelected(old=>old.startsWith('draft:')?confirmedId:old);
+        setSelected(current=>old?.viewId===current&&current.startsWith('draft:')?confirmedId:current);
         if(!old?.confirmed||old.messageId!==status.messageId)void loadList();
         if(!old?.confirmed||old.messageId!==status.messageId||live?.state==='READY'||
             (!liveMode&&old.phase!==resultPhase))void loadThread(confirmedId);
       }
     }catch(e){
-      if(privacyEpoch.current!==privacyAtStart)return;
-      if(!invalidate(e)&&!lost.current)
+      if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
+      if(!invalidate(e)&&!lost.current&&!liveMode)
         setAttempts(all=>{
           const prev=all[record.client_message_id];
           return prev&&!isTerminal(prev.phase)?{...all,[record.client_message_id]:
@@ -454,12 +474,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       if(lost.current||listState!=='ready'||document.visibilityState==='hidden')return;
       for(const attempt of Object.values(attemptsRef.current)){
         if(isTerminal(attempt.phase)||(liveMode&&attempt.live&&attempt.live.state!=='PENDING'))continue;
-        if(liveMode&&Date.now()-attempt.record.created_at>=15*60*1000){
+        if(liveMode&&Date.now()-attempt.record.created_at>=20*60*1000){
           setAttempts(all=>{
             const current=all[attempt.record.client_message_id];
-            if(!current||current.live?.state==='READY')return all;
+            if(!current||isTerminal(current.phase)||current.live?.state==='READY')return all;
             return {...all,[attempt.record.client_message_id]:{...current,
-              live:{state:'UNKNOWN',outcome:null,claims:[]}}};
+              live:{state:'UNKNOWN',outcome:null,claims:[],failure:'TIMEOUT'}}};
           });
           continue;
         }
@@ -498,6 +518,49 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     deleteDialog.current?.close();
     void loadList();
   }
+  function retryQuestion(question:string){
+    setDrafts(old=>({...old,[selected]:question}));
+    document.getElementById('product-question')?.focus({preventScroll:true});
+  }
+  function stopAttempt(attempt:Attempt){
+    const id=attempt.record.client_message_id;
+    cancelled.current.add(id);
+    controllers.current.get(id)?.abort();
+    controllers.current.delete(id);
+    if(attempt.messageId){
+      const messageId=attempt.messageId;
+      setLocallyStoppedMessages(old=>new Set([...old,messageId]));
+    }
+    const store=sessionStore();
+    if(store)forgetCheckpoint(store,id);
+    const next={...attemptsRef.current};
+    delete next[id];
+    attemptsRef.current=next;
+    setAttempts(old=>{const updated={...old};delete updated[id];return updated;});
+    if(sending.current&&attempt.record.client_message_id===activeSend.current){
+      activeSend.current=null;sending.current=false;setBusy(false);
+    }
+    setStopNotice(true);
+    setError('');
+    restoreComposer.current=true;
+    composerInput.current?.focus({preventScroll:true});
+    if(liveMode&&logoutCsrf){
+      const epoch=privacyEpoch.current;
+      const signal=async()=>{
+        for(const delay of [0,400,1200]){
+          if(delay)await new Promise(resolve=>window.setTimeout(resolve,delay));
+          if(lost.current||privacyEpoch.current!==epoch)return;
+          const message=await cancelMessage(statusCorrelators(attempt.record),logoutCsrf);
+          if(message){
+            setLocallyStoppedMessages(old=>new Set([...old,message]));
+            if(!attempt.viewId.startsWith('draft:'))void loadThread(attempt.viewId);
+            return;
+          }
+        }
+      };
+      void signal().catch(()=>undefined);
+    }
+  }
   async function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
     if(lost.current||sending.current||listState!=='ready'||!canSend)return;
@@ -519,8 +582,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       setError('این مرورگر امکان ذخیرهٔ شناسهٔ پیگیری را ندارد؛ پرسش ارسال نشد.');
       return;
     }
+    const controller=new AbortController();
+    controllers.current.set(record.client_message_id,controller);
+    setStopNotice(false);
     jumpOnSend.current=true;
     restoreComposer.current=true;
+    activeSend.current=record.client_message_id;
     sending.current=true;setBusy(true);setError('');
     setDrafts(all=>({...all,[selected]:''}));
     const attempt:Attempt={record,viewId:selected,question,phase:'sending',attemptId:null,
@@ -529,9 +596,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     attemptsRef.current={...attemptsRef.current,[record.client_message_id]:attempt};
     setAttempts(all=>({...all,[record.client_message_id]:attempt}));
     try{
-      const receipt=await sendMessage(request); // exactly one POST per user action
+      const receipt=await sendMessage(request,controller.signal); // exactly one POST per user action
+      if(lost.current||controller.signal.aborted)return;
       void refreshQuota();
-      if(lost.current)return;
       setAttempts(all=>{const prev=all[record.client_message_id];return prev?
         {...all,[record.client_message_id]:{
           ...prev,
@@ -545,7 +612,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       void loadList();void loadThread(receipt.id);
       void probe(record); // GET only
     }catch(e){
-      if(invalidate(e)||lost.current)return;
+      if(controller.signal.aborted||invalidate(e)||lost.current)return;
       if(e instanceof HistoryFailure&&(e.reason==='busy'||e.reason==='quota')){
         forgetCheckpoint(s,record.client_message_id);
         setAttempts(all=>{
@@ -560,9 +627,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       }
       setAttempts(all=>{const prev=all[record.client_message_id];return prev?
         {...all,[record.client_message_id]:{...prev,phase:'transport_unknown'}}:all;});
-      setError(e instanceof HistoryFailure&&e.reason==='conflict'?
+      if(!liveMode||(e instanceof HistoryFailure&&e.reason==='conflict'))setError(e instanceof HistoryFailure&&e.reason==='conflict'?
         'تعارض شناسهٔ ارسال؛ درخواست جدیدی ارسال نمی‌شود.':failureLabel(e));
-    }finally{sending.current=false;setBusy(false);}
+    }finally{if(activeSend.current===record.client_message_id){
+      activeSend.current=null;sending.current=false;setBusy(false);
+    }}
   }
   // Cached messages and attempt observations are invisible whenever the
   // currently authenticated owner cannot be revalidated.
@@ -571,6 +640,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
   const answers=new Map((messagesFor?.answers??[]).map(a=>[a.messageId,a.payload]));
   const selectedAttempts=verifiedPage?Object.values(attempts).filter(a=>a.viewId===selected):[];
+  const stoppable=selectedAttempts.find(a=>!isTerminal(a.phase)&&
+    (liveMode?(!a.live||a.live.state==='PENDING'):a.phase==='sending'));
   const pendingDrafts=verifiedPage?[...new Set(Object.values(attempts).filter(a=>
     a.viewId.startsWith('draft:')&&!isTerminal(a.phase)).map(a=>a.viewId))]:[];
   const liveByMessage=new Map(selectedAttempts.filter(a=>a.messageId).map(a=>[a.messageId,a]));
@@ -713,8 +784,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
                 answers.has(m.id)?<AnswerPanel answer={answers.get(m.id)!}/>:
                 <p role="status" className="history-note">پاسخ فاقد شاهد معتبر است؛ محتوای آن نمایش داده نمی‌شود.</p>}
             </article>
-            {m.role==='user'&&liveMode&&(liveAnswer?<LiveAnswer result={liveAnswer}/>:
-              attempt?<LiveProgress attempt={attempt}/>:
+            {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
+              ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
+              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={()=>retryQuestion(m.text)}/>:
+              attempt?<LiveProgress attempt={attempt} onRetry={()=>retryQuestion(m.text)}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
@@ -723,7 +796,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
           <Fragment key={a.record.client_message_id}>
             {a.question&&<article className="history-user"><p className="history-message-text">{a.question}</p></article>}
-            {a.question&&<LiveProgress attempt={a}/>}
+            {a.question&&<LiveProgress attempt={a} onRetry={()=>retryQuestion(a.question!)}/>}
           </Fragment>)}
         {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
           className="history-answer product-attempt"
@@ -767,6 +840,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
           حساب کاربری و خروج امن
         </Link>
         </div>
+        {stopNotice&&<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>}
         <label htmlFor="product-question" className="sr-only">پرسش فارسی</label>
         <div className="composer">
           <textarea ref={composerInput} id="product-question" rows={2} data-testid="history-question"
@@ -780,10 +854,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
             }}
             onChange={e=>setDrafts(all=>({...all,[selected]:e.target.value}))}
             placeholder="سؤال خود را به فارسی بنویسید…"/>
+          {stoppable?<button type="button" className="secondary" data-testid="history-stop"
+            aria-label="توقف ارسال" onClick={()=>stopAttempt(stoppable)}>■ توقف</button>:
           <button type="submit" className="primary" data-testid="history-send"
             aria-describedby="product-runtime-capability"
             disabled={busy||!verifiedPage||!canSend||(liveMode&&Object.values(attempts).some(a=>
-              !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>ارسال پرسش</button>
+              !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>ارسال پرسش</button>}
         </div>
       </form>}
     </section>

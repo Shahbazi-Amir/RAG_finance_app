@@ -301,7 +301,17 @@ def session_messages(conversation_id: str, request: Request):
         document = json.loads(response.body)
         questions = [item["message_id"] for item in document["items"] if item["role"] == "user"]
         try:
-            answers = service.history(ctx["owner"], conversation_id, questions)
+            cancelled = ctx["conn"].execute("""SELECT r.user_message_id
+                FROM history_l1.send_receipts r JOIN history_l1.execution_attempts a
+                  ON a.owner_id=r.owner_id AND a.send_receipt_id=r.id
+                WHERE r.owner_id=%s AND r.resolved_conversation_id=%s
+                  AND r.user_message_id=ANY(%s) AND a.state='cancelled'""",
+                (ctx["owner"], conversation_id, questions)).fetchall()
+            stopped = {row["user_message_id"] for row in cancelled}
+            answers = service.history(ctx["owner"], conversation_id,
+                                      [message for message in questions if message not in stopped])
+            for message in stopped:
+                answers[message] = {"state":"CANCELLED","outcome":None,"claims":[]}
         except sqlite3.Error:
             answers = {}
         missing = [message for message in questions if message not in answers
@@ -958,6 +968,34 @@ def _run_arvan_send(request, raw_body, payload):
             service.release_slot(admitted_owner)
 
 
+@app.post("/v1/message-requests/cancel")
+async def session_cancel_message(request: Request):
+    async for part in request.stream():
+        if part:
+            return _err(422, "INVALID_REQUEST")
+
+    def cancel(ctx):
+        service = _arvan_service()
+        if service is None:
+            raise history.NotFound()
+        query = history._query(request, "message_request_status_query")
+        doc = history.read_status(ctx["conn"], ctx["owner"], query,
+                                  ctx["request_id"], ctx["trace_id"], session_transaction=True)
+        if not doc["attempt_id"]:
+            raise history.NotFound()
+        if doc["status"] != "cancelled":
+            mark_attempt(ctx["conn"], ctx["owner"], doc["attempt_id"], "cancelled")
+        return service, _invited_binding_from_status(ctx, doc), doc["message_id"]
+
+    try:
+        _, (service, binding, message_id) = await run_in_threadpool(
+            _signed_history, request, b"", b"/v1/message-requests/cancel", cancel)
+        service.cancel(binding)
+        return JSONResponse({"message_id": message_id}, headers={"Cache-Control": "no-store"})
+    except _HISTORY_ERRORS as exc:
+        return _history_error(exc)
+
+
 @app.get("/v1/message-requests/live-result")
 def session_arvan_live_result(request: Request):
     def read(ctx):
@@ -974,6 +1012,11 @@ def session_arvan_live_result(request: Request):
             raise history.NotFound()
         result = service.read(_invited_binding_from_status(ctx, doc), doc["message_id"],
                               terminal_code=doc["terminal_code"])
+        if doc["status"] == "attempt_pending" and result["state"] == "UNKNOWN":
+            # Between T2 committing and the dispatcher publishing its state,
+            # the result store may not have a row yet. Only durable terminal
+            # status can turn that lookup miss into a user-facing error.
+            result = {"state": "PENDING", "outcome": None, "claims": []}
         return JSONResponse({
             "kind": "arvan_staging_live_result",
             "contract_version": "staging.arvan_live_result.v1",

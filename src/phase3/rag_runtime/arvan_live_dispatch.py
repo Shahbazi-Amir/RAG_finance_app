@@ -171,6 +171,7 @@ class ArvanLiveDispatch:
         self.lock = Lock()
         self.results = {}
         self.completions = {}
+        self.cancelled = set()
         self.expiry = None
         self.closed = False
 
@@ -305,12 +306,25 @@ class ArvanLiveDispatch:
         finally:
             self._observe("timing", binding.attempt_id, stage, monotonic() - started)
 
+    def cancel(self, binding):
+        key = binding.digest()
+        with self.lock:
+            if key in self.attempt_ids:
+                self.cancelled.add(key)
+
+    def _is_cancelled(self, key):
+        with self.lock:
+            return key in self.cancelled
+
     def _submit(self, executor, target, key, binding, *args):
         queued = monotonic()
 
         def run():
             elapsed = monotonic() - queued
             self._observe("timing", binding.attempt_id, "queue_ms", elapsed)
+            if self._is_cancelled(key):
+                self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+                return
             if elapsed >= QUEUE_WAIT_SECONDS:
                 self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_TIMEOUT")
                 return
@@ -388,6 +402,9 @@ class ArvanLiveDispatch:
         return not turns and not is_follow_up(query)
 
     def _schedule_retrieval(self, key, binding, message_id, question, turns):
+        if self._is_cancelled(key):
+            self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+            return
         share = self._shared_query(question, turns)
         if self.cache:
             result = None
@@ -460,6 +477,9 @@ class ArvanLiveDispatch:
                   provider_request_context(binding.attempt_request_id, binding.attempt_trace_id)):
                 producer = (self.generate(source, binding.attempt_id, turns) if turns
                             else self.generate(source, binding.attempt_id))
+            if self._is_cancelled(key):
+                self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+                return
             result, review_reason = self._project(binding, producer)
             if self.store and result["state"] == "READY":
                 with self._measure(binding, "save_ms"):
@@ -513,6 +533,9 @@ class ArvanLiveDispatch:
             result = public_terminal_result(reason)
         with self.lock:
             completion = self.completions.pop(key, None)
+            if key in self.cancelled:
+                self.cancelled.remove(key)
+                completion = None
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:

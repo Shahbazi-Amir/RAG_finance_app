@@ -134,11 +134,12 @@ export function mergeUnique<T>(left:T[],right:T[],key:(value:T)=>string):T[]{
   const ids=new Set(left.map(key));
   return [...left,...right.filter(value=>{const id=key(value);if(ids.has(id))return false;ids.add(id);return true;})];
 }
-async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown):Promise<unknown>{
+async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signal?:AbortSignal):Promise<unknown>{
+  const timeout=AbortSignal.timeout(method==='GET'?8_000:240_000);
   let response:Response;
   try{
     response=await fetch('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
-      signal:AbortSignal.timeout(method==='GET'&&/^conversations(?:[/?]|$)/.test(path)?8_000:240_000),
+      signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:payload===undefined?undefined:{'Content-Type':'application/json'},
       body:payload===undefined?undefined:JSON.stringify(payload)});
   }catch{throw new HistoryFailure(0,'unknown');}
@@ -283,26 +284,40 @@ function acceptedReceipt(payload:unknown, original:SendRequest):{id:string;messa
      o.resolved_conversation_id!==original.requested_conversation_id)invalid();
   return {id:text(o.resolved_conversation_id),messageId:text(o.message_id)};
 }
-export async function sendMessage(original:SendRequest):Promise<{id:string;messageId:string}>{
-  return acceptedReceipt(await api('messages','POST',original),original);
+export async function sendMessage(original:SendRequest,signal?:AbortSignal):Promise<{id:string;messageId:string}>{
+  return acceptedReceipt(await api('messages','POST',original,signal),original);
 }
 /** Poll is a GET of the original opaque correlators; it must not need the
  * question or accept a newly created Send payload after refresh. */
 export type StatusCorrelation=Pick<SendRequest,
   'requested_conversation_id'|'client_message_id'|'idempotency_key'>;
+export async function cancelMessage(original:StatusCorrelation,csrf:string):Promise<string|null>{
+  const query=params({
+    requested_conversation_id:original.requested_conversation_id??'',
+    client_message_id:original.client_message_id,idempotency_key:original.idempotency_key
+  });
+  const response=await fetch('/api/history/message-requests/cancel?'+query,{
+    method:'POST',credentials:'same-origin',cache:'no-store',
+    headers:{'X-CSRF-Token':csrf},signal:AbortSignal.timeout(8_000),
+  });
+  if(response.status===404)return null;
+  if(!response.ok)throw new HistoryFailure(response.status,'unavailable');
+  const doc=await response.json();
+  return text(doc.message_id);
+}
 export type StagingLiveResult=Readonly<{
-  state:'PENDING'|'READY'|'UNKNOWN'|'REVIEW_REQUIRED';
+  state:'PENDING'|'READY'|'UNKNOWN'|'REVIEW_REQUIRED'|'CANCELLED';
   outcome:'ANSWER'|'NO_ANSWER'|'CONVERSATIONAL'|null;
   reply?:string;
   failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR';
   claims:ReadonlyArray<Readonly<{text:string;quote:string;chunk_id:string}>>;
 }>;
 export async function recoverLiveResult(original:StatusCorrelation,attemptId:string,
-  traceId:string|null):Promise<StagingLiveResult>{
+  traceId:string|null,signal?:AbortSignal):Promise<StagingLiveResult>{
   const value=await api('message-requests/live-result?'+params({
     requested_conversation_id:original.requested_conversation_id??'',
     client_message_id:original.client_message_id,idempotency_key:original.idempotency_key
-  }));
+  }),'GET',undefined,signal);
   if(!value||typeof value!=='object')return invalid();
   const o=value as Record<string,unknown>;
   if(o.kind!=='arvan_staging_live_result'||o.contract_version!=='staging.arvan_live_result.v1'||
@@ -330,7 +345,7 @@ function liveResult(value:unknown):StagingLiveResult{
       return {text:bounded('text',2000),quote:bounded('quote',2000),chunk_id:bounded('chunk_id',256)};
     })};
   }
-  if((state!=='PENDING'&&state!=='UNKNOWN'&&state!=='REVIEW_REQUIRED')||
+  if((state!=='PENDING'&&state!=='UNKNOWN'&&state!=='REVIEW_REQUIRED'&&state!=='CANCELLED')||
      outcome!==null||claims.length!==0)return invalid();
   if(o.failure!==undefined){
     if(state!=='UNKNOWN'||(o.failure!=='TIMEOUT'&&o.failure!=='PROVIDER_UNAVAILABLE'&&
@@ -339,7 +354,7 @@ function liveResult(value:unknown):StagingLiveResult{
   }
   return {state,outcome,claims:[]};
 }
-export async function recoverStatus(original:StatusCorrelation):Promise<{
+export async function recoverStatus(original:StatusCorrelation,signal?:AbortSignal):Promise<{
   status:HistoryStatus;id:string|null;messageId:string|null;answer:Answer|null;
   attemptId:string|null;attemptRequestId:string|null;attemptTraceId:string|null
 }>{
@@ -347,7 +362,7 @@ export async function recoverStatus(original:StatusCorrelation):Promise<{
   try{response=await api('message-requests/status?'+params({
     requested_conversation_id:original.requested_conversation_id??'',
     client_message_id:original.client_message_id,idempotency_key:original.idempotency_key
-  }));}catch(e){
+  }),'GET',undefined,signal);}catch(e){
     if(e instanceof HistoryFailure&&e.status===404)return {status:'not_found',id:null,messageId:null,answer:null,
       attemptId:null,attemptRequestId:null,attemptTraceId:null};
     throw e;

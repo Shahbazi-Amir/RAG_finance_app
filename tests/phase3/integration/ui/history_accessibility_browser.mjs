@@ -20,6 +20,7 @@ const browser = await playwright[engine].launch({
 const context = await browser.newContext({viewport: {width: 1280, height: 800}});
 let availability = 'ready';
 let writes = 0;
+  let finishSend;
 try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -32,7 +33,8 @@ try {
     const path = new URL(req.url()).pathname;
     if (req.method() !== 'GET') {
       writes++;
-      await route.fulfill({status: 503});
+      if(path.endsWith('/messages'))await new Promise(resolve=>{finishSend=resolve;});
+      await route.fulfill({status:503}).catch(()=>undefined);
     } else if(path.endsWith('/daily-quota')){
       await route.fulfill({json:{limit:100,remaining:99}});
     } else if(path.includes('/message-requests/')){
@@ -132,7 +134,14 @@ try {
   assert.equal(writes, 0);
   await composer.fill('پرسش آزمایشی');
   await send.click();
+  const stop=page.getByTestId('history-stop');
+  await stop.waitFor();
+  await page.waitForFunction(()=>document.querySelector('.live-waiting')!==null);
+  await stop.click();
+  await page.getByText('ارسال توسط شما متوقف شد.',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.activeElement?.id==='product-question');
+  finishSend?.();
+  assert.equal(await stop.count(),0);
   assert.equal(writes, 1);
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
