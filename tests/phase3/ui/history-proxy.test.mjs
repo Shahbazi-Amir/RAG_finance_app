@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boundedJsonBody,HISTORY_MAX_JSON_BYTES} from '../../../apps/web/src/history/bounded-body.ts';
+import {boundedJsonBody,hasEmptyBody,HISTORY_MAX_JSON_BYTES} from '../../../apps/web/src/history/bounded-body.ts';
 import {forwardHistoryProxy} from '../../../apps/web/src/history/proxy.ts';
 
 const encoder=new TextEncoder();
@@ -151,4 +151,12 @@ test('normal deployment remains closed before body read and upstream call',async
     if(oldTarget===undefined)delete process.env.HISTORY_UPSTREAM_ORIGIN;
     else process.env.HISTORY_UPSTREAM_ORIGIN=oldTarget;
   }
+});
+
+test('empty signed mutations accept a real zero-byte stream and reject all nonempty bodies',async()=>{
+  assert.equal(await hasEmptyBody(new Request('https://example.test',{method:'POST'})),true);
+  assert.equal(await hasEmptyBody(streamRequest([],{length:0}).request),true);
+  assert.equal(await hasEmptyBody(streamRequest([''],{}).request),true);
+  assert.equal(await hasEmptyBody(streamRequest(['{}'],{length:0}).request),false);
+  assert.equal(await hasEmptyBody(streamRequest(['{}'],{length:2}).request),false);
 });

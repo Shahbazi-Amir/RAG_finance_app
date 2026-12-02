@@ -3,7 +3,7 @@
  * Node regression tests; no test-only implementation of the forwarding path.
  * The core limits application-collected bytes, not upstream Node/proxy buffers.
  */
-import { boundedJsonBody } from './bounded-body.ts';
+import { boundedJsonBody,hasEmptyBody } from './bounded-body.ts';
 import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
 import {productRequest} from '../auth/server/product-session.ts';
@@ -71,9 +71,10 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY'))
       return Response.json({error:'LIVE_RUNNER_NOT_APPROVED'},
         {status:503,headers:noStore});
-    if(cancelling&&(!handle||request.body!==null||
+    if(cancelling&&(!handle||
        !mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle))))
       return new Response(null,{status:403,headers:noStore});
+    if(cancelling&&!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     let signedQuery='',rawBody='';
     if(listed||thread){
       if([...query.keys()].some(k=>!['limit','cursor'].includes(k)||
@@ -101,7 +102,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     }else if(deleting){
       if(query.size!==0||!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
         return new Response(null,{status:403,headers:noStore});
-      if(request.body!==null)return new Response(null,{status:422,headers:noStore});
+      if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     }else if(quota){
       if(query.size!==0)return new Response(null,{status:422,headers:noStore});
     }else{

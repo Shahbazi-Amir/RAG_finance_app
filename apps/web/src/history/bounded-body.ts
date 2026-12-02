@@ -44,3 +44,22 @@ export async function boundedJsonBody(request:Request,maxBytes=HISTORY_MAX_JSON_
   for(const part of chunks){bytes.set(part,offset);offset+=part.byteLength;}
   return {ok:true,bytes};
 }
+
+/** A Next request may expose a readable stream even when the POST has no bytes. */
+export async function hasEmptyBody(request:Request):Promise<boolean>{
+  const declared=request.headers.get('content-length');
+  if(declared!==null&&declared!=='0')return false;
+  if(!request.body)return true;
+  const reader=request.body.getReader();
+  try{
+    while(true){
+      const {done,value}=await reader.read();
+      if(done)return true;
+      if(value.byteLength){
+        void reader.cancel().catch(()=>undefined);
+        return false;
+      }
+    }
+  }catch{return false;}
+  finally{reader.releaseLock();}
+}

@@ -8,7 +8,7 @@ import {createServer as httpsServer} from 'node:https';
 import {once} from 'node:events';
 import {fileURLToPath} from 'node:url';
 import {activate, getActive, writePending} from '../../../../apps/web/src/auth/server/initial-store.ts';
-import {freshCookie, INIT, SESSION} from '../../../../apps/web/src/auth/server/initial-browser.ts';
+import {csrf, freshCookie, INIT, SESSION} from '../../../../apps/web/src/auth/server/initial-browser.ts';
 
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const root = new URL('../../../../', import.meta.url);
@@ -43,6 +43,15 @@ try {
     if (req.method==='GET'&&/^\/v1\/conversations\?limit=(?:2|20)$/.test(req.url)) {
       res.setHeader('Content-Type','application/json');
       res.end(JSON.stringify({...listFixture,page:{...listFixture.page,limit:Number(req.url.split("=")[1])}}));
+      return;
+    }
+    if (req.method==='POST'&&req.url==='/v1/conversations/thread-fixture/soft-delete') {
+      let size=0;
+      for await (const chunk of req) size+=chunk.length;
+      assert.equal(size,0);
+      assert.match(req.headers.authorization,/^Bearer /);
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({deleted_at:'2026-01-01T00:00:00Z'}));
       return;
     }
     if (req.method !== 'POST' || req.url !== '/internal/auth/session/v1/revoke-one') {
@@ -128,6 +137,11 @@ try {
     const submit = page.getByTestId('sidebar-logout');
     await submit.waitFor();
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
+    const deleted = await page.evaluate(async (token) =>
+      (await fetch('/api/history/conversations/thread-fixture/soft-delete',{
+        method:'POST',credentials:'same-origin',headers:{'X-CSRF-Token':token},
+      })).status,csrf(handle));
+    assert.equal(deleted,200,'real Next transport forwards a zero-byte mutation');
     const blocked = await page.evaluate(async () => (await fetch('/api/auth/logout', {
       method:'POST', credentials:'same-origin', body:new URLSearchParams({csrf:'invalid'}),
     })).status);
