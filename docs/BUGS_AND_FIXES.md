@@ -130,9 +130,10 @@ The hotfix rollout at `d404eee9c6fdb1c77130a469fe015cb786308a4d` exposed a UUID 
 
 ### SPEC-V02-6A-HOTFIX-2
 
-| ID | Correction | Status |
-| --- | --- | --- |
-| BUG-25 | Support Keycloak's live 24-character session identifier and legacy UUIDs through application validation and additive migration 014. | Review |
-| BUG-24 | Reserve a physical right-side error-indicator gutter on the LTR login inputs. | Review |
+| ID | Correction and live witness | Status | Release commit |
+| --- | --- | --- | --- |
+| BUG-23 | In-chat confirmation, cancellation and Escape preserved the current chat. Confirm issued the protected POST and returned directly to the login form. | FIXED | `f83724d0bf2b9fbcef487100d9c241aa79a70027` |
+| BUG-24 | Chrome and Firefox confirmed the login error marker in its right gutter, both autocomplete attributes, Remember Me and the recovery help disclosure. | FIXED | `f83724d0bf2b9fbcef487100d9c241aa79a70027` |
+| BUG-25 | Migration 014 and strict text validation support the exact 24-character Keycloak IDs and UUIDs. The modal proved 2/2 bindings, single revocation and logout from all devices. | FIXED | `f83724d0bf2b9fbcef487100d9c241aa79a70027` |
 
 [Hotfix 2 evidence](reports/SPEC-V02-6A-HOTFIX-2-REPORT.md)
