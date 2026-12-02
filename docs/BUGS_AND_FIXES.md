@@ -125,3 +125,5 @@ The 6A release ran at `b863e6bbd2401261aa71d9137bd5744e2907d33e`. Live evidence 
 | BUG-25 | Require a valid IdP session identifier for new sessions. Add confirmed logout across devices. | Review |
 
 [Hotfix evidence and open checks](reports/SPEC-V02-6A-HOTFIX-REPORT.md)
+
+The hotfix rollout at `d404eee9c6fdb1c77130a469fe015cb786308a4d` exposed a UUID assumption in BUG-25. The live Keycloak session ID is an opaque 24-character value. The new login guard rejected it, and rollout recovery returned to the prior executable. BUG-23 and BUG-25 remain open for live acceptance. Live Chrome and Firefox confirmed the BUG-24 help disclosure and autocomplete, while the error icon still needs a rendering fix. [Rollout and diagnosis](reports/SPEC-V02-6A-HOTFIX-REPORT.md)
