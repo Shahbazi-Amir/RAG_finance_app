@@ -127,3 +127,12 @@ The 6A release ran at `b863e6bbd2401261aa71d9137bd5744e2907d33e`. Live evidence 
 [Hotfix evidence and open checks](reports/SPEC-V02-6A-HOTFIX-REPORT.md)
 
 The hotfix rollout at `d404eee9c6fdb1c77130a469fe015cb786308a4d` exposed a UUID assumption in BUG-25. The live Keycloak session ID is an opaque 24-character value. The new login guard rejected it, and rollout recovery returned to the prior executable. BUG-23 and BUG-25 remain open for live acceptance. Live Chrome and Firefox confirmed the BUG-24 help disclosure and autocomplete, while the error icon still needs a rendering fix. [Rollout and diagnosis](reports/SPEC-V02-6A-HOTFIX-REPORT.md)
+
+### SPEC-V02-6A-HOTFIX-2
+
+| ID | Correction | Status |
+| --- | --- | --- |
+| BUG-25 | Support Keycloak's live 24-character session identifier and legacy UUIDs through application validation and additive migration 014. | Review |
+| BUG-24 | Reserve a physical right-side error-indicator gutter on the LTR login inputs. | Review |
+
+[Hotfix 2 evidence](reports/SPEC-V02-6A-HOTFIX-2-REPORT.md)

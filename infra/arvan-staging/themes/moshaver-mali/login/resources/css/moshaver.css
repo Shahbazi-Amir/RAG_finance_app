@@ -206,12 +206,6 @@ input#password:focus {
   display: none !important;
 }
 
-/* These inputs keep their physical left-to-right editing direction in both locales. */
-input:is(#username, #password)[aria-invalid="true"] {
-  padding-right: 36px !important;
-  background: #fffafa url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Ccircle cx='8' cy='8' r='8' fill='%23991b1b'/%3E%3Cpath d='M8 4v5m0 2v1' stroke='white' stroke-width='2'/%3E%3C/svg%3E") right 12px center / 16px 16px no-repeat !important;
-}
-
 .password-recovery-help {
   margin-block-start: 1rem;
   color: #334155;

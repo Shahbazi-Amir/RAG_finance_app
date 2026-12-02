@@ -26,3 +26,16 @@ class DeviceRevocationTests(unittest.TestCase):
             self.assertFalse(revoke_keycloak_sessions(("fixture", "b" * 24),
                                                       ["00000000-0000-4000-8000-000000000001"]))
             client.delete.assert_not_called()
+
+    def test_opaque_ids_remain_case_sensitive_and_path_safe(self):
+        session = "Keycloak_26-opaque-ID_01"
+        with patch("src.phase3.auth.keycloak_device_revocation.httpx.Client") as factory:
+            client = factory.return_value.__enter__.return_value
+            client.post.return_value = httpx.Response(200, json={"access_token": "a" * 24})
+            client.delete.return_value = httpx.Response(204)
+            self.assertTrue(revoke_keycloak_sessions(("fixture", "b" * 24), [session]))
+            self.assertTrue(client.delete.call_args.args[0].endswith("/sessions/" + session))
+            for invalid in ("", "abcdefgh/ijk", "abcdefgh..ij", "abcdefgh?ij",
+                            "abcdefgh#ij", "abcdefgh ij", "abcdefgh\n", None):
+                self.assertFalse(revoke_keycloak_sessions(("fixture", "b" * 24), [invalid]))
+            self.assertEqual(client.delete.call_count, 1)

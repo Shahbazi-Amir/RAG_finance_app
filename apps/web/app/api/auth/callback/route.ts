@@ -86,12 +86,15 @@ export async function GET(request:Request):Promise<Response>{
         /Mobile|iPhone|Android/i.test(ua)?'mobile':ua?'desktop':'unknown';
       const ip=request.headers.get('x-forwarded-for')??'';
       const idp=complete.data.idp_session_id;
-      const registered=typeof idp==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(idp)&&pending.idTokenHint
+      const registered=typeof idp==='string'&&/^[A-Za-z0-9_~-]{8,128}(?![\s\S])/.test(idp)&&pending.idTokenHint
         ?await productRequest('session-device-action',pending,'','',JSON.stringify({
         action:'register',ip:isIP(ip)?ip:null,device,browser,
         idp,
       })).catch(()=>null):null;
-      if(registered?.status!==200){
+      let confirmed=false;
+      try{confirmed=registered?.status===200&&JSON.parse(registered.body)?.registered===true;}
+      catch{/* An invalid receipt leaves the browser unauthenticated. */}
+      if(!confirmed){
         await revokeAlias(alias);
         await productRequest('revoke',pending,'',crypto.randomUUID()).catch(()=>null);
         return invalid();

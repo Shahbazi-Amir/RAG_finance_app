@@ -65,6 +65,7 @@ from src.phase3.auth.private_http_no_store import PrivateHttpNoStore
 from src.phase3.auth.transactional_admission import (
     AdmissionSerializationUnavailable, DeviceSessionRejected, protected_transaction,
 )
+from src.phase3.auth.idp_session_id import valid_idp_session_id
 from src.phase3.auth.keycloak_device_revocation import (
     device_revocation_credential, revoke_keycloak_sessions,
 )
@@ -1094,7 +1095,7 @@ _DEVICE_TARGET = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}")
 
 def _session_devices(ctx, action, *, target=None, ip=None, device=None, browser=None, idp=None, idp_available=False):
     row = ctx["conn"].execute("""SELECT auth_l1.manage_session_devices(
-      %s,%s,%s,%s,%s,%s::uuid,%s::inet,%s,%s,%s::uuid,%s) AS result""", (
+      %s,%s,%s,%s,%s,%s::uuid,%s::inet,%s,%s,%s::text,%s) AS result""", (
         ctx["owner"], ctx["session_ref_sha256"], ctx["session_epoch"],
         ctx["session_generation"], action, target, ip, device, browser, idp, idp_available,
     )).fetchone()
@@ -1134,7 +1135,7 @@ async def session_devices_mutate(request: Request):
             fields["ip"] = str(ipaddress.ip_address(doc["ip"])) if doc["ip"] is not None else None
             if (doc["device"] not in ("desktop", "mobile", "tablet", "unknown")
                     or doc["browser"] not in ("Chrome", "Firefox", "Safari", "Edge", "unknown")
-                    or (doc["idp"] is not None and not _DEVICE_TARGET.fullmatch(doc["idp"]))):
+                    or (doc["idp"] is not None and not valid_idp_session_id(doc["idp"]))):
                 raise ValueError()
             fields.update(device=doc["device"], browser=doc["browser"], idp=doc["idp"])
         elif action == "revoke" and set(doc) == {"action", "target"} and _DEVICE_TARGET.fullmatch(doc["target"]):
@@ -1151,6 +1152,9 @@ async def session_devices_mutate(request: Request):
         )
         if result.get("idp_unavailable"):
             return _err(503, "IDP_REVOCATION_UNAVAILABLE")
+        if result.get("legacy_unbound"):
+            logging.getLogger(__name__).info("product_session_revoked_without_idp_binding count=%d",
+                                             result["legacy_unbound"])
         # This runs after COMMIT. Never expose the IdP session identifier.
         idp_sessions = result.get("idp_sessions", ())
         if idp_sessions:
@@ -1159,7 +1163,7 @@ async def session_devices_mutate(request: Request):
             def acknowledge_idp():
                 with _conn("history") as conn, conn.transaction():
                     conn.execute("""SELECT auth_l1.complete_session_device_revocation(
-                       %s,%s,%s,%s,%s::uuid[])""", (
+                       %s,%s,%s,%s,%s::text[])""", (
                         proof.owner_id, session_ref_digest(proof.session_ref), proof.epoch,
                         proof.generation, idp_sessions,
                     ))

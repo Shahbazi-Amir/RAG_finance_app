@@ -24,6 +24,8 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.rsa import RSAPublicKey
 import httpx
 import jwt
+
+from src.phase3.auth.idp_session_id import valid_idp_session_id
 import psycopg
 from psycopg.rows import dict_row
 
@@ -470,8 +472,7 @@ class BootstrapOIDC:
             # Use only the validated ID token and its TLS-protected token reply.
             # The browser callback's session_state is not an authoritative binding.
             sid = claims.get("sid") or token_response.get("session_state")
-            if not isinstance(sid, str) or not re.fullmatch(
-                    r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", sid):
+            if not valid_idp_session_id(sid):
                 raise BootstrapDenied(409)
         return claims["iss"], claims["sub"], keys, sid, id_token
 

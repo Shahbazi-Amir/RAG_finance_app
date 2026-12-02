@@ -127,6 +127,10 @@ jobs:
           pg -d rollback_ci -f - < tests/phase3/api/device_session_policy_012.sql
           apply_migration rollback_ci infra/postgres/migrations/013_active_session_management.up.sql 013
           pg -d rollback_ci -f - < tests/phase3/api/active_session_management_013.sql
+          apply_migration rollback_ci infra/postgres/migrations/014_opaque_idp_session_id.up.sql 014
+          pg -d rollback_ci -f - < tests/phase3/api/opaque_idp_session_id_014.sql
+          apply_migration rollback_ci infra/postgres/migrations/014_opaque_idp_session_id.down.sql 014
+          pg -d rollback_ci -f - < tests/phase3/api/active_session_management_013.sql
           apply_migration rollback_ci infra/postgres/migrations/013_active_session_management.down.sql 013
           apply_migration rollback_ci infra/postgres/migrations/012_device_session_policy.down.sql 012
           test "$(pg -d rollback_ci -Atq -c "SELECT count(*) FROM information_schema.columns WHERE table_schema='auth_l1' AND table_name='sessions' AND column_name='sliding_policy'")" = 0
@@ -184,6 +188,12 @@ jobs:
           test "$(pg -d restore_ci -Atqc "SELECT to_regclass('history_l1.external_dispatch_claims') IS NOT NULL")" = t
           pg -d restore_ci -f - < tests/phase3/api/device_session_policy_012.sql
           pg -d restore_ci -f - < tests/phase3/api/active_session_management_013.sql
+          for db in history_ci restore_ci; do
+            apply_migration "$db" infra/postgres/migrations/014_opaque_idp_session_id.up.sql 014
+            pg -d "$db" -f - < tests/phase3/api/opaque_idp_session_id_014.sql
+          done
+          echo 'PG16_POPULATED_AND_RESTORED_014_PASS'
+
           docker exec "$PG_CONTAINER" rm -- /tmp/spec-p309.dump
           printf '%s\n' 'PG16_MIGRATION_001_011_ROLLBACK_001_010_RLS_RESTORE_PASS'
 
@@ -242,8 +252,12 @@ jobs:
             dbpsql -f - < "$policy_test"
             dbpsql -c 'SET ROLE auth_migrator' -f - < "$SOURCE_REPO/infra/postgres/migrations/013_active_session_management.up.sql"
             dbpsql -f - < "$SOURCE_REPO/tests/phase3/api/active_session_management_013.sql"
+            dbpsql -c 'SET ROLE auth_migrator' -f - < "$SOURCE_REPO/infra/postgres/migrations/014_opaque_idp_session_id.up.sql"
+            dbpsql -f - < "$SOURCE_REPO/tests/phase3/api/opaque_idp_session_id_014.sql"
+
           done
           echo 'PG17_POPULATED_AND_RESTORED_012_PASS'
+          echo 'PG17_POPULATED_AND_RESTORED_014_PASS'
       - uses: actions/upload-artifact@v4
         with:
           name: f3-completion-sanitized-db-receipt
