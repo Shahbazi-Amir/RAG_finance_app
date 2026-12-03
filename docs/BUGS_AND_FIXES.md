@@ -194,3 +194,5 @@ The annotated stable baseline `v0.2.9-arvan-100users-stable` points to `acf13500
 | BUG-51 | Verified account identity in the footer and a multi-section account settings dialog. | FIXED · live Chrome |
 
 [Deployment and browser evidence](reports/SPEC-V02-8-ROUTER-TONE-RETRY-SETTINGS-REPORT.md). The expanded scope router bypassed retrieval for the presidential query. The expanded routing behavior is verified. The under-3-second browser latency target remains open (3.85–4.04 s). A fresh contextual financial answer retained citations and rendered in 46.39 s. BUG-21 remains open for historical attribution.
+
+The SPEC-V02-8 Polish account navigation and local classification changes passed hosted code CI. The production rollout stopped at the read-only cache preflight, which observed 66 rows. The new production latency and browser witnesses remain pending. [Polish evidence](reports/SPEC-V02-8-ROUTER-TONE-RETRY-SETTINGS-REPORT.md#polish-follow-up)

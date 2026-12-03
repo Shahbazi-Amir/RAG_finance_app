@@ -29,3 +29,13 @@ A fresh contextual follow-up rendered a second cited answer in 46.39 s through t
 The logout menu sent a protected POST, returned HTTP 303 and reached the Keycloak login form (HTTP 200). Direct GET returned 405. Temporary account deletion returned 204 and subsequent lookup 404. Verification showed zero scoped Product records, SQLite answer, quota and telemetry rows, and remaining aliases. The SQLite response cache retained the exact pre-test set of 64 keys, including all 63 historical keys.
 
 The first browser harness attempt timed out at Keycloak setup. Early runs also exposed two harness issues: clicking the account button before hydration or with a synthetic click, and counting only the unparameterized Send URL. The final run used real mouse events after History was ready and counted Retry's signed query URL. The final run verified the functional scenarios independently of the latency threshold. Supervisor acceptance remains separate.
+
+## Polish follow-up
+
+The follow-up started from `1014ef18b45e59585602106758ea254136e52362`. Code commit `5f17c4d66fde789af702a403e7b4af9d1285d2a9` passed [CI #47076099747](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/47076099747) 7/7. Both image scans had 0 Critical and 0 High. Local Web typecheck, lint, build and 159 Node tests passed with `TMPDIR=/tmp` for the Node fixture. Seventeen targeted Python tests passed.
+
+The footer uses the account label, verified username and initial. Plan, profile and personalization have separate dialogs. Settings contains sessions, usage and archive. Support has its own route with help, contact status and a downloadable problem report. A support phone number and ticket intake destination have yet to be supplied.
+
+The waiting label now says «در حال بررسی پرسش...». The exact presidential question matches the local scope rule before any retrieval scheduling or remote classifier call. Targeted coverage exercises it both with and without supplied turns, while the separate remote-router test still covers the fall-back path.
+
+The first Polish deployment preflight observed 66 SQLite rows and stopped before copying release files. A read-only count identified 64 rows dated before the previous rollout, including the 63 historical rows, and two later rows. They were left intact. Deployment and production browser evidence require the supervisor's decision on the expanded cache set.
