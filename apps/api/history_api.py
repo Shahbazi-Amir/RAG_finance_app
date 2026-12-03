@@ -116,7 +116,7 @@ def _exception_code(exc):
     return 503, "TEMPORARILY_UNAVAILABLE", "technical"
 
 
-async def _read_body(request: Request, kind: str, *, include_raw: bool = False):
+async def _read_body(request: Request, kind: str | None, *, include_raw: bool = False):
     length = request.headers.get("content-length")
     if length and (not length.isdecimal() or int(length) > MAX_JSON_BYTES):
         raise ApiFailure(413, "REQUEST_TOO_LARGE", "validation")
@@ -151,7 +151,8 @@ async def _read_body(request: Request, kind: str, *, include_raw: bool = False):
         body = json.loads(raw, object_pairs_hook=no_duplicate_keys)
         if not isinstance(body, dict):
             raise ValueError("JSON object required")
-        check_wire(body, kind)  # exact shared product.v1, never a copied DTO
+        if kind is not None:
+            check_wire(body, kind)
         if kind == "send_message_request" and len(body["question"].encode("utf-8")) > MAX_QUESTION_BYTES:
             raise ApiFailure(413, "REQUEST_TOO_LARGE", "validation")
     except (UnicodeError, json.JSONDecodeError, ValueError, ValidationError, KeyError):
@@ -159,10 +160,12 @@ async def _read_body(request: Request, kind: str, *, include_raw: bool = False):
     return (body, raw) if include_raw else body
 
 
-def _query(request: Request, kind: str, **values):
+def _query(request: Request, kind: str, *, sidebar=False, **values):
     raw = request.query_params
     allowed = {"limit", "cursor"} if kind.endswith("list_request") or kind == "conversation_messages_request" else {
         "requested_conversation_id", "client_message_id", "idempotency_key"}
+    if sidebar:
+        allowed.add("view")
     if any(key not in allowed or len(raw.getlist(key)) != 1 for key in raw.keys()):
         raise ApiFailure(422, "INVALID_REQUEST", "validation")
     if "limit" in allowed:
@@ -258,6 +261,40 @@ def _cursor_decode(raw, ctx, resource, conversation_id, limit):
     except ApiFailure:
         raise
     except (ValueError, KeyError, TypeError, OverflowError, UnicodeError):
+        raise ApiFailure(422, "INVALID_CURSOR", "validation") from None
+
+
+def _sidebar_cursor(ctx, view, limit, *, raw=None, anchor=None, last=None):
+    secret, ttl = _cursor_config()
+    owner = hashlib.sha256(ctx["owner"].encode()).hexdigest()
+    if raw is None:
+        pin, created, ident = last
+        body = json.dumps([
+            2, owner, view, limit, int(time.time()) + ttl, anchor.isoformat(),
+            pin.isoformat() if pin else None, created.isoformat(), ident,
+        ], separators=(",", ":"), ensure_ascii=False).encode()
+        token = base64.urlsafe_b64encode(body + hmac.digest(secret, body, "sha256")).decode().rstrip("=")
+        if len(token) > 512:
+            raise IntegrityAnomaly("SIDEBAR_CURSOR_SIZE")
+        return token
+    try:
+        if not CURSOR_PATTERN.fullmatch(raw):
+            raise ValueError()
+        decoded = base64.b64decode(raw + "=" * (-len(raw) % 4), altchars=b"-_", validate=True)
+        body, signature = decoded[:-32], decoded[-32:]
+        if not hmac.compare_digest(signature, hmac.digest(secret, body, "sha256")):
+            raise ValueError()
+        version, subject, scope, size, expiry, snapshot, pin, created, ident = json.loads(body)
+        if subject != owner:
+            raise ApiFailure(404, "NOT_FOUND", "authorization")
+        if (version, scope, size) != (2, view, limit):
+            raise ValueError()
+        if expiry <= time.time():
+            raise ApiFailure(422, "CURSOR_EXPIRED", "validation")
+        start = datetime.fromisoformat(snapshot)
+        rank = datetime.fromisoformat(pin) if pin else datetime(1,1,1,tzinfo=timezone.utc)
+        return start, (rank, datetime.fromisoformat(created), ident)
+    except (ValueError, TypeError, OverflowError, UnicodeError):
         raise ApiFailure(422, "INVALID_CURSOR", "validation") from None
 
 
@@ -393,6 +430,24 @@ async def send(request: Request, ctx=Depends(_session)):
 @app.get("/v1/conversations",
          openapi_extra=_output_doc("conversation_page"))
 def conversations(request: Request, ctx=Depends(_session)):
+    view = request.query_params.get("view") if ctx.get("signed_sidebar") else None
+    if view is not None:
+        if view not in ("active", "archived"):
+            raise ApiFailure(422, "INVALID_REQUEST", "validation")
+        query = _query(request, "conversation_list_request", sidebar=True)
+        limit = query["limit"]
+        if query["cursor"]:
+            anchor, last = _sidebar_cursor(ctx, view, limit, raw=query["cursor"])
+        else:
+            anchor = ctx["conn"].execute("SELECT clock_timestamp() AS ts").fetchone()["ts"]
+            last = None
+        page = list_conversations(ctx["conn"], ctx["owner"], limit=limit, anchor=anchor,
+                                  last=last, sidebar=view, derive_title=ctx.get("derive_title", False))
+        token = _sidebar_cursor(ctx, view, limit, anchor=anchor, last=page["last"]) if page["has_more"] else None
+        result = dict(kind="conversation_page", contract_version=API_VERSION, scope_user_id=ctx["owner"],
+                      items=page["items"], page=dict(limit=limit, has_more=page["has_more"], next_cursor=token))
+        VALIDATOR.validate(result)
+        return JSONResponse({**result, "sidebar":page["sidebar"]})
     query = _query(request, "conversation_list_request")
     limit = query["limit"]
     anchor, last = (_cursor_decode(query["cursor"], ctx, "conversations", None, limit)
@@ -401,7 +456,8 @@ def conversations(request: Request, ctx=Depends(_session)):
         anchor = _initial_anchor(ctx["conn"], ctx["owner"], "conversations", None)
     response = list_conversations(ctx["conn"], ctx["owner"], limit=limit,
                                   anchor=anchor, last=last,
-                                  derive_title=ctx.get("derive_title", False))
+                                  derive_title=ctx.get("derive_title", False),
+                                  exclude_archived=ctx.get("signed_sidebar", False))
     return _page("conversation_page", ctx, response, limit, anchor, "conversations")
 
 

@@ -77,6 +77,21 @@ def soft_delete_conversation(conn, owner, conversation_id):
     return result["deleted_at"].isoformat()
 
 
+def update_conversation_sidebar(conn, owner, conversation_id, action, value):
+    scoped(conn, owner)
+    if action == "rename":
+        assignment = "title=%s"
+    else:
+        column = {"pin": "pinned_at", "archive": "archived_at"}[action]
+        assignment = f"{column}=CASE WHEN %s THEN COALESCE({column}, clock_timestamp()) ELSE NULL END"
+    row = conn.execute(f"""UPDATE history_l1.conversations
+        SET {assignment}, updated_at=clock_timestamp()
+        WHERE owner_id=%s AND id=%s AND state='active' AND deleted_at IS NULL
+        RETURNING id""", (value, owner, conversation_id)).fetchone()
+    if row is None:
+        raise NotFound("NOT_FOUND")
+
+
 def create_conversation(conn, owner, request, request_id, trace_id, *, rollback=False):
     check_wire(request,"create_conversation_request")
     fp = fingerprint(request, ("client_conversation_id","title"))
@@ -311,21 +326,35 @@ def terminal_codes_by_message(conn, owner, conversation, messages):
           AND left(a.error_code,5)='LIVE_'""", (owner, conversation, messages)).fetchall()
     return {row["user_message_id"]: row["error_code"] for row in rows}
 
-def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_title=False):
+def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_title=False,
+                       sidebar=None, exclude_archived=False):
     if not 1<=limit<=100:
         raise ValueError("limit")
     with conn.transaction():
         scoped(conn,owner)
-        q="""SELECT * FROM history_l1.conversations
+        q="""SELECT * FROM history_l1.conversations AS conversation
              WHERE owner_id=%s AND state='active'"""
         params=[owner]
-        if anchor is not None:
+        if exclude_archived:
+            # Legacy signed callers keep their original sort and document.
+            # A pre-016 deployment has no archive metadata in the row.
+            q+=" AND to_jsonb(conversation)->>'archived_at' IS NULL"
+        pinned = "COALESCE(pinned_at,TIMESTAMPTZ '0001-01-01 00:00:00+00')"
+        if sidebar is not None:
+            q+=" AND deleted_at IS NULL AND (archived_at IS NOT NULL)=%s AND created_at<=%s"
+            params.extend((sidebar == "archived",anchor))
+            if last is not None:
+                q+=f""" AND ({pinned},created_at,id COLLATE "C")<(%s,%s,%s)"""
+                params+=list(last)
+            q+=f""" ORDER BY {pinned} DESC,created_at DESC,id COLLATE "C" DESC LIMIT %s"""
+        elif anchor is not None:
             q+=" AND (created_at,id) <= (%s,%s)"
             params+=list(anchor)
-        if last is not None:
+        if sidebar is None and last is not None:
             q+=" AND (created_at,id) < (%s,%s)"
             params+=list(last)
-        q+=" ORDER BY created_at DESC,id DESC LIMIT %s"
+        if sidebar is None:
+            q+=" ORDER BY created_at DESC,id DESC LIMIT %s"
         params.append(limit+1)
         rows=conn.execute(q,params).fetchall()
         items=rows[:limit]
@@ -340,8 +369,16 @@ def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_titl
             for item in documents:
                 if not item["title"] and (title := first_question.get(item["conversation_id"])):
                     item["title"] = title if len(title) <= 42 else title[:41].rstrip() + "…"
-        return {"items":documents,"has_more":len(rows)>limit,
-                "last":(items[-1]["created_at"],items[-1]["id"]) if items else None}
+        result = {"items":documents,"has_more":len(rows)>limit,
+                  "last":(items[-1]["created_at"],items[-1]["id"]) if items else None}
+        if sidebar is not None:
+            result["sidebar"] = {
+                row["id"]: {"pinned_at":row["pinned_at"].isoformat() if row["pinned_at"] else None}
+                for row in items
+            }
+            if items:
+                result["last"] = (items[-1]["pinned_at"], *result["last"])
+        return result
 
 def list_messages(conn,owner,conversation_id,limit=20,anchor=None,last=None, *, session_transaction=False):
     if not 1<=limit<=100:

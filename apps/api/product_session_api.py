@@ -73,6 +73,7 @@ from src.phase3.storage.postgres import auth_session
 # Use the same repository module as History, including its exception classes.
 from repository import (
     finalize_t3, mark_attempt, soft_delete_conversation, start_t2, terminal_codes_by_message,
+    update_conversation_sidebar,
 )
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
 
@@ -296,7 +297,7 @@ def _signed_read(request, path, action, *, coherent_read=False):
 def session_conversations(request: Request):
     return _signed_read(request, _HISTORY_PATH,
                         lambda ctx: history.conversations(
-                            request, {**ctx, "derive_title": _arvan_service() is not None}),
+                            request, {**ctx, "derive_title": _arvan_service() is not None, "signed_sidebar": True}),
                         coherent_read=True)
 
 
@@ -316,6 +317,36 @@ async def session_soft_delete(conversation_id: str, request: Request):
             lambda ctx: soft_delete_conversation(ctx["conn"], ctx["owner"], conversation_id),
         )
         return JSONResponse({"deleted_at": deleted_at}, headers={"Cache-Control": "no-store"})
+    except _HISTORY_ERRORS as exc:
+        return _history_error(exc)
+
+
+@app.post("/v1/conversations/{conversation_id}/sidebar")
+async def session_conversation_sidebar(conversation_id: str, request: Request):
+    if not _CONVERSATION_ID.fullmatch(conversation_id):
+        return _history_error(history.NotFound())
+    if request.scope.get("query_string"):
+        return _err(422, "INVALID_REQUEST")
+    try:
+        payload, raw = await history._read_body(request, None, include_raw=True)
+        action, value = payload.get("action"), payload.get("value")
+        valid = set(payload) == {"action", "value"} and (
+            (action in ("pin", "archive") and type(value) is bool) or
+            (action == "rename" and isinstance(value, str))
+        )
+        if not valid:
+            return _err(422, "INVALID_REQUEST")
+        if action == "rename":
+            value = value.strip()
+            if not 1 <= len(value) <= 120 or "\x00" in value or any(
+                    0xD800 <= ord(char) <= 0xDFFF for char in value):
+                return _err(422, "INVALID_REQUEST")
+        path = _HISTORY_PATH + b"/" + conversation_id.encode("ascii") + b"/sidebar"
+        await run_in_threadpool(
+            _signed_history, request, raw, path,
+            lambda ctx: update_conversation_sidebar(ctx["conn"], ctx["owner"], conversation_id, action, value),
+        )
+        return JSONResponse({"updated": True}, headers={"Cache-Control": "no-store"})
     except _HISTORY_ERRORS as exc:
         return _history_error(exc)
 

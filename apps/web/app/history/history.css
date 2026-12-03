@@ -239,3 +239,22 @@
 }
 .live-technical-error{border-inline-start:3px solid #a03742;background:#fff2f3}
 .live-technical-error .secondary{margin-block-start:8px}
+
+.conversation-row{display:flex;align-items:center;gap:3px;min-width:0}
+.conversation-row .nav-thread{flex:1}
+.conversation-more,.conversation-view-switch button{border:0;border-radius:6px;background:transparent;
+  color:#334155;font:inherit;cursor:pointer}
+.conversation-more{width:34px;min-height:36px;font-size:19px;flex-shrink:0}
+.conversation-more:is(:hover,:focus-visible,[aria-expanded=true]),.conversation-view-switch button[aria-pressed=true]{background:#dbeafe;color:#164173}
+.conversation-view-switch{display:flex;gap:4px;padding-block:4px}
+.conversation-view-switch button{padding:5px 9px;font-size:12px}
+.conversation-pin{color:#2563eb;font-size:9px}
+.conversation-rename{width:min(24rem,calc(100% - 2rem))}
+.conversation-rename form{display:flex;flex-wrap:wrap;gap:10px}
+.conversation-rename h2,.conversation-rename label{width:100%}
+.conversation-rename input{width:100%;margin-block:4px;padding:8px;font:inherit}
+@media (hover:hover) and (pointer:fine){
+  .conversation-more:not(:focus-visible):not([aria-expanded=true]){opacity:0}
+  .conversation-row:is(:hover,:focus-within) .conversation-more{opacity:1}
+}
+@media (pointer:coarse){.conversation-more{width:44px;min-height:44px}}

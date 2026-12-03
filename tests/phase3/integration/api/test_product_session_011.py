@@ -231,13 +231,56 @@ class RealProductSession011(unittest.TestCase):
         }
         with psycopg.connect(os.environ["DB_APP_DSN"], autocommit=True,
                              row_factory=dict_row) as c:
-            history_api.create_conversation(c, pending["owner_id"], request,
-                                            history_api.uid(), history_api.uid())
+            created = history_api.create_conversation(c, pending["owner_id"], request,
+                                                     history_api.uid(), history_api.uid())
+            return created["conversation"]["conversation_id"]
 
     def list(self, pending, *, override=None, token=None, query=""):
         raw_query = query.removeprefix("?").encode("ascii")
         t = token or self.signed(pending, query=raw_query, override=override)[0]
         return self.request("GET", LIST, t, query=query)
+
+    def test_sidebar_metadata_mutations_and_filtered_keyset(self):
+        a, b = self.login("A"), self.login("B")
+        target = self.seed(a, "sidebar-old")
+        others = [self.seed(a, f"sidebar-{n}") for n in range(21)]
+
+        def mutate(actor, action, value):
+            path = f"{LIST}/{target}/sidebar"
+            body = json.dumps({"action":action,"value":value}).encode()
+            return self.request("POST", path, self.signed(actor, "POST", path, body)[0], body=body)
+
+        def page(view, cursor=None):
+            query = f"?limit=20&view={view}" + (f"&cursor={cursor}" if cursor else "")
+            response = self.list(a, query=query)
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()
+
+        self.assertEqual(mutate(b, "pin", True).status_code, 404)
+        self.assertEqual(mutate(a, "rename", "  ").status_code, 422)
+        self.assertEqual(mutate(a, "rename", "  عنوان جدید  ").status_code, 200)
+        self.assertEqual(mutate(a, "pin", True).status_code, 200)
+        first = page("active")
+        self.assertEqual(first["items"][0]["conversation_id"], target)
+        self.assertEqual(first["items"][0]["title"], "عنوان جدید")
+        self.assertIsNotNone(first["sidebar"][target]["pinned_at"])
+        cursor = first["page"]["next_cursor"]
+        second = page("active", cursor)
+        ids = [row["conversation_id"] for row in first["items"] + second["items"]]
+        self.assertEqual(len(ids), len(set(ids)))
+        self.assertTrue({target, *others}.issubset(ids))
+        self.assertEqual(self.list(b, query=f"?limit=20&view=active&cursor={cursor}").status_code,404)
+        self.assertEqual(self.list(a, query=f"?limit=20&view=archived&cursor={cursor}").status_code,422)
+        self.assertEqual(mutate(a, "pin", False).status_code, 200)
+        self.assertNotEqual(page("active")["items"][0]["conversation_id"], target)
+        self.assertEqual(mutate(a, "archive", True).status_code, 200)
+        self.assertIn(target, page("archived")["sidebar"])
+        self.assertNotIn(target, page("active")["sidebar"])
+        self.assertEqual(mutate(a, "archive", False).status_code, 200)
+        self.assertNotIn(target, page("archived")["sidebar"])
+        path = f"{LIST}/{target}/soft-delete"
+        self.assertEqual(self.request("POST",path,self.signed(a,"POST",path)[0]).status_code,200)
+        self.assertEqual(mutate(a, "rename", "حذف شده").status_code, 404)
 
     def test_API011_01_pending_denied_then_A_B_real_owner_lists_and_005_replay(self):
         a = self.login("A", ack=False)

@@ -19,13 +19,14 @@ const allowed=(parts:string[],method:string):boolean=>
   (parts.length===2&&parts[0]==='message-requests'&&
     ['status','engine-status','retrieved-sources','live-result'].includes(parts[1])&&method==='GET')||
   (parts.length===3&&parts[0]==='conversations'&&/^[A-Za-z0-9_-]{1,64}$/.test(parts[1])&&
-    ((parts[2]==='messages'&&method==='GET')||(parts[2]==='soft-delete'&&method==='POST')));
+    ((parts[2]==='messages'&&method==='GET')||(['soft-delete','sidebar'].includes(parts[2])&&method==='POST')));
 
 export async function forwardHistoryProxy(request:Request,path:string[]):Promise<Response>{
   if(!allowed(path,request.method))return new Response(null,{status:404});
   const liveResult=path.length===2&&path[0]==='message-requests'&&path[1]==='live-result';
   const cancelling=path[0]==='message-requests'&&path[1]==='cancel';
   const deleting=path.length===3&&path[2]==='soft-delete';
+  const sidebar=path.length===3&&path[2]==='sidebar';
   const quota=path.length===1&&path[0]==='daily-quota';
   if(liveResult||quota){
     try{
@@ -65,7 +66,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     const send=path.length===1&&path[0]==='messages'&&request.method==='POST';
     // The pinned #53 signed API has no POST create-conversation endpoint.
     // A new draft becomes a server conversation only with its first Send.
-    if(!(listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting||cancelling))
+    if(!(listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting||sidebar||cancelling))
       return Response.json({error:'PRODUCT_ROUTE_NOT_AVAILABLE'},{status:503,headers:noStore});
     if(send&&(stagingRequested()?!stagingSendEnabled():
       process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY'))
@@ -77,14 +78,15 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     if(cancelling&&!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     let signedQuery='',rawBody='';
     if(listed||thread){
-      if([...query.keys()].some(k=>!['limit','cursor'].includes(k)||
+      if([...query.keys()].some(k=>!(listed?['limit','cursor','view']:['limit','cursor']).includes(k)||
          query.getAll(k).length!==1))
         return new Response(null,{status:422,headers:noStore});
-      const limit=query.get('limit')??'20',cursor=query.get('cursor');
+      const limit=query.get('limit')??'20',cursor=query.get('cursor'),view=query.get('view');
       if(!/^(?:[1-9][0-9]?|100)$/.test(limit)||
-         (cursor!==null&&!/^[A-Za-z0-9_-]{1,512}$/.test(cursor)))
+         (cursor!==null&&!/^[A-Za-z0-9_-]{1,512}$/.test(cursor))||
+         (view!==null&&view!=='active'&&view!=='archived'))
         return new Response(null,{status:422,headers:noStore});
-      signedQuery='?limit='+limit+(cursor===null?'':'&cursor='+cursor);
+      signedQuery='?limit='+limit+(cursor===null?'':'&cursor='+cursor)+(view===null?'':'&view='+view);
     }else if(status||engineStatus||sources||liveResult||cancelling){
       const keys=['requested_conversation_id','client_message_id','idempotency_key'];
       if([...query.keys()].some(k=>!keys.includes(k)||query.getAll(k).length!==1)||
@@ -99,10 +101,19 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         return new Response(null,{status:422,headers:noStore});
       signedQuery='?requested_conversation_id='+original+
         '&client_message_id='+client+'&idempotency_key='+key;
-    }else if(deleting){
+    }else if(deleting||sidebar){
       if(query.size!==0||!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
         return new Response(null,{status:403,headers:noStore});
-      if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
+      if(deleting){
+        if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
+      }else{
+        if(!request.headers.get('content-type')?.startsWith('application/json'))
+          return new Response(null,{status:415,headers:noStore});
+        const bounded=await boundedJsonBody(request,1024);
+        if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
+        try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
+        catch{return new Response(null,{status:422,headers:noStore});}
+      }
     }else if(quota){
       if(query.size!==0)return new Response(null,{status:422,headers:noStore});
     }else{
@@ -120,10 +131,10 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       }catch{return new Response(null,{status:422,headers:noStore});}
     }
     try{
-      const operation=cancelling?'cancel':deleting?'soft-delete':quota?'daily-quota':listed?'history':thread?'messages':
+      const operation=cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send';
       const actual=await productRequest(
-        operation,active,signedQuery,thread||deleting?path[1]:'',rawBody);
+        operation,active,signedQuery,thread||deleting||sidebar?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
       const response=new Response(actual.body,{
@@ -149,7 +160,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
      process.env.AUTH_CI_PRODUCT_CHAT_MODE!==undefined)
     return Response.json({error:'PRODUCT_AUTH_REQUIRED'},
       {status:503,headers:noStore});
-  if(deleting||cancelling)return new Response(null,{status:404,headers:noStore});
+  if(deleting||sidebar||cancelling)return new Response(null,{status:404,headers:noStore});
   const fixed=process.env.HISTORY_UPSTREAM_ORIGIN;
   // No browser-specified upstream or identity. Closed outside isolated CI.
   if(process.env.CI!=='true'||!fixed||

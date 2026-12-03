@@ -6,7 +6,9 @@
 import type { SendRequest, Answer } from '../mock/transport';
 import { conformsToProductV1 } from './product-validation.ts';
 
-export type ConversationView = { id:string; title:string|null; state:string };
+export type ConversationView = { id:string; title:string|null; state:string; pinnedAt?:string|null };
+export type ConversationListView = 'active'|'archived';
+export type SidebarMutation = {action:'pin'|'archive';value:boolean}|{action:'rename';value:string};
 export type MessageView = { id:string; conversationId:string; role:'user'|'assistant'; text:string; answerId:string|null };
 export type AnswerView = { id:string; conversationId:string; messageId:string; payload:Answer };
 export type HistoryPage<T> = { items:T[]; next:string|null; more:boolean; owner:string };
@@ -205,22 +207,53 @@ export async function softDeleteConversation(id:string,csrf:string):Promise<void
   if(!doc||typeof doc.deleted_at!=='string'||!Number.isFinite(Date.parse(doc.deleted_at)))invalid();
 }
 
-export async function conversations(limit=20,cursor:string|null=null):Promise<HistoryPage<ConversationView>>{
-  const o=doc(await api('conversations?'+params({limit,cursor})),'conversation_page');
+export async function updateConversationSidebar(id:string,mutation:SidebarMutation,csrf:string):Promise<void>{
+  if(!/^[A-Za-z0-9_-]{1,64}$/.test(id))invalid();
+  let response:Response;
+  try{
+    response=await fetch('/api/history/conversations/'+id+'/sidebar',{
+      method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10_000),
+      headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},body:JSON.stringify(mutation),
+    });
+  }catch{throw new HistoryFailure(0,'unknown');}
+  if(response.status===401)throw new HistoryFailure(401,'unauthorized');
+  if(!response.ok)throw new HistoryFailure(response.status,'unknown');
+  if((await response.json().catch(()=>null))?.updated!==true)invalid();
+}
+
+export async function conversations(limit=20,cursor:string|null=null,view:ConversationListView|null=null):
+  Promise<HistoryPage<ConversationView>>{
+  const {sidebar,...base}=object(await api('conversations?'+params({limit,cursor,view})));
+  if(sidebar!==undefined&&!view)invalid();
+  const metadata=sidebar===undefined?null:object(sidebar);
+  const o=doc(base,'conversation_page');
   const owner=text(o.scope_user_id);
   const raw=list(o.items),seen:string[]=[];
   const items=raw.map(v=>{
     const c=doc(v,'conversation');
     if(c.owner_user_id!==owner||c.state!=='active')invalid();
     seen.push(text(c.conversation_id));
-    return {id:text(c.conversation_id),title:maybeText(c.title),state:text(c.state)};
+    const id=text(c.conversation_id);
+    const item:ConversationView={id,title:maybeText(c.title),state:text(c.state)};
+    if(metadata){
+      if(!Object.hasOwn(metadata,id))invalid();
+      const meta=object(metadata[id]);
+      if(Object.keys(meta).length!==1||!Object.hasOwn(meta,'pinned_at'))invalid();
+      item.pinnedAt=maybeText(meta.pinned_at);
+    }
+    return item;
   });
   unique(seen);
   // Cross-document pagination semantics: owner, size, newest-first ordering.
-  const order=raw.map(v=>[timestampMicros(text(v.created_at)),text(v.conversation_id)] as const);
+  if(metadata&&Object.keys(metadata).length!==items.length)invalid();
+  const order=raw.map((v,i)=>[
+    items[i].pinnedAt?timestampMicros(items[i].pinnedAt!):-Infinity,
+    timestampMicros(text(v.created_at)),text(v.conversation_id),
+  ] as const);
   for(let i=1;i<order.length;i++)
     if(order[i-1][0]<order[i][0]||
-       (order[i-1][0]===order[i][0]&&order[i-1][1]<order[i][1]))invalid();
+       (order[i-1][0]===order[i][0]&&(order[i-1][1]<order[i][1]||
+        (order[i-1][1]===order[i][1]&&order[i-1][2]<order[i][2]))))invalid();
   return {...pagination(o,limit,items.length),items,owner};
 }
 export async function messages(conversationId:string,limit=2,cursor:string|null=null):Promise<MessagePage>{

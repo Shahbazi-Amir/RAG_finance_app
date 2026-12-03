@@ -39,6 +39,7 @@ try {
   listFixture.items=[];
   Object.assign(listFixture.page,{limit:2,has_more:false,next_cursor:null});
   let revokeCalls = 0;
+  let sidebarMutation;
   const privatePort = await listen(httpsServer({key, cert, ca:cert,
     requestCert:true, rejectUnauthorized:true}, async (req, res) => {
     if (req.method==='GET'&&/^\/v1\/conversations\?limit=(?:2|20)$/.test(req.url)) {
@@ -53,6 +54,15 @@ try {
       assert.match(req.headers.authorization,/^BFF-Assertion /);
       res.setHeader('Content-Type','application/json');
       res.end(JSON.stringify({deleted_at:'2026-01-01T00:00:00Z'}));
+      return;
+    }
+    if(req.method==='POST'&&req.url==='/v1/conversations/thread-fixture/sidebar'){
+      assert.match(req.headers.authorization,/^BFF-Assertion /);
+      let payload='';
+      for await(const piece of req)payload+=piece;
+      sidebarMutation(JSON.parse(payload));
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({updated:true}));
       return;
     }
     if (req.method !== 'POST' || req.url !== '/internal/auth/session/v1/revoke-one') {
@@ -134,15 +144,26 @@ try {
         path:realm,secure:true,httpOnly:true}))]);
     const page = await context.newPage();
     let removed = false;
+    let archived = false, pinned = false, title = 'گفت‌وگوی آزمایشی';
     await page.route('**/api/product-capabilities', route=>route.fulfill({json:{
       kind:'ui_runtime_capabilities',contract_version:'ui.runtime_capabilities.v2',
       send_mode:'LIVE_DISPATCH',engine_available:true,generation_available:true,
     }}));
-    await page.route('**/api/history/conversations?*', route=>route.fulfill({json:{
-      ...listFixture,
-      items:removed?[]:[{...fixture('valid_conversation'),conversation_id:'thread-fixture',title:'گفت‌وگوی آزمایشی'}],
-      page:{...listFixture.page,limit:Number(new URL(route.request().url()).searchParams.get('limit'))},
-    }}));
+    await page.route('**/api/history/conversations?*', route=>{
+      const query=new URL(route.request().url()).searchParams;
+      const visible=!removed&&(query.get('view')==='archived')===archived;
+      return route.fulfill({json:{
+        ...listFixture,
+        items:visible?[{...fixture('valid_conversation'),conversation_id:'thread-fixture',title}]:[],
+        sidebar:visible?{'thread-fixture':{pinned_at:pinned?'2026-03-01T00:00:00Z':null}}:{},
+        page:{...listFixture.page,limit:Number(query.get('limit'))},
+      }});
+    });
+    sidebarMutation=({action,value})=>{
+      if(action==='pin')pinned=value;
+      if(action==='archive')archived=value;
+      if(action==='rename')title=value;
+    };
     await page.route('**/api/history/conversations/thread-fixture/messages?*', route=>{
       const doc=fixture('valid_history_messages_page');
       return route.fulfill({json:{...doc,conversation_id:'thread-fixture',items:[],answers:[],
@@ -159,6 +180,38 @@ try {
     const deletion=page.getByRole('dialog',{name:'این گفت‌وگو حذف شود؟'});
     await row.waitFor();
     assert.equal(await page.locator('.conversation-delete').count(),0);
+    if(!mobile){
+      const missingCsrf=await page.evaluate(()=>fetch('/api/history/conversations/thread-fixture/sidebar',{
+        method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'pin',value:true}),
+      }).then(response=>response.status));
+      assert.equal(missingCsrf,403);
+      assert.equal(pinned,false);
+      const open=()=>page.getByRole('button',{name:'گزینه‌های '+title}).click();
+      const action=name=>menu.getByRole('menuitem',{name,exact:true}).click();
+      await open();
+      assert.equal(await menu.getByRole('menuitem').count(),4);
+      await action('سنجاق کردن');
+      await row.getByLabel('سنجاق‌شده').waitFor();
+      await open();
+      await action('برداشتن سنجاق');
+      await row.getByLabel('سنجاق‌شده').waitFor({state:'hidden'});
+      await open();
+      await action('تغییر نام');
+      const rename=page.getByRole('dialog',{name:'تغییر نام گفت‌وگو'});
+      await rename.getByRole('textbox').fill('  <عنوان تازه>  ');
+      await rename.getByRole('textbox').press('Enter');
+      await row.getByText('<عنوان تازه>',{exact:true}).waitFor();
+      await open();
+      await action('آرشیو کردن');
+      await row.waitFor({state:'hidden'});
+      await page.getByRole('button',{name:'آرشیوشده‌ها'}).click();
+      await row.waitFor();
+      await open();
+      await action('خروج از آرشیو');
+      await row.waitFor({state:'hidden'});
+      await page.getByRole('button',{name:'فعال',exact:true}).click();
+      await row.waitFor();
+    }
     if(mobile){
       const touch=type=>row.evaluate((el,type)=>{
         const rect=el.getBoundingClientRect();

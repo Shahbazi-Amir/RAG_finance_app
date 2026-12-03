@@ -52,7 +52,7 @@ async function privateConfig(){
     key:contents[3],issuer,audience,kid};
 }
 export async function productRequest(
-  operation:'history'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
+  operation:'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
   query='',operationId='',rawBody=''):Promise<ProductReply>{
   if(!/^[A-Za-z0-9_-]{43,256}$/.test(active.sessionVerifier)||
      !/^[A-Za-z0-9_-]{1,128}$/.test(active.ownerId)||
@@ -73,9 +73,11 @@ export async function productRequest(
   const statusQuery=/^\?requested_conversation_id=(?:[A-Za-z0-9_-]{0,64})&client_message_id=[A-Za-z0-9_-]{1,64}&idempotency_key=[A-Za-z0-9_-]{8,128}$/;
   const validId=/^[A-Za-z0-9_-]{1,64}$/;
   const isCancel=operation==='cancel';
-  const isDelete=operation==='soft-delete';
+  const isDelete=operation==='soft-delete',isSidebar=operation==='sidebar';
+  const listPaging=/^\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[A-Za-z0-9_-]{1,512})?(?:&view=(?:active|archived))?$/;
+  if(isSidebar&&(query||!validId.test(operationId)||!rawBody||Buffer.byteLength(rawBody)>1024))deny();
   if(isDelete&&(query||!validId.test(operationId)||rawBody))deny();
-  if(isList&&(!paging.test(query)||operationId||rawBody))deny();
+  if(isList&&(!listPaging.test(query)||operationId||rawBody))deny();
   if(isRevoke&&(query||rawBody||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId)))deny();
   if(isMessages&&(!paging.test(query)||!validId.test(operationId)||rawBody))deny();
   if((isStatus||isEngineStatus||isSources||isLiveResult||isCancel)&&(!statusQuery.test(query)||operationId||rawBody))deny();
@@ -86,7 +88,7 @@ export async function productRequest(
   const c=await privateConfig();
   const rawPath=isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
-    isDelete?'/v1/conversations/'+operationId+'/soft-delete':
+    isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
     isCancel?'/v1/message-requests/cancel':
     isStatus?'/v1/message-requests/status':
@@ -94,9 +96,9 @@ export async function productRequest(
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
   const rawQuery=(isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel)?query.slice(1):'';
-  const method=(isRevoke||isSend||isDeviceAction||isDelete||isCancel)?'POST':'GET';
+  const method=(isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
-    isSend||isDeviceAction?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
+    isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,
