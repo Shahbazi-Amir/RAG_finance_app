@@ -160,3 +160,13 @@ The annotated stable tag `v0.2.6-arvan-100users-stable` points to `d5f8a9ba2e57b
 | BUG-44 | Live chat continuation | FIXED · live browser witness | A READY History result now settles the matching browser attempt and clears its checkpoint. The browser rendered three cited replies, cleared waiting and Stop, and enabled the next Send without navigation or reload. |
 
 [Hotfix 1 evidence](reports/SPEC-V02-6C-PILOT-STABILIZATION-REPORT.md#hotfix-1--browser-send-reconciliation)
+
+### SPEC-V02-6D sidebar menu
+
+Stable baseline `v0.2.7-arvan-100users-stable` points to `39ad04e68625708001ce208a6616ed8aa258e791`.
+
+| ID | Status | Evidence |
+| --- | --- | --- |
+| BUG-43 | FIXED · live browser witness | Pin/Unpin, Rename, Archive/Unarchive and soft Delete passed on Arvan. The pinned list paged 20→23 without duplicates or 503, and the composer continued after a cited contextual answer. |
+
+[6D deployment and live evidence](reports/SPEC-V02-6D-SIDEBAR-MENU-REPORT.md)
