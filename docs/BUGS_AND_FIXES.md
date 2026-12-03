@@ -71,7 +71,7 @@ Here FIXED records a delivered correction with the stated evidence. Owner accept
 | BUG-31 | 4 · Infrastructure | Reassess the absence of AVX2 on the current Arvan CPU after the pilot. | DEFERRED |
 | BUG-45 | Response policy · SPEC-V02-6E | Complete recognized standalone greetings, identity and nonfinancial topic prompts locally. Football rendered in 1.02 s. Financial and contextual prompts retain grounded retrieval. | FIXED |
 | BUG-46 | Queue and message UX · follow-up to BUG-01 | Retain the bounded queue and render minute-scale guidance. A live same-owner admission returned ENGINE_BUSY with Retry-After 5. The UI rendered only minute copy when that response was replayed. | FIXED |
-| BUG-47 | Future sidebar UX · after BUG-43 | Add folders and categorization for conversations in the sidebar. | OPEN |
+| BUG-47 | Sidebar folders · SPEC-V02-9 | Create, rename and delete owner-scoped folders. Move chats into and out of them, preserving conversations when a folder is deleted. | FIXED · [live Chrome](reports/SPEC-V02-9-CHAT-FOLDERS-REPORT.md#live-browser-and-cleanup) |
 | BUG-48 | Account menu and archive · SPEC-V02-6E | Live account menu, Settings archive and Unarchive, Active Sessions, and CSRF-protected POST logout passed. | FIXED |
 | BUG-49 | Sidebar ergonomics · SPEC-V02-6E | Live thin scrollbar, Load More scroll delta 0, and cursor traversal 20→23 without duplicates or 503. | FIXED |
 
@@ -196,3 +196,7 @@ The annotated stable baseline `v0.2.9-arvan-100users-stable` points to `acf13500
 [Deployment and browser evidence](reports/SPEC-V02-8-ROUTER-TONE-RETRY-SETTINGS-REPORT.md). The expanded scope router bypassed retrieval for the presidential query. The expanded routing behavior is verified. The original deployment missed the under-3-second browser target (3.85–4.04 s). The Polish follow-up below met it. A fresh contextual financial answer retained citations and rendered in 46.39 s. BUG-21 remains open for historical attribution.
 
 The deployed SPEC-V02-8 Polish follow-up verified the account footer, separate Plan, Profile and Personalization, three Settings tabs, and independent Support in live Chrome. It also replaced the wait text with «در حال بررسی پرسش...». The exact presidential question rendered locally in 1.18 s on a fresh conversation and 1.36 s with history, meeting the browser latency target without reranker activity. All 66 pre-deploy cache keys were preserved. [Polish evidence](reports/SPEC-V02-8-ROUTER-TONE-RETRY-SETTINGS-REPORT.md#polish-follow-up)
+
+### SPEC-V02-9 chat folders
+
+Stable baseline `v0.2.10-arvan-100users-stable` points to `9f1daad2ca82116798393e4d312245104691b1e8`. BUG-47 passed live create, rename, move in and out, reopen and delete with chat retention. The witness also passed Pin, Rename, Archive, unarchive, soft Delete, 20→24 cursor pagination and the prior account, Settings, Support and scope routing flows. [Deployment and browser report](reports/SPEC-V02-9-CHAT-FOLDERS-REPORT.md)
