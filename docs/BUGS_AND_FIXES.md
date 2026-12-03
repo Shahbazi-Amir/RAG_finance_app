@@ -69,6 +69,9 @@ Here FIXED records a delivered correction with the stated evidence. Owner accept
 | BUG-29 | 4 · SPEC-V02-7 | Provide email-based forgotten-password recovery. | OPEN |
 | BUG-30 | 4 · SPEC-V02-8 | Use simpler, friendlier wording while preserving citation requirements. | OPEN |
 | BUG-31 | 4 · Infrastructure | Reassess the absence of AVX2 on the current Arvan CPU after the pilot. | DEFERRED |
+| BUG-45 | Response policy · related to BUG-21 and SPEC-V02-8 | Define one policy for greetings, assistant/model identification, and questions outside financial literacy. Preserve evidence requirements for financial answers. | OPEN |
+| BUG-46 | Queue and message UX · follow-up to BUG-01 | Handle busy periods with bounded multi-minute queuing and clear waiting states for sending and receiving messages. Review the reported five-second interruption or error. | OPEN |
+| BUG-47 | Future sidebar UX · after BUG-43 | Add folders and categorization for conversations in the sidebar. | OPEN |
 
 ### SPEC-V02-5C
 
@@ -164,6 +167,8 @@ The annotated stable tag `v0.2.6-arvan-100users-stable` points to `d5f8a9ba2e57b
 ### SPEC-V02-6D sidebar menu
 
 Stable baseline `v0.2.7-arvan-100users-stable` points to `39ad04e68625708001ce208a6616ed8aa258e791`.
+
+The locked annotated tag `v0.2.8-arvan-100users-stable` points to `e8bb5816ee85b2336bc5ed7509aa8d5261829f3a`. [6D code CI #47027880641](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/47027880641) and [6D report CI #47030328673](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/47030328673) passed.
 
 | ID | Status | Evidence |
 | --- | --- | --- |
