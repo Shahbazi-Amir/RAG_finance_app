@@ -160,7 +160,7 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signa
          (body as {error:{code:string}}).error.code==='ENGINE_BUSY'){
         const retryAfter=response.headers.get('Retry-After');
         throw new HistoryFailure(503,'busy',undefined,
-          retryAfter&&/^[1-9][0-9]?$/.test(retryAfter)?Number(retryAfter):undefined);
+          retryAfter&&/^[1-9][0-9]{0,3}$/.test(retryAfter)&&Number(retryAfter)<=3600?Number(retryAfter):undefined);
       }
     }
     if(method==='POST'&&response.status>=500)throw new HistoryFailure(response.status,'unknown');

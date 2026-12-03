@@ -148,7 +148,8 @@ export async function productRequest(
           ...(response.statusCode===401&&response.headers['x-product-session-invalid']==='1'
             ?{sessionInvalid:true as const}:{}),
           ...(response.statusCode===503&&typeof response.headers['retry-after']==='string'&&
-            /^[1-9][0-9]?$/.test(response.headers['retry-after'])?{retryAfter:response.headers['retry-after']}:{}),
+            /^[1-9][0-9]{0,3}$/.test(response.headers['retry-after'])&&
+            Number(response.headers['retry-after'])<=3600?{retryAfter:response.headers['retry-after']}:{}),
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         });});
         response.on('error',()=>settle());

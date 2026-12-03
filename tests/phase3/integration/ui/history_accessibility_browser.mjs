@@ -38,7 +38,8 @@ try {
       writes++;
       if(engineBusy&&path.endsWith('/messages')){
         return route.fulfill({status:503,headers:{'Retry-After':'5'},
-          json:{error:{code:'ENGINE_BUSY'}}});
+          json:{kind:'error_response',contract_version:'product.v1',request_id:'busy_fixture',
+            trace_id:'busy_trace',error:{category:'technical',code:'ENGINE_BUSY',message:'History unavailable.'}}});
       }
       if (acceptedSend&&path.endsWith('/messages')) {
         const request=req.postDataJSON();
