@@ -179,7 +179,8 @@ try {
     const accountMenu=page.getByRole('menu',{name:'منوی حساب کاربری'});
     const openAccount=()=>account.click();
     await account.waitFor();
-    assert.match(await account.textContent(),/pilot_fixture/);
+    assert.match(await account.textContent(),/حساب کاربری.*pilot_fixture/);
+    assert.doesNotMatch(await account.textContent(),/پایلوت/);
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
     const row=page.getByTestId('conversation-thread-fixture');
     const menu=page.getByRole('menu',{name:'گزینه‌های گفت‌وگو'});
@@ -189,7 +190,7 @@ try {
     if(!mobile){
       await openAccount();
       assert.deepEqual(await accountMenu.getByRole('menuitem').allTextContents(),
-        ['ارتقای پلن','شخصی‌سازی','پروفایل','تنظیمات','پشتیبانی','خروج از حساب کاربری']);
+        ['پلن','شخصی‌سازی','پروفایل','تنظیمات','پشتیبانی','خروج از حساب کاربری']);
       await page.keyboard.press('Escape');
       await accountMenu.waitFor({state:'hidden'});
       assert.equal(await account.evaluate(el=>el===document.activeElement),true);
@@ -199,15 +200,32 @@ try {
       await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
       const settingsDialog=page.getByRole('dialog',{name:'تنظیمات'});
       const navigation=settingsDialog.getByRole('navigation',{name:'بخش‌های تنظیمات'});
-      assert.equal(await navigation.getByRole('button').count(),7);
+      assert.deepEqual(await navigation.getByRole('button').allTextContents(),['نشست‌های فعال','مصرف','آرشیو']);
       await navigation.getByRole('button',{name:'نشست‌های فعال'}).click();
       await settingsDialog.getByRole('button',{name:'مدیریت نشست‌ها'}).click();
       const sessions=page.getByRole('dialog',{name:'نشست‌های فعال'});
       await sessions.waitFor();
       await sessions.getByRole('button',{name:'بستن'}).click();
-      await navigation.getByRole('button',{name:'پروفایل'}).click();
-      await settingsDialog.getByText('pilot_fixture',{exact:true}).waitFor();
       await settingsDialog.getByRole('button',{name:'بستن'}).click();
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'پلن',exact:true}).click();
+      const plan=page.getByRole('dialog',{name:'پلن',exact:true});
+      await plan.getByRole('heading',{name:'پلن فعلی'}).waitFor();
+      await plan.getByRole('heading',{name:'ارتقای پلن'}).waitFor();
+      await plan.getByRole('button',{name:'بستن'}).click();
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'پروفایل'}).click();
+      const profile=page.getByRole('dialog',{name:'پروفایل'});
+      await profile.getByText('pilot_fixture',{exact:true}).waitFor();
+      await profile.getByRole('button',{name:'بستن'}).click();
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'پشتیبانی'}).click();
+      await page.waitForURL('**/support');
+      for(const heading of ['راهنما','راه‌های ارتباطی','گزارش مشکل']){
+        await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+      }
+      await page.getByRole('link',{name:'بازگشت به چت'}).click();
+      await row.waitFor();
       const missingCsrf=await page.evaluate(()=>fetch('/api/history/conversations/thread-fixture/sidebar',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'pin',value:true}),
       }).then(response=>response.status));

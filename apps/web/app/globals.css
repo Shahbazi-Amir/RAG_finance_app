@@ -470,3 +470,8 @@ button,summary{font-weight:500}
   .demo-intro .demo-note{width:100%}
   .demo-history-link{align-self:center}
 }
+
+.support-page{max-width:42rem;margin:0 auto;padding:2rem 1rem;line-height:1.75}
+.support-page nav{display:flex;flex-wrap:wrap;gap:1rem}
+.support-page section{margin-block:1.5rem;padding-block-start:.75rem;border-block-start:1px solid #cbd5e1}
+.support-page textarea{display:block;width:100%;margin-block:.5rem;font:inherit}

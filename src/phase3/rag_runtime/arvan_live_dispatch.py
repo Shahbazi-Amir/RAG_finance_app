@@ -121,6 +121,8 @@ def conversational_reply(question):
                 r"هوش مصنوعی هستی|چه مدلی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه|مدل هوش مصنوعی ات چیست)")
     if re.fullmatch(identity, words):
         return "دستیار هوشمند مشاور سواد مالی"
+    if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", words):
+        return _route_reply_text("OUT_OF_SCOPE")
     if _TOPIC_REQUEST.fullmatch(words) or re.fullmatch(
         rf"{_NON_FINANCIAL_TOPICS} (?:چیست|چیه|یعنی چی)", words,
     ) or re.fullmatch(

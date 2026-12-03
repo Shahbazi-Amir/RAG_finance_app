@@ -261,14 +261,16 @@
 .product-shell .conversation-load-more{align-self:stretch;margin-block:6px 4px;min-height:34px}
 .account-trigger{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:4px 8px;
   color:#172f4d;background:transparent;border:0;border-radius:8px;font:inherit;text-align:start;cursor:pointer}
+.account-identity{display:grid;min-width:0;gap:2px;overflow-wrap:anywhere}
+.account-trigger .account-identity bdi{font-size:.875em}
 .account-trigger:is(:hover,:focus-visible,[aria-expanded=true]){background:#dbeafe}
 .account-avatar{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;
   color:#164173;background:#dbeafe;font-weight:650}
 .account-menu{position:fixed;z-index:60;width:min(14rem,calc(100vw - 24px));padding:5px;border:1px solid #bfdbfe;
   border-radius:10px;background:#fff;box-shadow:0 6px 22px #0f172a26}
-.account-menu button{display:block;width:100%;min-height:38px;padding:5px 10px;border:0;border-radius:6px;
-  color:#172f4d;background:transparent;font:inherit;text-align:start;cursor:pointer}
-.account-menu button:is(:hover,:focus-visible){background:#eff6ff}
+.account-menu [role=menuitem]{display:block;width:100%;min-height:38px;padding:5px 10px;border:0;border-radius:6px;
+  color:#172f4d;background:transparent;font:inherit;text-align:start;cursor:pointer;text-decoration:none}
+.account-menu [role=menuitem]:is(:hover,:focus-visible){background:#eff6ff}
 .account-settings header,.archive-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
 .account-settings header{justify-content:space-between}
 .account-settings li{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}

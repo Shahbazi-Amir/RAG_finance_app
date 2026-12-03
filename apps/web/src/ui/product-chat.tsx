@@ -120,7 +120,7 @@ function LiveProgress({attempt,onRetry}:{attempt:Attempt;onRetry?:()=>void}){
   if(prompt&&/^(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) هوش مصنوعی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه)$/.test(prompt))
     return null;
   return <p className="live-waiting" role="status"><span aria-hidden="true"/>
-    در حال بررسی منابع و آماده‌سازی پاسخ...
+    در حال بررسی پرسش...
   </p>;
 }
 
@@ -129,8 +129,7 @@ function sessionStore():Storage|null{
   try{return window.sessionStorage;}catch{return null;}
 }
 const settingsTabs={
-  sessions:'نشست‌های فعال',usage:'مصرف',plan:'پلن',archive:'آرشیو',
-  profile:'پروفایل',personal:'شخصی‌سازی',support:'پشتیبانی',
+  sessions:'نشست‌های فعال',usage:'مصرف',archive:'آرشیو',
 } as const;
 type SettingsTab=keyof typeof settingsTabs;
 
@@ -160,6 +159,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [archiveState,setArchiveState]=useState<'loading'|'ready'|'error'>('loading');
   const archiveEpoch=useRef(0);
   const settingsDialog=useRef<HTMLDialogElement>(null);
+  const planDialog=useRef<HTMLDialogElement>(null);
+  const profileDialog=useRef<HTMLDialogElement>(null);
+  const personalDialog=useRef<HTMLDialogElement>(null);
   const [settingsTab,setSettingsTab]=useState<SettingsTab>('archive');
   const [largerText,setLargerText]=useState(false);
   const displayName=accountName??'حساب کاربری';
@@ -972,7 +974,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
                 right:window.innerWidth-rect.right,bottom:window.innerHeight-rect.top+6,
               });
             }}><span className="account-avatar" aria-hidden="true">{avatar}</span>
-            <span className="account-identity"><bdi>{displayName}</bdi><small>پایلوت</small></span></button>
+            <span className="account-identity"><span>حساب کاربری</span>{accountName&&<bdi>{accountName}</bdi>}</span></button>
           <dialog ref={logoutDialog} className="active-sessions" aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post">
@@ -998,15 +1000,34 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }}>
       <div className="account-menu-heading"><span className="account-avatar" aria-hidden="true">{avatar}</span>
         <span className="account-identity"><bdi>{displayName}</bdi><small>پایلوت</small></span></div>
-      <button type="button" role="menuitem" onClick={()=>openSettings('plan')}>ارتقای پلن</button>
-      <button type="button" role="menuitem" onClick={()=>openSettings('personal')}>شخصی‌سازی</button>
-      <button type="button" role="menuitem" onClick={()=>openSettings('profile')}>پروفایل</button>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>planDialog.current?.showModal())}>پلن</button>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>personalDialog.current?.showModal())}>شخصی‌سازی</button>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>profileDialog.current?.showModal())}>پروفایل</button>
       <button type="button" role="menuitem" onClick={()=>openSettings('archive')}>تنظیمات</button>
       <hr/>
-      <button type="button" role="menuitem" onClick={()=>openSettings('support')}>پشتیبانی</button>
+      <Link href="/support" role="menuitem">پشتیبانی</Link>
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
+    <dialog ref={planDialog} className="active-sessions" dir="rtl" aria-labelledby="account-plan-title">
+      <header><h2 id="account-plan-title">پلن</h2>
+        <button type="button" onClick={()=>planDialog.current?.close()}>بستن</button>
+      </header>
+      <section><h3>پلن فعلی</h3><p>پایلوت</p></section>
+      <section><h3>ارتقای پلن</h3><p>ارتقای پلن در دورهٔ پایلوت در دسترس نیست.</p></section>
+    </dialog>
+    <dialog ref={profileDialog} className="active-sessions" dir="rtl" aria-labelledby="account-profile-title">
+      <header><h2 id="account-profile-title">پروفایل</h2>
+        <button type="button" onClick={()=>profileDialog.current?.close()}>بستن</button>
+      </header>
+      <p>نام کاربری <bdi>{displayName}</bdi></p>
+    </dialog>
+    <dialog ref={personalDialog} className="active-sessions" dir="rtl" aria-labelledby="account-personal-title">
+      <header><h2 id="account-personal-title">شخصی‌سازی</h2>
+        <button type="button" onClick={()=>personalDialog.current?.close()}>بستن</button>
+      </header>
+      <label><input type="checkbox" checked={largerText} onChange={event=>setLargerText(event.target.checked)}/> متن درشت گفت‌وگو</label>
+    </dialog>
     <dialog ref={settingsDialog} className="active-sessions account-settings" dir="rtl" aria-labelledby="account-settings-title">
       <header><h2 id="account-settings-title">تنظیمات</h2>
         <button type="button" onClick={()=>settingsDialog.current?.close()}>بستن</button>
@@ -1025,15 +1046,6 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           <label>پرسش‌های استفاده‌شده <progress value={quota.limit-quota.remaining} max={Math.max(1,quota.limit)}/></label>
           <p>{quota.remaining.toLocaleString('fa-IR')} از {quota.limit.toLocaleString('fa-IR')} پرسش باقی مانده است.</p>
         </div>:<p>{quota?'برای حساب شما سقف روزانه تعیین نشده است.':'سهمیهٔ روزانه در دسترس نیست.'}</p>}
-      </section>}
-      {settingsTab==='plan'&&<section><h3>پلن پایلوت</h3><p>ارتقای پلن در دورهٔ پایلوت در دسترس نیست.</p></section>}
-      {settingsTab==='profile'&&<section><h3>پروفایل</h3><p>نام کاربری <bdi>{displayName}</bdi></p></section>}
-      {settingsTab==='personal'&&<section><h3>شخصی‌سازی</h3>
-        <label><input type="checkbox" checked={largerText} onChange={event=>setLargerText(event.target.checked)}/> متن درشت گفت‌وگو</label>
-      </section>}
-      {settingsTab==='support'&&<section><h3>پشتیبانی</h3>
-        <p>وضعیت ارسال پرسش {canSend?'در دسترس است.':'در دسترس نیست.'}</p>
-        <button type="button" onClick={()=>void loadList()}>بازخوانی وضعیت تاریخچه</button>
       </section>}
       {settingsTab==='archive'&&<section aria-labelledby="archived-conversations-title">
         <h3 id="archived-conversations-title">گفت‌وگوهای آرشیوشده</h3>

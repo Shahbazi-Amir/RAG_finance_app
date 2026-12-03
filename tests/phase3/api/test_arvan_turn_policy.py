@@ -562,7 +562,7 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
         permit1 = CommittedDispatchPermit("owner", AttemptBinding(
             binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
         assert service.reserve_slot("owner")
-        service.enqueue(permit1, binding, "رییس جمهور ایران کیه؟", "m1", on_complete=lambda *_: done1.set())
+        service.enqueue(permit1, binding, "پایتخت ژاپن کجاست؟", "m1", on_complete=lambda *_: done1.set())
         assert done1.wait(5)
         res1 = service.read(binding, "m1")
         assert res1["outcome"] == "CONVERSATIONAL"
@@ -580,6 +580,20 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
         assert service.read(b2, "m2")["outcome"] == "ANSWER"
         worker.assert_called_once()
         generate.assert_called_once()
+        for attempt, turns in (
+            ("f", ()),
+            ("1", ({"question": "بودجه چیست؟", "answer": "برنامهٔ خرج و درآمد"},)),
+        ):
+            done = Event()
+            local = replace(binding, attempt_id=attempt * 32)
+            permit = CommittedDispatchPermit("owner", AttemptBinding(
+                local.attempt_id, local.attempt_request_id, local.attempt_trace_id), uuid4())
+            assert service.reserve_slot("owner")
+            service.enqueue(permit, local, "رییس جمهور ایران کیه؟", attempt, turns,
+                            on_complete=lambda *_: done.set())
+            assert done.wait(5)
+            assert service.read(local, attempt)["outcome"] == "CONVERSATIONAL"
+        worker.assert_called_once()
         assert router.call_count == 2
     finally:
         service.close()
