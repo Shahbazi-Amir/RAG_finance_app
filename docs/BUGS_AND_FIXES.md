@@ -69,11 +69,11 @@ Here FIXED records a delivered correction with the stated evidence. Owner accept
 | BUG-29 | 4 · SPEC-V02-7 | Provide email-based forgotten-password recovery. | OPEN |
 | BUG-30 | 4 · SPEC-V02-8 | Use simpler, friendlier wording while preserving citation requirements. | OPEN |
 | BUG-31 | 4 · Infrastructure | Reassess the absence of AVX2 on the current Arvan CPU after the pilot. | DEFERRED |
-| BUG-45 | Response policy · related to BUG-21 and SPEC-V02-8 | Define one policy for greetings, assistant/model identification, and questions outside financial literacy. Preserve evidence requirements for financial answers. | OPEN |
-| BUG-46 | Queue and message UX · follow-up to BUG-01 | Handle busy periods with bounded multi-minute queuing and clear waiting states for sending and receiving messages. Review the reported five-second interruption or error. | OPEN |
+| BUG-45 | Response policy · SPEC-V02-6E | Complete recognized standalone greetings, identity and nonfinancial topic prompts locally. Football rendered in 1.02 s. Financial and contextual prompts retain grounded retrieval. | FIXED |
+| BUG-46 | Queue and message UX · follow-up to BUG-01 | Retain the bounded queue and render minute-scale guidance. A live same-owner admission returned ENGINE_BUSY with Retry-After 5. The UI rendered only minute copy when that response was replayed. | FIXED |
 | BUG-47 | Future sidebar UX · after BUG-43 | Add folders and categorization for conversations in the sidebar. | OPEN |
-| BUG-48 | Account menu and archive · SPEC-V02-6E | Group settings, active sessions and secure logout in the account menu. Move archived conversations into Settings. | In review |
-| BUG-49 | Sidebar ergonomics · SPEC-V02-6E | Use a slimmer conversation scrollbar and retain the Load More position and cursor behavior. | In review |
+| BUG-48 | Account menu and archive · SPEC-V02-6E | Live account menu, Settings archive and Unarchive, Active Sessions, and CSRF-protected POST logout passed. | FIXED |
+| BUG-49 | Sidebar ergonomics · SPEC-V02-6E | Live thin scrollbar, Load More scroll delta 0, and cursor traversal 20→23 without duplicates or 503. | FIXED |
 
 ### SPEC-V02-5C
 
@@ -177,3 +177,9 @@ The locked annotated tag `v0.2.8-arvan-100users-stable` points to `e8bb5816ee85b
 | BUG-43 | FIXED · live browser witness | Pin/Unpin, Rename, Archive/Unarchive and soft Delete passed on Arvan. The pinned list paged 20→23 without duplicates or 503, and the composer continued after a cited contextual answer. |
 
 [6D deployment and live evidence](reports/SPEC-V02-6D-SIDEBAR-MENU-REPORT.md)
+
+### SPEC-V02-6E routing evidence
+
+BUG-21 remains open for historical attribution. The exact second-job question rendered a cited financial result from the live cache in 1.45 seconds. Its contextual follow-up used fresh retrieval and rendered a cited answer in 66.81 seconds. The dispatcher regression covers second-job, debt and financial-literacy routing.
+
+[6E deployment and browser evidence](reports/SPEC-V02-6E-UX-FASTGATE-ACCOUNTMENU-REPORT.md)
