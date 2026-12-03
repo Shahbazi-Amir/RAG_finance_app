@@ -402,6 +402,7 @@ class Demo:
             await other_tab.goto(ORIGIN+"/")
             if mobile:
                 await other_tab.get_by_role("button",name="بازکردن فهرست گفت‌وگوها").click()
+            await other_tab.get_by_test_id("sidebar-account").click()
             logout=other_tab.get_by_test_id("sidebar-logout")
             await expect(logout).to_be_visible()
             async with other_tab.expect_response(

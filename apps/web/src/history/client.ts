@@ -523,9 +523,11 @@ export function failureLabel(err:unknown):string{
   if(err.reason==='unauthorized')return 'نشست شما معتبر نیست؛ دوباره از صفحهٔ ورود وارد شوید.';
   if(err.reason==='quota'&&err.dailyQuota?.limit!==null&&err.dailyQuota?.limit!==undefined)
     return `سقف مجاز پرسش روزانه شما (${err.dailyQuota.limit.toLocaleString('fa-IR')} پرسش) تکمیل شده است؛ فردا دوباره تلاش کنید.`;
-  if(err.reason==='busy'&&err.retryAfterSeconds)
-    return `سامانه در حال حاضر شلوغ است؛ لطفاً پس از ${err.retryAfterSeconds.toLocaleString('fa-IR')} ثانیه دوباره تلاش کنید.`;
-  if(err.reason==='busy')return 'سامانه در حال حاضر شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.';
+  if(err.reason==='busy'){
+    const seconds=err.retryAfterSeconds??0;
+    const wait=seconds>=60?`حدود ${Math.ceil(seconds/60).toLocaleString('fa-IR')} دقیقهٔ دیگر`:'چند دقیقهٔ دیگر';
+    return `سامانه در حال حاضر شلوغ است؛ لطفاً ${wait} دوباره تلاش کنید.`;
+  }
   if(err.reason==='conflict')return 'تعارض درخواست؛ این پیام ثبت موفق جدید نیست.';
   if(err.reason==='unknown')return 'نتیجهٔ شبکه نامعلوم است؛ ثبت پیام تأیید نشده است.';
   if(err.reason==='unavailable')return 'ارتباط تاریخچه با API در دسترس نیست؛ به Mock منتقل نمی‌شوید.';

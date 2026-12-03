@@ -77,23 +77,37 @@ def user_live_result(result):
     return result
 
 
+OUT_OF_SCOPE_REPLY = (
+    "برای پرسش‌های سواد مالی اینجا هستم. می‌توانم دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی کمک کنم."
+)
+_NON_FINANCIAL_TOPICS = (
+    r"(?:فوتبال|والیبال|بسکتبال|تنیس|ورزش|آشپزی|فیلم|سینما|موسیقی)"
+)
+_TOPIC_REQUEST = re.compile(
+    rf"(?:درباره ?ی?|در مورد|راجع به) {_NON_FINANCIAL_TOPICS} "
+    r"(?:(?:برای(?:م| من)? |به من )?(?:حرف بزن|توضیح بده|بگو)|چی می دانی)"
+)
+
+
 def conversational_reply(question):
-    """Only route complete, recognized social prompts without financial content."""
+    """Keep local routing limited to complete, recognized standalone prompts."""
     clean = re.sub(r"[^\w\s]", " ", question.replace("\u200c", " ").translate(
         str.maketrans("يك", "یک")))
     words = " ".join(clean.split())
     if len(words) > 160:
         return None
     identity = (r"(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) "
-                r"هوش مصنوعی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه)")
+                r"هوش مصنوعی هستی|چه مدلی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه|مدل هوش مصنوعی ات چیست)")
     if re.fullmatch(identity, words):
         return "دستیار هوشمند مشاور سواد مالی"
-    if re.fullmatch(
+    if _TOPIC_REQUEST.fullmatch(words) or re.fullmatch(
+        rf"{_NON_FINANCIAL_TOPICS} (?:چیست|چیه|یعنی چی)", words,
+    ) or re.fullmatch(
         r"(?:طرز تهیه (?:کیک|پیتزا|املت)(?: خانگی)?|چطور (?:کیک|پیتزا|املت) (?:بپزم|درست کنم)|"
         r"(?:هوای|آب و هوای) (?:امروز|فردا)(?: تهران)? (?:چطوره|چطور است)|"
         r"نتیجه (?:بازی|مسابقه) (?:فوتبال|والیبال) (?:چی شد|چه شد))", words,
     ):
-        return "برای پرسش‌های سواد مالی اینجا هستم. می‌توانم دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی کمک کنم."
+        return OUT_OF_SCOPE_REPLY
     greeting = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخیر|شب بخیر)"
     smalltalk = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
     thanks = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
@@ -363,8 +377,8 @@ class ArvanLiveDispatch:
                 self.completions[key] = on_complete
         self._observe("start", binding.attempt_id)
         try:
-            reply = conversational_reply(question)
             contextual = is_follow_up(question)
+            reply = None if contextual and turns else conversational_reply(question)
             if self.store is not None and (reply or contextual and not turns):
                 result = {"state": "READY", "outcome": "NO_ANSWER", "claims": []}
                 if reply:

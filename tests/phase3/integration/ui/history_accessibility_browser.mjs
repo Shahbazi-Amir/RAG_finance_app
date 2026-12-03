@@ -23,6 +23,7 @@ let writes = 0;
 let finishSend;
 let acceptedSend = null;
 let historyReady = false;
+let engineBusy = false;
 try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -35,6 +36,10 @@ try {
     const path = new URL(req.url()).pathname;
     if (req.method() !== 'GET') {
       writes++;
+      if(engineBusy&&path.endsWith('/messages')){
+        return route.fulfill({status:503,headers:{'Retry-After':'5'},
+          json:{error:{code:'ENGINE_BUSY'}}});
+      }
       if (acceptedSend&&path.endsWith('/messages')) {
         const request=req.postDataJSON();
         return route.fulfill({status:202,json:{
@@ -202,11 +207,15 @@ try {
   await composer.fill('پرسش بعدی آماده است');
   assert.equal(await send.isEnabled(),true);
   assert.equal(writes,3,'History recovery issued no duplicate POST');
+  engineBusy=true;
+  await send.click();
+  await page.getByText('سامانه در حال حاضر شلوغ است؛ لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.').waitFor();
+  assert.equal(await page.getByText(/۵ ثانیه/).count(),0);
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-login-required').waitFor();
   assert.equal(await log.getByText(/پیام گفت‌وگوی دوم/).count(), 0);
-  assert.equal(writes, 3);
+  assert.equal(writes, 4);
   console.log(engine + ' revoked: History purged after 401 without another write');
 } finally {
   await context.close();

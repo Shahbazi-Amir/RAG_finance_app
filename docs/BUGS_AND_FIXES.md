@@ -72,6 +72,8 @@ Here FIXED records a delivered correction with the stated evidence. Owner accept
 | BUG-45 | Response policy · related to BUG-21 and SPEC-V02-8 | Define one policy for greetings, assistant/model identification, and questions outside financial literacy. Preserve evidence requirements for financial answers. | OPEN |
 | BUG-46 | Queue and message UX · follow-up to BUG-01 | Handle busy periods with bounded multi-minute queuing and clear waiting states for sending and receiving messages. Review the reported five-second interruption or error. | OPEN |
 | BUG-47 | Future sidebar UX · after BUG-43 | Add folders and categorization for conversations in the sidebar. | OPEN |
+| BUG-48 | Account menu and archive · SPEC-V02-6E | Group settings, active sessions and secure logout in the account menu. Move archived conversations into Settings. | In review |
+| BUG-49 | Sidebar ergonomics · SPEC-V02-6E | Use a slimmer conversation scrollbar and retain the Load More position and cursor behavior. | In review |
 
 ### SPEC-V02-5C
 

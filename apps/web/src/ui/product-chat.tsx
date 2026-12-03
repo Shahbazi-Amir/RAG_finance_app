@@ -2,13 +2,13 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import Link from 'next/link';
 import {conversations,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
-  failureLabel,mergeUnique,type ConversationView,type ConversationListView,type SidebarMutation,type MessageView,
+  failureLabel,mergeUnique,type ConversationView,type SidebarMutation,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
 import {verifiedSourceUrl,verifiedSourceLocatorLabel,verifiedSourceTypeLabel} from './source-locator';
 import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
-import ActiveSessions from './active-sessions';
+import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
@@ -147,8 +147,30 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     conversation:ConversationView;trigger:HTMLButtonElement;x:number;y:number;
   }|null>(null);
   const menuPanel=useRef<HTMLDivElement>(null);
-  const [sidebarView,setSidebarView]=useState<ConversationListView>('active');
-  const sidebarViewRef=useRef<ConversationListView>('active');
+  const [archive,setArchive]=useState<ListData>({items:[],next:null,more:false});
+  const [archiveState,setArchiveState]=useState<'loading'|'ready'|'error'>('loading');
+  const archiveEpoch=useRef(0);
+  const settingsDialog=useRef<HTMLDialogElement>(null);
+  const sessionsDialog=useRef<ActiveSessionsHandle>(null);
+  const accountTrigger=useRef<HTMLButtonElement>(null);
+  const accountPanel=useRef<HTMLDivElement>(null);
+  const [accountMenu,setAccountMenu]=useState<{right:number;bottom:number}|null>(null);
+  useEffect(()=>{
+    if(!accountMenu)return;
+    accountPanel.current?.querySelector('button')?.focus({preventScroll:true});
+    const dismiss=(event:PointerEvent)=>{
+      if(event.target instanceof Node&&(accountPanel.current?.contains(event.target)||
+         accountTrigger.current?.contains(event.target)))return;
+      setAccountMenu(null);
+    };
+    const resize=()=>setAccountMenu(null);
+    document.addEventListener('pointerdown',dismiss,true);
+    window.addEventListener('resize',resize);
+    return ()=>{
+      document.removeEventListener('pointerdown',dismiss,true);
+      window.removeEventListener('resize',resize);
+    };
+  },[accountMenu]);
   const [sidebarBusy,setSidebarBusy]=useState(false);
   const sidebarMutation=useRef(false);
   const renameDialog=useRef<HTMLDialogElement>(null);
@@ -273,6 +295,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     listEpoch.current++;
     privacyEpoch.current++;
     setAttempts({});setList({items:[],next:null,more:false});
+    archiveEpoch.current++;
+    setArchive({items:[],next:null,more:false});
+    setAccountMenu(null);
+    settingsDialog.current?.close();
     setConversationMenu(null);cancelLongPress();
     setThreads({});setSelected('draft:new');setDrafts({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
@@ -305,7 +331,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     if(lost.current)return;
     const epoch=++listEpoch.current;
     try{
-      const page=await retryHistoryRead(()=>conversations(20,append?cursor:null,logoutCsrf?sidebarViewRef.current:null),
+      const page=await retryHistoryRead(()=>conversations(20,append?cursor:null,logoutCsrf?'active':null),
         ()=>!lost.current&&listEpoch.current===epoch);
       if(lost.current||listEpoch.current!==epoch||!matchOwner(page.owner))return;
       const visible=page.items.filter(item=>!deletedThreads.current.has(item.id));
@@ -598,19 +624,33 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   },[probe,listState,liveMode]);
   function newConversation(){
     if(lost.current||listState!=='ready'||!canSend)return;
-    if(sidebarViewRef.current==='archived')switchSidebar('active');
     const id='draft:'+crypto.randomUUID();
     setSelected(id);setDrafts(all=>({...all,[id]:''}));
   }
-  function switchSidebar(view:ConversationListView){
-    if(view===sidebarViewRef.current)return;
-    sidebarViewRef.current=view;
-    setSidebarView(view);
-    setConversationMenu(null);
-    cancelLongPress();
-    paged.current=false;
-    setList({items:[],next:null,more:false});
-    void loadList();
+  async function loadArchive(cursor:string|null=null){
+    if(!logoutCsrf||lost.current)return;
+    const epoch=++archiveEpoch.current;
+    setArchiveState('loading');
+    try{
+      const page=await retryHistoryRead(()=>conversations(20,cursor,'archived'),
+        ()=>!lost.current&&epoch===archiveEpoch.current);
+      if(lost.current||epoch!==archiveEpoch.current||!matchOwner(page.owner))return;
+      const items=page.items.filter(item=>!deletedThreads.current.has(item.id));
+      setArchive(old=>({items:cursor?mergeUnique(old.items,items,item=>item.id):items,
+        next:page.next,more:page.more}));
+      setArchiveState('ready');
+    }catch(error){
+      if(lost.current||epoch!==archiveEpoch.current||invalidate(error))return;
+      if(error instanceof HistoryFailure&&error.reason==='invalid'){
+        invalidate(new HistoryFailure(401,'unauthorized'),false);return;
+      }
+      setArchiveState('error');
+    }
+  }
+  function accountAction(open:()=>void){
+    accountTrigger.current?.focus({preventScroll:true});
+    setAccountMenu(null);
+    open();
   }
   async function changeSidebar(target:ConversationView,mutation:SidebarMutation){
     if(!logoutCsrf||lost.current||sidebarMutation.current)return;
@@ -624,8 +664,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         setList(old=>({...old,items:old.items.map(item=>
           item.id===target.id?{...item,title:mutation.value}:item)}));
         renameDialog.current?.close();
+        return;
       }else if(mutation.action==='archive'){
         setList(old=>({...old,items:old.items.filter(item=>item.id!==target.id)}));
+        setArchive(old=>({...old,items:old.items.filter(item=>item.id!==target.id)}));
+        if(settingsDialog.current?.open)void loadArchive();
       }
       paged.current=false;
       await loadList();
@@ -652,12 +695,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     deletedThreads.current.add(id);
     threadEpochs.current[id]=(threadEpochs.current[id]??0)+1;
     setList(old=>({...old,items:old.items.filter(item=>item.id!==id)}));
+    setArchive(old=>({...old,items:old.items.filter(item=>item.id!==id)}));
     setThreads(old=>{const next={...old};delete next[id];return next;});
     if(selected===id){
       restoreComposer.current=true;
       setSelected('draft:'+crypto.randomUUID());
     }
     deleteDialog.current?.close();
+    settingsDialog.current?.close();
     if(selected!==id)composerInput.current?.focus({preventScroll:true});
     void loadList();
   }
@@ -788,7 +833,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const pendingDrafts=verifiedPage?[...new Set(Object.values(attempts).filter(a=>
     a.viewId.startsWith('draft:')&&!isTerminal(a.phase)).map(a=>a.viewId))]:[];
   const liveByMessage=new Map(selectedAttempts.filter(a=>a.messageId).map(a=>[a.messageId,a]));
-  const title=list.items.find(c=>c.id===selected)?.title??'مشاور مالی';
+  const title=(list.items.find(c=>c.id===selected)??archive.items.find(c=>c.id===selected))?.title??'مشاور مالی';
   useLayoutEffect(()=>{
     const pane=messageLog.current;
     let finishedHere=false;
@@ -828,10 +873,6 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         <span aria-hidden="true">{conversationListOpen?'▾':'◂'}</span>گفت‌وگوهای شما
       </button>
       <div id="product-conversation-list" hidden={!conversationListOpen}>
-      {logoutCsrf&&<div className="conversation-view-switch" aria-label="نمای فهرست گفت‌وگوها">
-        <button type="button" aria-pressed={sidebarView==='active'} onClick={()=>switchSidebar('active')}>فعال</button>
-        <button type="button" aria-pressed={sidebarView==='archived'} onClick={()=>switchSidebar('archived')}>آرشیوشده‌ها</button>
-      </div>}
       {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
         {pendingDrafts.map(draft=><button type="button" key={draft}
           className={'nav-thread'+(selected===draft?' is-current':'')}
@@ -894,16 +935,22 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
             setConversationMenu({conversation:c,trigger:event.currentTarget,x:rect.right,y:rect.bottom});
           }}>⋯</button>}
         </div>)}
-      {list.more&&<button type="button" className="secondary"
+      {list.more&&<button type="button" className="secondary conversation-load-more"
         onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
       </nav>
       </div>
       </div>
       <div className="history-sidebar-bottom">
-        {logoutCsrf&&recoverExpiredSession&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf}/>}
+        {logoutCsrf&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf} ref={sessionsDialog}/>}
         {logoutCsrf&&!(recoverExpiredSession&&listState==='unauthorized')?<>
-          <button type="button" className="history-link" data-testid="sidebar-logout"
-            onClick={()=>logoutDialog.current?.showModal()}>خروج از حساب کاربری</button>
+          <button type="button" className="account-trigger" data-testid="sidebar-account" ref={accountTrigger}
+            aria-haspopup="menu" aria-expanded={accountMenu!==null}
+            onClick={event=>{
+              const rect=event.currentTarget.getBoundingClientRect();
+              setAccountMenu(current=>current?null:{
+                right:window.innerWidth-rect.right,bottom:window.innerHeight-rect.top+6,
+              });
+            }}><span className="account-avatar" aria-hidden="true">ح</span> حساب کاربری</button>
           <dialog ref={logoutDialog} className="active-sessions" aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post">
@@ -915,6 +962,51 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
+    {accountMenu&&<div ref={accountPanel} className="account-menu" role="menu" dir="rtl"
+      aria-label="منوی حساب کاربری" style={{right:accountMenu.right,bottom:accountMenu.bottom}}
+      onBlur={event=>{
+        if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==accountTrigger.current)
+          setAccountMenu(null);
+      }}
+      onKeyDown={event=>{
+        if(event.key!=='Escape')return;
+        event.preventDefault();
+        accountAction(()=>{});
+      }}>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>{
+        settingsDialog.current?.showModal();void loadArchive();
+      })}>تنظیمات</button>
+      <button type="button" role="menuitem" disabled={listState!=='ready'}
+        onClick={()=>accountAction(()=>sessionsDialog.current?.open())}>نشست‌های فعال</button>
+      <button type="button" role="menuitem" data-testid="sidebar-logout"
+        onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
+    </div>}
+    <dialog ref={settingsDialog} className="active-sessions account-settings" dir="rtl" aria-labelledby="account-settings-title">
+      <header><h2 id="account-settings-title">تنظیمات</h2>
+        <button type="button" onClick={()=>settingsDialog.current?.close()}>بستن</button>
+      </header>
+      <section aria-labelledby="archived-conversations-title">
+        <h3 id="archived-conversations-title">گفت‌وگوهای آرشیوشده</h3>
+        {archiveState==='loading'&&<p role="status">در حال بارگذاری…</p>}
+        {archiveState==='error'&&<p role="status">بازخوانی آرشیو انجام نشد. <button type="button"
+          onClick={()=>void loadArchive()}>تلاش مجدد</button></p>}
+        {archiveState==='ready'&&!archive.items.length&&<p>گفت‌وگوی آرشیوشده‌ای وجود ندارد.</p>}
+        <ul>{archive.items.map(item=><li key={item.id}>
+          <button type="button" className="archived-conversation-title" data-testid={'archived-'+item.id}
+            onClick={()=>{settingsDialog.current?.close();setSelected(item.id);}}>{item.title??'گفت‌وگو'}</button>
+          <div className="archive-actions">
+            <button type="button" disabled={sidebarBusy} onClick={()=>void changeSidebar(item,{action:'archive',value:false})}>
+              خروج از آرشیو
+            </button>
+            <button type="button" disabled={deleting} onClick={()=>{
+              setDeleteTarget(item);deleteDialog.current?.showModal();
+            }}>حذف گفت‌وگو</button>
+          </div>
+        </li>)}</ul>
+        {archive.more&&<button type="button" disabled={archiveState==='loading'}
+          onClick={()=>void loadArchive(archive.next)}>نمایش گفت‌وگوهای آرشیوشدهٔ بیشتر</button>}
+      </section>
+    </dialog>
     {conversationMenu&&<div ref={menuPanel} className="conversation-context-menu" role="menu" dir="rtl"
       aria-label="گزینه‌های گفت‌وگو" style={{
         right:`clamp(8px, ${window.innerWidth-conversationMenu.x}px, 100vw - 10rem - 8px)`,
@@ -941,8 +1033,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       <button type="button" role="menuitem" disabled={sidebarBusy} onClick={()=>{
         const {conversation,trigger}=conversationMenu;
         trigger.focus({preventScroll:true});setConversationMenu(null);
-        void changeSidebar(conversation,{action:'archive',value:sidebarView==='active'});
-      }}>{sidebarView==='active'?'آرشیو کردن':'خروج از آرشیو'}</button>
+        void changeSidebar(conversation,{action:'archive',value:true});
+      }}>آرشیو کردن</button>
       <button type="button" role="menuitem" onClick={()=>{
         setDeleteTarget(conversationMenu.conversation);
         conversationMenu.trigger.focus({preventScroll:true});

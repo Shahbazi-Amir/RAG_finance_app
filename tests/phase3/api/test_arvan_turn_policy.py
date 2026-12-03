@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 from uuid import uuid4
 
 import pytest
@@ -279,13 +279,20 @@ def test_standalone_identity_and_out_of_domain_are_local():
 
     for text in ("تو چه مدل هوش مصنوعی هستی؟", "اسمت چیه؟", "تو کی هستی؟", "مدلت چیه؟"):
         assert conversational_reply(text) == "دستیار هوشمند مشاور سواد مالی"
-    assert "پرسش‌های سواد مالی" in conversational_reply("طرز تهیه کیک")
+    for text in ("طرز تهیه کیک", "درباره فوتبال برای حرف بزن", "دربارهٔ سینما توضیح بده"):
+        assert "پرسش‌های سواد مالی" in conversational_reply(text)
     for text in ("برای شغل دوم چه پیشنهادی داری؟", "سلام، برای شغل دوم چه پیشنهادی داری؟",
-                 "هزینه پخت کیک چقدر است؟", "تو کی هستی و سود مرکب چیست؟"):
+                 "هزینه پخت کیک چقدر است؟", "تو کی هستی و سود مرکب چیست؟",
+                 "سواد مالی چیه", "با بدهی چکار کنم", "درباره درآمد فوتبال توضیح بده",
+                 "درباره فوتبال برای حرف بزن، وام هم توضیح بده", "برای همین موضوع مثال بزن"):
         assert conversational_reply(text) is None
 
 
-def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache():
+@pytest.mark.parametrize("prompt,expected",[
+    ("سلام چه طوری؟","مشاور مالی"),
+    ("درباره فوتبال برای حرف بزن","پرسش‌های سواد مالی"),
+])
+def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache(prompt,expected):
     with TemporaryDirectory() as folder:
         path = Path(folder)
         binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
@@ -298,11 +305,11 @@ def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache():
             binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
         try:
             assert service.slots.acquire(blocking=False)
-            service.enqueue(permit, binding, "سلام چه طوری؟", "msg", ({"question": "مالی"},))
+            service.enqueue(permit, binding, prompt, "msg", ({"question": "مالی"},))
             result = service.read(binding, "msg")
             assert result["outcome"] == "CONVERSATIONAL"
             assert result["claims"] == []
-            assert "مشاور مالی" in result["reply"]
+            assert expected in result["reply"]
             assert store.read("owner", "chat", ["msg"])["msg"][1] == result
             assert store.answered_messages("owner", "chat") == []
             assert service.cache.mock_calls == []
@@ -311,6 +318,25 @@ def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache():
             service._exchange.assert_not_called()
         finally:
             service.close()
+
+
+@pytest.mark.parametrize("prompt", [
+    "برای شغل دوم چه پیشنهادی داری",
+    "سواد مالی چیه",
+    "با بدهی چکار کنم",
+])
+def test_financial_examples_enter_the_retrieval_path(tmp_path,prompt):
+    service = ArvanLiveDispatch(tmp_path / "worker", Mock(), LiveAnswerStore(tmp_path))
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    try:
+        with patch.object(service,"_schedule_retrieval") as retrieval:
+            service.enqueue(permit,binding,prompt,"msg")
+            retrieval.assert_called_once_with(binding.digest(),binding,"msg",prompt,())
+    finally:
+        service.close()
 
 
 def test_live_dispatch_signals_timeout_completion_once(tmp_path):

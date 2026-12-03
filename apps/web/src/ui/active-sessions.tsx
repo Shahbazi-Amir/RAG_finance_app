@@ -1,5 +1,5 @@
 'use client';
-import {useRef,useState} from 'react';
+import {useImperativeHandle,useRef,useState,type Ref} from 'react';
 
 type Session={session_id:string;ip:string|null;device:string|null;browser:string|null;
   created_at:string;last_activity_at:string;is_current:boolean};
@@ -7,7 +7,9 @@ type Revoke={action:'revoke';target:string}|{action:'revoke_others'};
 const devices:Record<string,string>={desktop:'رایانه',mobile:'تلفن همراه',tablet:'تبلت'};
 const time=(value:string)=>new Intl.DateTimeFormat('fa-IR',{dateStyle:'short',timeStyle:'short'}).format(new Date(value));
 
-export default function ActiveSessions({csrf}:{csrf:string}){
+export type ActiveSessionsHandle={open():void};
+
+export default function ActiveSessions({csrf,ref}:{csrf:string;ref:Ref<ActiveSessionsHandle>}){
   const dialog=useRef<HTMLDialogElement>(null);
   const logoutAllForm=useRef<HTMLFormElement>(null);
   const [confirmAll,setConfirmAll]=useState(false);
@@ -46,8 +48,10 @@ export default function ActiveSessions({csrf}:{csrf:string}){
     }
     finally{busyRef.current=false;setBusy(false);}
   }
+  useImperativeHandle(ref,()=>({open(){
+    setConfirmAll(false);dialog.current?.showModal();void load();
+  }}));
   return <>
-    <button className="history-link" type="button" onClick={()=>{setConfirmAll(false);dialog.current?.showModal();void load();}}>نشست‌های فعال</button>
     <dialog ref={dialog} aria-label="نشست‌های فعال" className="active-sessions">
       <h2>نشست‌های فعال</h2>
       <button type="button" onClick={()=>dialog.current?.close()}>بستن</button>

@@ -149,6 +149,7 @@ try {
       kind:'ui_runtime_capabilities',contract_version:'ui.runtime_capabilities.v2',
       send_mode:'LIVE_DISPATCH',engine_available:true,generation_available:true,
     }}));
+    await page.route('**/api/auth/sessions', route=>route.fulfill({json:{sessions:[]}}));
     await page.route('**/api/history/conversations?*', route=>{
       const query=new URL(route.request().url()).searchParams;
       const visible=!removed&&(query.get('view')==='archived')===archived;
@@ -173,7 +174,10 @@ try {
     if (mobile) await page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'}).click();
     assert.equal((await context.request.get(origin+'/api/history/conversations?limit=2')).status(),200);
     const submit = page.getByTestId('sidebar-logout');
-    await submit.waitFor();
+    const account=page.getByTestId('sidebar-account');
+    const accountMenu=page.getByRole('menu',{name:'منوی حساب کاربری'});
+    const openAccount=()=>account.click();
+    await account.waitFor();
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
     const row=page.getByTestId('conversation-thread-fixture');
     const menu=page.getByRole('menu',{name:'گزینه‌های گفت‌وگو'});
@@ -181,6 +185,19 @@ try {
     await row.waitFor();
     assert.equal(await page.locator('.conversation-delete').count(),0);
     if(!mobile){
+      await openAccount();
+      assert.deepEqual(await accountMenu.getByRole('menuitem').allTextContents(),
+        ['تنظیمات','نشست‌های فعال','خروج از حساب کاربری']);
+      await page.keyboard.press('Escape');
+      await accountMenu.waitFor({state:'hidden'});
+      assert.equal(await account.evaluate(el=>el===document.activeElement),true);
+      assert.equal(await page.locator('.history-sidebar-scroll').evaluate(
+        el=>getComputedStyle(el).scrollbarWidth),'thin');
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'نشست‌های فعال'}).click();
+      const sessions=page.getByRole('dialog',{name:'نشست‌های فعال'});
+      await sessions.waitFor();
+      await sessions.getByRole('button',{name:'بستن'}).click();
       const missingCsrf=await page.evaluate(()=>fetch('/api/history/conversations/thread-fixture/sidebar',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'pin',value:true}),
       }).then(response=>response.status));
@@ -204,12 +221,21 @@ try {
       await open();
       await action('آرشیو کردن');
       await row.waitFor({state:'hidden'});
-      await page.getByRole('button',{name:'آرشیوشده‌ها'}).click();
-      await row.waitFor();
-      await open();
-      await action('خروج از آرشیو');
-      await row.waitFor({state:'hidden'});
-      await page.getByRole('button',{name:'فعال',exact:true}).click();
+      assert.equal(await page.locator('.conversation-view-switch').count(),0);
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
+      const settings=page.getByRole('dialog',{name:'تنظیمات'});
+      await settings.getByRole('heading',{name:'گفت‌وگوهای آرشیوشده'}).waitFor();
+      const archivedRow=settings.getByTestId('archived-thread-fixture');
+      await archivedRow.waitFor();
+      await archivedRow.click();
+      await settings.waitFor({state:'hidden'});
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
+      await archivedRow.waitFor();
+      await settings.getByRole('button',{name:'خروج از آرشیو'}).click();
+      await archivedRow.waitFor({state:'hidden'});
+      await settings.getByRole('button',{name:'بستن'}).click();
       await row.waitFor();
     }
     if(mobile){
@@ -253,14 +279,17 @@ try {
     assert.equal(blocked, 403);
     assert.equal(revokeCalls, mobile ? 1 : 0);
     assert.ok(await getActive(handle));
+    await openAccount();
     await submit.click();
     const confirmation = page.getByRole('dialog', {name:'از حساب کاربری خارج می‌شوید؟'});
     await confirmation.getByRole('button', {name:'انصراف'}).click();
     assert.equal(await confirmation.isVisible(),false);
     assert.ok(await getActive(handle));
+    await openAccount();
     await submit.click();
     await page.keyboard.press('Escape');
     assert.equal(await confirmation.isVisible(),false);
+    await openAccount();
     await submit.click();
     const [receipt] = await Promise.all([
       page.waitForResponse(res => res.url() === origin + '/api/auth/logout' &&

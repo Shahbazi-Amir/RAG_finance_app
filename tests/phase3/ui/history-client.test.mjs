@@ -246,10 +246,11 @@ test('429 uses the trusted quota body and localized exhaustion message',async()=
 
 test('busy errors have a specific localized retry message',()=>{
  assert.equal(failureLabel(new HistoryFailure(503,'busy')),
-  'سامانه در حال حاضر شلوغ است؛ لطفاً چند لحظه بعد دوباره تلاش کنید.');
+  'سامانه در حال حاضر شلوغ است؛ لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.');
+ assert.match(failureLabel(new HistoryFailure(503,'busy',undefined,125)),/حدود ۳ دقیقه/);
 });
 
-test('ENGINE_BUSY shows the server retry delay in Persian',async()=>{
+test('ENGINE_BUSY keeps the transport hint and gives a minute-scale message',async()=>{
  const body={kind:'error_response',contract_version:'product.v1',
    request_id:'a'.repeat(32),trace_id:'b'.repeat(32),
    error:{category:'technical',code:'ENGINE_BUSY',message:'History unavailable.'}};
@@ -259,7 +260,8 @@ test('ENGINE_BUSY shows the server retry delay in Persian',async()=>{
   await assert.rejects(()=>sendMessage(newSend('پرسش',null)),e=>{
    assert.equal(e.reason,'busy');
    assert.equal(e.retryAfterSeconds,5);
-   assert.match(failureLabel(e),/پس از ۵ ثانیه/);
+   assert.match(failureLabel(e),/چند دقیقهٔ دیگر/);
+   assert.doesNotMatch(failureLabel(e),/ثانیه/);
    return true;
   });
  });

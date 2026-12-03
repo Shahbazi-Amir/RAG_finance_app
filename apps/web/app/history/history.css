@@ -242,12 +242,10 @@
 
 .conversation-row{display:flex;align-items:center;gap:3px;min-width:0}
 .conversation-row .nav-thread{flex:1}
-.conversation-more,.conversation-view-switch button{border:0;border-radius:6px;background:transparent;
+.conversation-more{border:0;border-radius:6px;background:transparent;
   color:#334155;font:inherit;cursor:pointer}
 .conversation-more{width:34px;min-height:36px;font-size:19px;flex-shrink:0}
-.conversation-more:is(:hover,:focus-visible,[aria-expanded=true]),.conversation-view-switch button[aria-pressed=true]{background:#dbeafe;color:#164173}
-.conversation-view-switch{display:flex;gap:4px;padding-block:4px}
-.conversation-view-switch button{padding:5px 9px;font-size:12px}
+.conversation-more:is(:hover,:focus-visible,[aria-expanded=true]){background:#dbeafe;color:#164173}
 .conversation-pin{color:#2563eb;font-size:9px}
 .conversation-rename{width:min(24rem,calc(100% - 2rem))}
 .conversation-rename form{display:flex;flex-wrap:wrap;gap:10px}
@@ -258,3 +256,20 @@
   .conversation-row:is(:hover,:focus-within) .conversation-more{opacity:1}
 }
 @media (pointer:coarse){.conversation-more{width:44px;min-height:44px}}
+
+.product-shell .history-sidebar-scroll{scrollbar-width:thin;scrollbar-color:#a9bad0 transparent}
+.product-shell .conversation-load-more{align-self:stretch;margin-block:6px 4px;min-height:34px}
+.account-trigger{display:flex;align-items:center;gap:8px;width:100%;min-height:42px;padding:4px 8px;
+  color:#172f4d;background:transparent;border:0;border-radius:8px;font:inherit;text-align:start;cursor:pointer}
+.account-trigger:is(:hover,:focus-visible,[aria-expanded=true]){background:#dbeafe}
+.account-avatar{display:grid;place-items:center;flex:none;width:30px;height:30px;border-radius:50%;
+  color:#164173;background:#dbeafe;font-weight:650}
+.account-menu{position:fixed;z-index:60;width:min(14rem,calc(100vw - 24px));padding:5px;border:1px solid #bfdbfe;
+  border-radius:10px;background:#fff;box-shadow:0 6px 22px #0f172a26}
+.account-menu button{display:block;width:100%;min-height:38px;padding:5px 10px;border:0;border-radius:6px;
+  color:#172f4d;background:transparent;font:inherit;text-align:start;cursor:pointer}
+.account-menu button:is(:hover,:focus-visible){background:#eff6ff}
+.account-settings header,.archive-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.account-settings header{justify-content:space-between}
+.account-settings li{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.account-settings .archived-conversation-title{max-width:100%;overflow-wrap:anywhere;text-align:start}
