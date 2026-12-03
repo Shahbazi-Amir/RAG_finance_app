@@ -73,7 +73,7 @@ from src.phase3.storage.postgres import auth_session
 # Use the same repository module as History, including its exception classes.
 from repository import (
     finalize_t3, latest_attempts_by_message, mark_attempt, soft_delete_conversation, start_t2,
-    update_conversation_sidebar,
+    update_conversation_sidebar, list_folders, mutate_folder,
 )
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
 
@@ -321,6 +321,43 @@ async def session_soft_delete(conversation_id: str, request: Request):
         return _history_error(exc)
 
 
+@app.get("/v1/folders")
+def session_folders(request: Request):
+    if request.scope.get("query_string"):
+        return _err(422, "INVALID_REQUEST")
+    return _signed_read(request, b"/v1/folders", lambda ctx: JSONResponse({
+        "owner_user_id": ctx["owner"], "items": list_folders(ctx["conn"], ctx["owner"]),
+    }))
+
+
+@app.post("/v1/folders")
+async def session_folder_mutation(request: Request):
+    if request.scope.get("query_string"):
+        return _err(422, "INVALID_REQUEST")
+    try:
+        payload, raw = await history._read_body(request, None, include_raw=True)
+        action, ident, name = (payload.get(key) for key in ("action", "id", "name"))
+        if action not in ("create", "rename", "delete"):
+            return _err(422, "INVALID_REQUEST")
+        if action == "create":
+            if set(payload) != {"action", "name"}:
+                return _err(422, "INVALID_REQUEST")
+        elif (set(payload) != ({"action", "id", "name"} if action == "rename" else {"action", "id"})
+              or not isinstance(ident, str) or not re.fullmatch(r"[0-9a-f]{32}", ident)):
+            return _err(422, "INVALID_REQUEST")
+        if action != "delete":
+            name = name.strip() if isinstance(name, str) else ""
+            if not 1 <= len(name) <= 120 or any(ord(char) < 32 or 0xD800 <= ord(char) <= 0xDFFF for char in name):
+                return _err(422, "INVALID_REQUEST")
+        _, row = await run_in_threadpool(
+            _signed_history, request, raw, b"/v1/folders",
+            lambda ctx: mutate_folder(ctx["conn"], ctx["owner"], action, ident, name),
+        )
+        return JSONResponse(row, status_code=201 if action == "create" else 200)
+    except _HISTORY_ERRORS as exc:
+        return _history_error(exc)
+
+
 @app.post("/v1/conversations/{conversation_id}/sidebar")
 async def session_conversation_sidebar(conversation_id: str, request: Request):
     if not _CONVERSATION_ID.fullmatch(conversation_id):
@@ -332,7 +369,8 @@ async def session_conversation_sidebar(conversation_id: str, request: Request):
         action, value = payload.get("action"), payload.get("value")
         valid = set(payload) == {"action", "value"} and (
             (action in ("pin", "archive") and type(value) is bool) or
-            (action == "rename" and isinstance(value, str))
+            (action == "rename" and isinstance(value, str)) or
+            (action == "move" and (value is None or isinstance(value, str) and re.fullmatch(r"[0-9a-f]{32}", value)))
         )
         if not valid:
             return _err(422, "INVALID_REQUEST")

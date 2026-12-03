@@ -290,3 +290,11 @@
   .settings-layout{grid-template-columns:1fr}
   .settings-layout nav{flex-direction:row;flex-wrap:wrap}
 }
+
+.conversation-folders{display:grid;gap:4px;padding-block-end:8px}
+.conversation-folders h2{margin:0}
+.folder-threads{padding-inline-start:12px}
+.folder-threads[hidden]{display:none}
+.folder-actions{position:relative}
+.folder-actions summary{cursor:pointer;list-style:none;padding-inline:8px}
+.folder-actions[open]{display:grid;gap:4px}

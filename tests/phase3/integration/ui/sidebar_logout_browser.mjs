@@ -146,6 +146,18 @@ try {
     const page = await context.newPage();
     let removed = false;
     let archived = false, pinned = false, title = 'گفت‌وگوی آزمایشی';
+    const folderId='a'.repeat(32);
+    let name=null, membership=null;
+    await page.route('**/api/history/folders',route=>{
+      if(route.request().method()==='POST'){
+        const data=route.request().postDataJSON();
+        name=data.action==='delete'?null:data.name;
+        if(!name)membership=null;
+        return route.fulfill({json:{id:folderId}});
+      }
+      return route.fulfill({json:{owner_user_id:listFixture.scope_user_id,
+        items:name?[{id:folderId,name,active_count:!removed&&!archived&&membership===folderId?1:0}]:[]}});
+    });
     await page.route('**/api/product-capabilities', route=>route.fulfill({json:{
       kind:'ui_runtime_capabilities',contract_version:'ui.runtime_capabilities.v2',
       send_mode:'LIVE_DISPATCH',engine_available:true,generation_available:true,
@@ -153,7 +165,9 @@ try {
     await page.route('**/api/auth/sessions', route=>route.fulfill({json:{sessions:[]}}));
     await page.route('**/api/history/conversations?*', route=>{
       const query=new URL(route.request().url()).searchParams;
-      const visible=!removed&&(query.get('view')==='archived')===archived;
+      const filter=query.get('folder');
+      const visible=!removed&&(query.get('view')==='archived')===archived&&
+        (!filter||(filter==='-'?!membership:filter===membership));
       return route.fulfill({json:{
         ...listFixture,
         items:visible?[{...fixture('valid_conversation'),conversation_id:'thread-fixture',title}]:[],
@@ -165,6 +179,7 @@ try {
       if(action==='pin')pinned=value;
       if(action==='archive')archived=value;
       if(action==='rename')title=value;
+      if(action==='move')membership=value;
     };
     await page.route('**/api/history/conversations/thread-fixture/messages?*', route=>{
       const doc=fixture('valid_history_messages_page');
@@ -233,8 +248,28 @@ try {
       assert.equal(pinned,false);
       const open=()=>page.getByRole('button',{name:'گزینه‌های '+title}).click();
       const action=name=>menu.getByRole('menuitem',{name,exact:true}).click();
+      await page.getByRole('button',{name:'+ پوشهٔ جدید',exact:true}).click();
+      const createFolder=page.getByRole('dialog',{name:'پوشهٔ جدید'});
+      await createFolder.getByRole('textbox').fill('بودجه');
+      await createFolder.getByRole('textbox').press('Enter');
+      await page.getByRole('button',{name:/بودجه/}).click();
       await open();
-      assert.equal(await menu.getByRole('menuitem').count(),4);
+      await action('انتقال به پوشه');
+      const move=page.getByRole('dialog',{name:'انتقال به پوشه'});
+      await move.getByRole('combobox').selectOption(folderId);
+      await move.getByRole('button',{name:'انتقال',exact:true}).click();
+      await page.locator('#folder-'+folderId).getByTestId('conversation-thread-fixture').waitFor();
+      await page.getByLabel('گزینه‌های پوشهٔ بودجه').click();
+      await page.getByRole('button',{name:'تغییر نام پوشه',exact:true}).click();
+      const renameFolder=page.getByRole('dialog',{name:'تغییر نام پوشه'});
+      await renameFolder.getByRole('textbox').fill('هزینه‌ها');
+      await renameFolder.getByRole('textbox').press('Enter');
+      await page.getByLabel('گزینه‌های پوشهٔ هزینه‌ها').click();
+      await page.getByRole('button',{name:'حذف پوشه',exact:true}).click();
+      await page.getByRole('dialog',{name:'حذف پوشه'}).getByRole('button',{name:'حذف پوشه'}).click();
+      await page.getByRole('navigation',{name:'مکالمات ثبت‌شده'}).getByTestId('conversation-thread-fixture').waitFor();
+      await open();
+      assert.equal(await menu.getByRole('menuitem').count(),5);
       await action('سنجاق کردن');
       await row.getByLabel('سنجاق‌شده').waitFor();
       await open();

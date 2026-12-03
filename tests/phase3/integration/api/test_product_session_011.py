@@ -263,6 +263,59 @@ class RealProductSession011(unittest.TestCase):
                 history_api.send_t1(conn, owner, {**retry,"client_message_id":history_api.uid(),
                     "question":"پرسش متفاوت"}, history_api.uid(), history_api.uid(), retry_message=message)
 
+    def test_API011_07_folders_are_owner_scoped_and_preserve_conversations(self):
+        a, b = self.login("A"), self.login("B")
+        thread, another = self.seed(a, "folder-first"), self.seed(a, "folder-second")
+        foreign = self.seed(b, "folder-foreign")
+
+        def post(actor, path, payload):
+            body = json.dumps(payload).encode()
+            return self.request("POST", path, self.signed(actor, "POST", path, body)[0], body=body)
+
+        def folders(actor):
+            path = "/v1/folders"
+            response = self.request("GET", path, self.signed(actor, "GET", path)[0])
+            self.assertEqual(response.status_code, 200, response.text)
+            return response.json()["items"]
+
+        def update(actor, action, value, target=thread):
+            return post(actor, f"{LIST}/{target}/sidebar", {"action":action,"value":value})
+
+        name = "folder-" + history_api.uid()
+        self.assertEqual(post(a, "/v1/folders", {"action":"create","name":" "}).status_code,422)
+        response = post(a, "/v1/folders", {"action":"create","name":" "+name+" "})
+        self.assertEqual(response.status_code,201,response.text)
+        ident = response.json()["id"]
+        self.assertEqual(response.json()["name"],name)
+        self.assertEqual(post(a, "/v1/folders", {"action":"create","name":name}).status_code,409)
+        self.assertEqual(post(b, "/v1/folders", {"action":"create","name":name}).status_code,201)
+        self.assertNotIn(ident,{row["id"] for row in folders(b)})
+        for action in ({"action":"rename","id":ident,"name":"denied"},{"action":"delete","id":ident}):
+            self.assertEqual(post(b, "/v1/folders", action).status_code,404)
+        self.assertEqual(update(b,"move",ident,foreign).status_code,404)
+        self.assertEqual(update(b,"move",None).status_code,404)
+        query = f"?limit=1&view=active&folder={ident}"
+        self.assertEqual(self.list(b, query=query).status_code,404)
+        self.assertEqual(post(a, "/v1/folders", {"action":"rename","id":ident,"name":name+"-new"}).status_code,200)
+        for target in (thread,another):
+            self.assertEqual(update(a,"move",ident,target).status_code,200)
+        self.assertEqual(update(a,"pin",True).status_code,200)
+        self.assertEqual(next(row for row in folders(a) if row["id"]==ident)["active_count"],2)
+        first = self.list(a, query=query).json()
+        cursor = first["page"]["next_cursor"]
+        self.assertEqual([row["conversation_id"] for row in first["items"]],[thread])
+        self.assertEqual([row["conversation_id"] for row in self.list(
+            a,query=query+"&cursor="+cursor).json()["items"]],[another])
+        self.assertEqual(self.list(a,query="?limit=1&view=active&folder=-&cursor="+cursor).status_code,422)
+        self.assertEqual(update(a,"archive",True).status_code,200)
+        self.assertEqual(next(row for row in folders(a) if row["id"]==ident)["active_count"],1)
+        self.assertEqual(update(a,"archive",False).status_code,200)
+        self.assertEqual(update(a,"move",None).status_code,200)
+        self.assertEqual(post(a,"/v1/folders",{"action":"delete","id":ident}).status_code,200)
+        visible = self.list(a,query="?limit=100&view=active&folder=-").json()
+        self.assertTrue({thread,another}.issubset({row["conversation_id"] for row in visible["items"]}))
+        self.assertEqual(self.list(a,query=query).status_code,404)
+
     def test_API011_05_sidebar_metadata_mutations_and_filtered_keyset(self):
         a, b = self.login("A"), self.login("B")
         target = self.seed(a, "sidebar-old")

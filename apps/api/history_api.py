@@ -165,7 +165,7 @@ def _query(request: Request, kind: str, *, sidebar=False, **values):
     allowed = {"limit", "cursor"} if kind.endswith("list_request") or kind == "conversation_messages_request" else {
         "requested_conversation_id", "client_message_id", "idempotency_key"}
     if sidebar:
-        allowed.add("view")
+        allowed.update(("view", "folder"))
     if any(key not in allowed or len(raw.getlist(key)) != 1 for key in raw.keys()):
         raise ApiFailure(422, "INVALID_REQUEST", "validation")
     if "limit" in allowed:
@@ -431,19 +431,22 @@ async def send(request: Request, ctx=Depends(_session)):
          openapi_extra=_output_doc("conversation_page"))
 def conversations(request: Request, ctx=Depends(_session)):
     view = request.query_params.get("view") if ctx.get("signed_sidebar") else None
+    folder = request.query_params.get("folder") if ctx.get("signed_sidebar") else None
     if view is not None:
-        if view not in ("active", "archived"):
+        if view not in ("active", "archived") or (folder is not None and (
+                view != "active" or not re.fullmatch(r"-|[0-9a-f]{32}", folder))):
             raise ApiFailure(422, "INVALID_REQUEST", "validation")
         query = _query(request, "conversation_list_request", sidebar=True)
         limit = query["limit"]
+        scope = view if folder is None else f"{view}/{folder}"
         if query["cursor"]:
-            anchor, last = _sidebar_cursor(ctx, view, limit, raw=query["cursor"])
+            anchor, last = _sidebar_cursor(ctx, scope, limit, raw=query["cursor"])
         else:
             anchor = ctx["conn"].execute("SELECT clock_timestamp() AS ts").fetchone()["ts"]
             last = None
         page = list_conversations(ctx["conn"], ctx["owner"], limit=limit, anchor=anchor,
-                                  last=last, sidebar=view, derive_title=ctx.get("derive_title", False))
-        token = _sidebar_cursor(ctx, view, limit, anchor=anchor, last=page["last"]) if page["has_more"] else None
+                                  last=last, sidebar=view, folder=folder, derive_title=ctx.get("derive_title", False))
+        token = _sidebar_cursor(ctx, scope, limit, anchor=anchor, last=page["last"]) if page["has_more"] else None
         result = dict(kind="conversation_page", contract_version=API_VERSION, scope_user_id=ctx["owner"],
                       items=page["items"], page=dict(limit=limit, has_more=page["has_more"], next_cursor=token))
         VALIDATOR.validate(result)

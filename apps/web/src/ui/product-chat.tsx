@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import Link from 'next/link';
 import {conversations,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
-  failureLabel,mergeUnique,type ConversationView,type SidebarMutation,type MessageView,
+  failureLabel,mergeUnique,folders,updateFolder,type Folder,type ConversationView,type SidebarMutation,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
 import {verifiedSourceUrl,verifiedSourceLocatorLabel,verifiedSourceTypeLabel} from './source-locator';
@@ -155,6 +155,18 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     conversation:ConversationView;trigger:HTMLButtonElement;x:number;y:number;
   }|null>(null);
   const menuPanel=useRef<HTMLDivElement>(null);
+  const [folderList,setFolderList]=useState<Folder[]>([]);
+  const [folderPages,setFolderPages]=useState<Record<string,ListData>>({});
+  const [openFolders,setOpenFolders]=useState<Record<string,boolean>>({});
+  const folderReads=useRef(new Map<string,number>());
+  const folderListRead=useRef(0);
+  const folderDialog=useRef<HTMLDialogElement>(null);
+  const moveDialog=useRef<HTMLDialogElement>(null);
+  const [folderEdit,setFolderEdit]=useState<{action:'create'|'rename'|'delete';id:string;name:string}>(
+    {action:'create',id:'',name:''});
+  const [folderError,setFolderError]=useState('');
+  const [moveTarget,setMoveTarget]=useState<ConversationView|null>(null);
+  const [moveFolder,setMoveFolder]=useState('');
   const [archive,setArchive]=useState<ListData>({items:[],next:null,more:false});
   const [archiveState,setArchiveState]=useState<'loading'|'ready'|'error'>('loading');
   const archiveEpoch=useRef(0);
@@ -312,6 +324,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     setAttempts({});setList({items:[],next:null,more:false});
     archiveEpoch.current++;
     setArchive({items:[],next:null,more:false});
+    setFolderList([]);setFolderPages({});setOpenFolders({});
+    folderDialog.current?.close();moveDialog.current?.close();
     setAccountMenu(null);
     settingsDialog.current?.close();
     setConversationMenu(null);cancelLongPress();
@@ -346,7 +360,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(lost.current)return;
     const epoch=++listEpoch.current;
     try{
-      const page=await retryHistoryRead(()=>conversations(20,append?cursor:null,logoutCsrf?'active':null),
+      const page=await retryHistoryRead(()=>conversations(20,append?cursor:null,logoutCsrf?'active':null,logoutCsrf?'-':null),
         ()=>!lost.current&&listEpoch.current===epoch);
       if(lost.current||listEpoch.current!==epoch||!matchOwner(page.owner))return;
       const visible=page.items.filter(item=>!deletedThreads.current.has(item.id));
@@ -375,6 +389,63 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       setListState(current=>current==='ready'?current:'error');
     }
   },[invalidate,matchOwner,logoutCsrf]);
+  const refreshFolders=useCallback(async()=>{
+    if(!logoutCsrf||lost.current)return;
+    const epoch=privacyEpoch.current;
+    const request=++folderListRead.current;
+    try{
+      const data=await folders();
+      if(!lost.current&&privacyEpoch.current===epoch&&folderListRead.current===request&&matchOwner(data.owner))setFolderList(data.items);
+    }catch(error){invalidate(error);}
+  },[invalidate,logoutCsrf,matchOwner]);
+  useEffect(()=>{
+    const timer=window.setTimeout(()=>void refreshFolders(),0);
+    return ()=>window.clearTimeout(timer);
+  },[refreshFolders]);
+
+  async function loadFolder(id:string,cursor:string|null=null){
+    if(lost.current)return;
+    const epoch=privacyEpoch.current;
+    const request=(folderReads.current.get(id)??0)+1;
+    folderReads.current.set(id,request);
+    try{
+      const page=await conversations(20,cursor,'active',id);
+      if(lost.current||epoch!==privacyEpoch.current||folderReads.current.get(id)!==request||!matchOwner(page.owner))return;
+      setFolderPages(previous=>({...previous,[id]:{items:cursor?
+        mergeUnique(previous[id]?.items??[],page.items,item=>item.id):page.items,next:page.next,more:page.more}}));
+    }catch(error){
+      if(!lost.current&&epoch===privacyEpoch.current&&!invalidate(error))
+        setError('بازخوانی پوشه انجام نشد.');
+    }
+  }
+
+  function refreshFolderViews(){
+    void refreshFolders();
+    for(const id of Object.keys(openFolders))if(openFolders[id])void loadFolder(id);
+  }
+
+  async function saveFolder(){
+    if(!logoutCsrf||lost.current||sidebarMutation.current)return;
+    sidebarMutation.current=true;setSidebarBusy(true);setFolderError('');
+    const {action,id}=folderEdit;
+    const name=folderEdit.name.trim();
+    try{
+      await updateFolder(action==='create'?{action,name}:action==='rename'?{action,id,name}:{action,id},logoutCsrf);
+      if(lost.current)return;
+      folderDialog.current?.close();
+      if(action==='delete'){
+        folderReads.current.set(id,(folderReads.current.get(id)??0)+1);
+        setFolderList(items=>items.filter(item=>item.id!==id));
+        setOpenFolders(old=>{const next={...old};delete next[id];return next;});
+        setFolderPages(old=>{const next={...old};delete next[id];return next;});
+        paged.current=false;await loadList();
+      }
+      await refreshFolders();
+    }catch(error){
+      if(!invalidate(error))setFolderError(error instanceof HistoryFailure&&error.status===409?
+        'پوشه‌ای با این نام وجود دارد.':'تغییر پوشه انجام نشد. دوباره تلاش کنید.');
+    }finally{sidebarMutation.current=false;setSidebarBusy(false);}
+  }
   const loadThread=useCallback(async (id:string,append=false,cursor:string|null=null,pendingMessage:string|null=null)=>{
     if(lost.current||id.startsWith('draft:'))return;
     const epoch=(threadEpochs.current[id]??0)+1;
@@ -689,6 +760,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(mutation.action==='rename'){
         setList(old=>({...old,items:old.items.map(item=>
           item.id===target.id?{...item,title:mutation.value}:item)}));
+        setFolderPages(old=>Object.fromEntries(Object.entries(old).map(([id,page])=>[id,{
+          ...page,items:page.items.map(item=>item.id===target.id?{...item,title:mutation.value}:item),
+        }])));
         renameDialog.current?.close();
         return;
       }else if(mutation.action==='archive'){
@@ -696,8 +770,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         setArchive(old=>({...old,items:old.items.filter(item=>item.id!==target.id)}));
         if(settingsDialog.current?.open)void loadArchive();
       }
+      if(mutation.action==='move')moveDialog.current?.close();
       paged.current=false;
       await loadList();
+      refreshFolderViews();
     }catch(e){
       if(!invalidate(e))setError('تغییر گفت‌وگو انجام نشد. دوباره تلاش کنید.');
     }finally{
@@ -719,6 +795,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     }finally{setDeleting(false);}
     if(lost.current)return;
     deletedThreads.current.add(id);
+    setFolderPages(old=>Object.fromEntries(Object.entries(old).map(([folder,page])=>
+      [folder,{...page,items:page.items.filter(item=>item.id!==id)}])));
     threadEpochs.current[id]=(threadEpochs.current[id]??0)+1;
     setList(old=>({...old,items:old.items.filter(item=>item.id!==id)}));
     setArchive(old=>({...old,items:old.items.filter(item=>item.id!==id)}));
@@ -731,6 +809,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     settingsDialog.current?.close();
     if(selected!==id)composerInput.current?.focus({preventScroll:true});
     void loadList();
+    refreshFolderViews();
   }
   function stopAttempt(attempt:Attempt){
     const id=attempt.record.client_message_id;
@@ -872,45 +951,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     }
     jumpOnSend.current=false;
   },[attempts,selected]);
-  return <main className={'history-shell product-shell'+(sidebarCollapsed?' sidebar-collapsed':'')+
-    (largerText?' product-large-text':'')} dir="rtl">
-    <a href="#product-main" className="history-skip">
-      رفتن به محتوای اصلی گفت‌وگو
-    </a>
-    <aside id="product-chat-sidebar" className={'history-sidebar'+(mobileOpen?' is-mobile-open':'')}
-      aria-label="فهرست گفتگوها">
-      <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
-        onClick={()=>setMobileOpen(false)}>→</button>
-      <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
-        <strong>مشاور مالی</strong></div>
-      <div className="history-actions">
-        <button type="button" className="nav-new-chat" onClick={newConversation}
-          data-testid="create-conversation" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
-          گفت‌وگوی تازه
-        </button>
-      </div>
-      <div className="history-sidebar-scroll">
-      <button type="button" className="nav-section-title conversation-list-toggle"
-        aria-expanded={conversationListOpen} aria-controls="product-conversation-list"
-        onClick={()=>{setConversationListOpen(open=>!open);setConversationMenu(null);cancelLongPress();}}>
-        <span aria-hidden="true">{conversationListOpen?'▾':'◂'}</span>گفت‌وگوهای شما
-      </button>
-      <div id="product-conversation-list" hidden={!conversationListOpen}>
-      {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
-        {pendingDrafts.map(draft=><button type="button" key={draft}
-          className={'nav-thread'+(selected===draft?' is-current':'')}
-          onClick={()=>setSelected(draft)}>
-          <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
-        </button>)}
-      </div>}
-      <p role="status" data-testid="history-state" className="history-state">
-        {listState==='loading'?'در حال بارگذاری…':
-        listState==='unauthorized'?'نشست پایان یافته است.':
-        listState==='error'?'بازخوانی تاریخچه کامل نشد.':
-        list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
-      </p>
-      <nav aria-label="مکالمات ثبت‌شده" className="history-list">
-        {list.items.map(c=><div className="conversation-row" key={c.id}><button type="button"
+  function conversationRow(c:ConversationView){
+    return <div className="conversation-row" key={c.id}><button type="button"
           className={'nav-thread'+(selected===c.id?' is-current':'')}
           data-testid={'conversation-'+c.id}
           aria-current={selected===c.id?'page':undefined}
@@ -957,7 +999,75 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             const rect=event.currentTarget.getBoundingClientRect();
             setConversationMenu({conversation:c,trigger:event.currentTarget,x:rect.right,y:rect.bottom});
           }}>⋯</button>}
+        </div>;
+  }
+
+  return <main className={'history-shell product-shell'+(sidebarCollapsed?' sidebar-collapsed':'')+
+    (largerText?' product-large-text':'')} dir="rtl">
+    <a href="#product-main" className="history-skip">
+      رفتن به محتوای اصلی گفت‌وگو
+    </a>
+    <aside id="product-chat-sidebar" className={'history-sidebar'+(mobileOpen?' is-mobile-open':'')}
+      aria-label="فهرست گفتگوها">
+      <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
+        onClick={()=>setMobileOpen(false)}>→</button>
+      <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
+        <strong>مشاور مالی</strong></div>
+      <div className="history-actions">
+        <button type="button" className="nav-new-chat" onClick={newConversation}
+          data-testid="create-conversation" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
+          گفت‌وگوی تازه
+        </button>
+      </div>
+      <div className="history-sidebar-scroll">
+      {logoutCsrf&&<section aria-label="پوشه‌ها" className="conversation-folders">
+        <h2 className="nav-section-title">پوشه‌ها</h2>
+        <button type="button" className="secondary" onClick={()=>{
+          setFolderError('');setFolderEdit({action:'create',id:'',name:''});folderDialog.current?.showModal();
+        }}>+ پوشهٔ جدید</button>
+        {folderList.map(folder=><div key={folder.id}>
+          <div className="conversation-row">
+            <button type="button" className="nav-thread" aria-expanded={Boolean(openFolders[folder.id])}
+              aria-controls={'folder-'+folder.id} onClick={()=>{
+                const open=!openFolders[folder.id];setOpenFolders(old=>({...old,[folder.id]:open}));
+                if(open)void loadFolder(folder.id);
+              }}>{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</button>
+            <details className="folder-actions">
+              <summary aria-label={'گزینه‌های پوشهٔ '+folder.name}>⋯</summary>
+              {(['rename','delete'] as const).map(action=><button type="button" key={action} onClick={event=>{
+                event.currentTarget.closest('details')?.removeAttribute('open');
+                setFolderError('');setFolderEdit({action,id:folder.id,name:folder.name});folderDialog.current?.showModal();
+              }}>{action==='rename'?'تغییر نام پوشه':'حذف پوشه'}</button>)}
+            </details>
+          </div>
+          <div className="history-list folder-threads" id={'folder-'+folder.id} hidden={!openFolders[folder.id]}>
+            {folderPages[folder.id]?.items.map(conversationRow)}
+            {folderPages[folder.id]?.more&&<button type="button" className="secondary conversation-load-more"
+              onClick={()=>void loadFolder(folder.id,folderPages[folder.id].next)}>نمایش گفت‌وگوهای بیشتر</button>}
+          </div>
         </div>)}
+      </section>}
+      <button type="button" className="nav-section-title conversation-list-toggle"
+        aria-expanded={conversationListOpen} aria-controls="product-conversation-list"
+        onClick={()=>{setConversationListOpen(open=>!open);setConversationMenu(null);cancelLongPress();}}>
+        <span aria-hidden="true">{conversationListOpen?'▾':'◂'}</span>گفت‌وگوهای شما
+      </button>
+      <div id="product-conversation-list" hidden={!conversationListOpen}>
+      {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
+        {pendingDrafts.map(draft=><button type="button" key={draft}
+          className={'nav-thread'+(selected===draft?' is-current':'')}
+          onClick={()=>setSelected(draft)}>
+          <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
+        </button>)}
+      </div>}
+      <p role="status" data-testid="history-state" className="history-state">
+        {listState==='loading'?'در حال بارگذاری…':
+        listState==='unauthorized'?'نشست پایان یافته است.':
+        listState==='error'?'بازخوانی تاریخچه کامل نشد.':
+        list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
+      </p>
+      <nav aria-label="مکالمات ثبت‌شده" className="history-list">
+        {list.items.map(conversationRow)}
       {list.more&&<button type="button" className="secondary conversation-load-more"
         onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
       </nav>
@@ -1099,6 +1209,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         trigger.focus({preventScroll:true});setConversationMenu(null);
         void changeSidebar(conversation,{action:'archive',value:true});
       }}>آرشیو کردن</button>
+      <button type="button" role="menuitem" disabled={sidebarBusy} onClick={()=>{
+        const {conversation,trigger}=conversationMenu;
+        setMoveTarget(conversation);setMoveFolder('');
+        trigger.focus({preventScroll:true});setConversationMenu(null);
+        void refreshFolders();moveDialog.current?.showModal();
+      }}>انتقال به پوشه</button>
       <button type="button" role="menuitem" onClick={()=>{
         setDeleteTarget(conversationMenu.conversation);
         conversationMenu.trigger.focus({preventScroll:true});
@@ -1106,6 +1222,35 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         deleteDialog.current?.showModal();
       }}>حذف گفت‌وگو</button>
     </div>}
+    <dialog ref={folderDialog} className="active-sessions" aria-labelledby="folder-dialog-title" dir="rtl"
+      onCancel={event=>{if(sidebarBusy)event.preventDefault();}}>
+      <form onSubmit={event=>{event.preventDefault();void saveFolder();}}>
+        <h2 id="folder-dialog-title">{folderEdit.action==='create'?'پوشهٔ جدید':
+          folderEdit.action==='rename'?'تغییر نام پوشه':'حذف پوشه'}</h2>
+        {folderEdit.action==='delete'?<p>گفت‌وگوهای «{folderEdit.name}» حذف نمی‌شوند و به فهرست عمومی برمی‌گردند.</p>:
+          <label>نام پوشه <input autoFocus required value={folderEdit.name} maxLength={120}
+            onChange={event=>setFolderEdit(old=>({...old,name:event.target.value}))}/></label>}
+        {folderError&&<p role="alert">{folderError}</p>}
+        <button type="submit" disabled={sidebarBusy||(folderEdit.action!=='delete'&&!folderEdit.name.trim())}>
+          {folderEdit.action==='delete'?'حذف پوشه':'ذخیره'}</button>
+        <button type="button" disabled={sidebarBusy} onClick={()=>folderDialog.current?.close()}>انصراف</button>
+      </form>
+    </dialog>
+    <dialog ref={moveDialog} className="active-sessions" aria-labelledby="move-folder-title" dir="rtl"
+      onCancel={event=>{if(sidebarBusy)event.preventDefault();}}>
+      <form onSubmit={event=>{
+        event.preventDefault();
+        if(moveTarget)void changeSidebar(moveTarget,{action:'move',value:moveFolder||null});
+      }}>
+        <h2 id="move-folder-title">انتقال به پوشه</h2>
+        <label>پوشهٔ مقصد <select value={moveFolder} onChange={event=>setMoveFolder(event.target.value)}>
+          <option value="">خارج از پوشه</option>
+          {folderList.map(folder=><option key={folder.id} value={folder.id}>{folder.name}</option>)}
+        </select></label>
+        <button type="submit" disabled={sidebarBusy}>انتقال</button>
+        <button type="button" disabled={sidebarBusy} onClick={()=>moveDialog.current?.close()}>انصراف</button>
+      </form>
+    </dialog>
     <dialog ref={renameDialog} className="active-sessions conversation-rename" aria-labelledby="rename-thread-title"
       onCancel={event=>{if(sidebarBusy)event.preventDefault();}}>
       <form onSubmit={event=>{

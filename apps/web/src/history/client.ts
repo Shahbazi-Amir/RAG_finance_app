@@ -8,7 +8,7 @@ import { conformsToProductV1 } from './product-validation.ts';
 
 export type ConversationView = { id:string; title:string|null; state:string; pinnedAt?:string|null };
 export type ConversationListView = 'active'|'archived';
-export type SidebarMutation = {action:'pin'|'archive';value:boolean}|{action:'rename';value:string};
+export type SidebarMutation = {action:'pin'|'archive';value:boolean}|{action:'rename';value:string}|{action:'move';value:string|null};
 export type MessageView = { id:string; conversationId:string; role:'user'|'assistant'; text:string; answerId:string|null };
 export type AnswerView = { id:string; conversationId:string; messageId:string; payload:Answer };
 export type HistoryPage<T> = { items:T[]; next:string|null; more:boolean; owner:string };
@@ -221,9 +221,37 @@ export async function updateConversationSidebar(id:string,mutation:SidebarMutati
   if((await response.json().catch(()=>null))?.updated!==true)invalid();
 }
 
-export async function conversations(limit=20,cursor:string|null=null,view:ConversationListView|null=null):
+export type Folder = {id:string;name:string;activeCount:number};
+export type FolderMutation = {action:'create';name:string}|{action:'rename';id:string;name:string}|{action:'delete';id:string};
+
+export async function folders():Promise<{owner:string;items:Folder[]}>{
+  const result=object(await api('folders'));
+  const items=list(result.items).map(value=>{
+    const row=object(value),id=text(row.id),name=text(row.name),count=row.active_count;
+    if(!/^[0-9a-f]{32}$/.test(id)||!name.trim()||[...name].length>120||
+       typeof count!=='number'||!Number.isSafeInteger(count)||count<0)invalid();
+    return {id,name,activeCount:count as number};
+  });
+  unique(items.map(item=>item.id));
+  return {owner:text(result.owner_user_id),items};
+}
+
+export async function updateFolder(mutation:FolderMutation,csrf:string):Promise<void>{
+  let response:Response;
+  try{
+    response=await fetch('/api/history/folders',{
+      method:'POST',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(10_000),
+      headers:{'X-CSRF-Token':csrf,'Content-Type':'application/json'},body:JSON.stringify(mutation),
+    });
+  }catch{throw new HistoryFailure(0,'unknown');}
+  if(response.status===401)throw new HistoryFailure(401,'unauthorized');
+  if(response.status===409)throw new HistoryFailure(409,'conflict');
+  if(!response.ok)throw new HistoryFailure(response.status,'unknown');
+}
+
+export async function conversations(limit=20,cursor:string|null=null,view:ConversationListView|null=null,folder:string|null=null):
   Promise<HistoryPage<ConversationView>>{
-  const {sidebar,...base}=object(await api('conversations?'+params({limit,cursor,view})));
+  const {sidebar,...base}=object(await api('conversations?'+params({limit,cursor,view,folder})));
   if(sidebar!==undefined&&!view)invalid();
   const metadata=sidebar===undefined?null:object(sidebar);
   const o=doc(base,'conversation_page');

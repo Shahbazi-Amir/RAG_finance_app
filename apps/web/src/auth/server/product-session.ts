@@ -52,12 +52,15 @@ async function privateConfig(){
     key:contents[3],issuer,audience,kid};
 }
 export async function productRequest(
-  operation:'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
+  operation:'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
   query='',operationId='',rawBody=''):Promise<ProductReply>{
   if(!/^[A-Za-z0-9_-]{43,256}$/.test(active.sessionVerifier)||
      !/^[A-Za-z0-9_-]{1,128}$/.test(active.ownerId)||
      !Number.isSafeInteger(active.epoch)||active.epoch<0||
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
+  const isFolders=operation==='folders',isFolderMutation=operation==='folder-mutation';
+  if((isFolders||isFolderMutation)&&(query||operationId||
+     (isFolderMutation?!rawBody||Buffer.byteLength(rawBody)>1024:Boolean(rawBody))))deny();
   const isList=operation==='history',isRevoke=operation==='revoke';
   const isMessages=operation==='messages',isStatus=operation==='status';
   const isEngineStatus=operation==='engine-status';
@@ -74,7 +77,7 @@ export async function productRequest(
   const validId=/^[A-Za-z0-9_-]{1,64}$/;
   const isCancel=operation==='cancel';
   const isDelete=operation==='soft-delete',isSidebar=operation==='sidebar';
-  const listPaging=/^\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[A-Za-z0-9_-]{1,512})?(?:&view=(?:active|archived))?$/;
+  const listPaging=/^\?limit=(?:[1-9][0-9]?|100)(?:&cursor=[A-Za-z0-9_-]{1,512})?(?:&view=(?:active(?:&folder=(?:-|[0-9a-f]{32}))?|archived))?$/;
   if(isSidebar&&(query||!validId.test(operationId)||!rawBody||Buffer.byteLength(rawBody)>1024))deny();
   if(isDelete&&(query||!validId.test(operationId)||rawBody))deny();
   if(isList&&(!listPaging.test(query)||operationId||rawBody))deny();
@@ -86,7 +89,7 @@ export async function productRequest(
       (stagingRequested()?!stagingSendEnabled():
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
   const c=await privateConfig();
-  const rawPath=isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList?'/v1/conversations':
+  const rawPath=isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -96,9 +99,9 @@ export async function productRequest(
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
   const rawQuery=(isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
-  const method=(isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
+  const method=(isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
-    isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
+    isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,

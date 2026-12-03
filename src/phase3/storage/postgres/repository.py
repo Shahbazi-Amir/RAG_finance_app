@@ -9,6 +9,7 @@ import uuid
 from pathlib import Path
 
 from jsonschema import Draft202012Validator, FormatChecker
+from psycopg.errors import UniqueViolation
 from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
@@ -77,10 +78,46 @@ def soft_delete_conversation(conn, owner, conversation_id):
     return result["deleted_at"].isoformat()
 
 
+def list_folders(conn, owner):
+    scoped(conn, owner)
+    return conn.execute("""SELECT f.id,f.name,count(c.id) AS active_count
+        FROM history_l1.folders f LEFT JOIN history_l1.conversations c
+        ON c.owner_id=f.owner_id AND c.folder_id=f.id AND c.state='active'
+        AND c.deleted_at IS NULL AND c.archived_at IS NULL
+        WHERE f.owner_id=%s GROUP BY f.id,f.owner_id
+        ORDER BY f.created_at,f.id""", (owner,)).fetchall()
+
+
+def mutate_folder(conn, owner, action, folder_id, name):
+    scoped(conn, owner)
+    if action == "delete":
+        row = conn.execute("""DELETE FROM history_l1.folders
+            WHERE owner_id=%s AND id=%s RETURNING id""", (owner, folder_id)).fetchone()
+        if row is None:
+            raise NotFound("NOT_FOUND")
+        return row
+    try:
+        if action == "create":
+            return conn.execute("""INSERT INTO history_l1.folders(owner_id,id,name)
+                VALUES (%s,%s,%s) RETURNING id,name""", (owner,uid(),name)).fetchone()
+        row = conn.execute("""UPDATE history_l1.folders SET name=%s
+            WHERE owner_id=%s AND id=%s RETURNING id,name""", (name,owner,folder_id)).fetchone()
+    except UniqueViolation:
+        raise Conflict("FOLDER_NAME_EXISTS") from None
+    if row is None:
+        raise NotFound("NOT_FOUND")
+    return row
+
+
 def update_conversation_sidebar(conn, owner, conversation_id, action, value):
     scoped(conn, owner)
     if action == "rename":
         assignment = "title=%s"
+    elif action == "move":
+        if value is not None and conn.execute("""SELECT id FROM history_l1.folders
+            WHERE owner_id=%s AND id=%s FOR KEY SHARE""", (owner,value)).fetchone() is None:
+            raise NotFound("NOT_FOUND")
+        assignment = "folder_id=%s"
     else:
         column = {"pin": "pinned_at", "archive": "archived_at"}[action]
         assignment = f"{column}=CASE WHEN %s THEN COALESCE({column}, clock_timestamp()) ELSE NULL END"
@@ -338,7 +375,7 @@ def latest_attempts_by_message(conn, owner, conversation, messages):
     return {row["user_message_id"]: row for row in rows}
 
 def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_title=False,
-                       sidebar=None, exclude_archived=False):
+                       sidebar=None, exclude_archived=False, folder=None):
     if not 1<=limit<=100:
         raise ValueError("limit")
     with conn.transaction():
@@ -354,6 +391,14 @@ def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_titl
         if sidebar is not None:
             q+=" AND deleted_at IS NULL AND (archived_at IS NOT NULL)=%s AND created_at<=%s"
             params.extend((sidebar == "archived",anchor))
+            if folder == "-":
+                q+=" AND folder_id IS NULL"
+            elif folder is not None:
+                if conn.execute("SELECT id FROM history_l1.folders WHERE owner_id=%s AND id=%s",
+                                (owner,folder)).fetchone() is None:
+                    raise NotFound("NOT_FOUND")
+                q+=" AND folder_id=%s"
+                params.append(folder)
             if last is not None:
                 q+=f""" AND ({pinned},created_at,id COLLATE "C")<(%s,%s,%s)"""
                 params+=list(last)
