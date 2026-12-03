@@ -240,7 +240,7 @@ class RealProductSession011(unittest.TestCase):
         t = token or self.signed(pending, query=raw_query, override=override)[0]
         return self.request("GET", LIST, t, query=query)
 
-    def test_sidebar_metadata_mutations_and_filtered_keyset(self):
+    def test_API011_05_sidebar_metadata_mutations_and_filtered_keyset(self):
         a, b = self.login("A"), self.login("B")
         target = self.seed(a, "sidebar-old")
         others = [self.seed(a, f"sidebar-{n}") for n in range(21)]
