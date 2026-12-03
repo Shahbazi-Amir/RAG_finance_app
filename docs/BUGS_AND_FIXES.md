@@ -67,7 +67,7 @@ Here FIXED records a delivered correction with the stated evidence. Owner accept
 | BUG-27 | 3 · Composer | Replace the red composer outline with the existing green focus treatment. | FIXED in `2604a4451a36c3eabf21764ce459d54c23739531` |
 | BUG-28 | 3 · SPEC-V02-6 | Soft delete chats while retaining their data in PostgreSQL. | OPEN |
 | BUG-29 | 4 · SPEC-V02-7 | Provide email-based forgotten-password recovery. | OPEN |
-| BUG-30 | 4 · SPEC-V02-8 | Use simpler, friendlier wording while preserving citation requirements. | OPEN |
+| BUG-30 | 4 · SPEC-V02-8 | Use simpler, friendlier wording while preserving citation requirements. | FIXED · live cited answer |
 | BUG-31 | 4 · Infrastructure | Reassess the absence of AVX2 on the current Arvan CPU after the pilot. | DEFERRED |
 | BUG-45 | Response policy · SPEC-V02-6E | Complete recognized standalone greetings, identity and nonfinancial topic prompts locally. Football rendered in 1.02 s. Financial and contextual prompts retain grounded retrieval. | FIXED |
 | BUG-46 | Queue and message UX · follow-up to BUG-01 | Retain the bounded queue and render minute-scale guidance. A live same-owner admission returned ENGINE_BUSY with Retry-After 5. The UI rendered only minute copy when that response was replayed. | FIXED |
@@ -109,7 +109,7 @@ The annotated stable tag `v0.2.4-arvan-100users-stable` points to `f188cefa1bb44
 | BUG-40 | SPEC-V02-6B | Align cold-query polling and timeout presentation so interim state does not show a false no-answer. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
 | BUG-41 | SPEC-V02-6B | The sidebar offers more conversations after only two items. Size the initial list to the available viewport height and place the load-more action at the end of the list. | FIXED · [live evidence](reports/SPEC-V02-6B-CHAT-UX-SOFTDELETE-REPORT.md#ماتریس-زنده) |
 | BUG-29 | SPEC-V02-7 | Connect the password recovery entry to verified email delivery and SMTP. The 6A hotfix adds an in-form help disclosure. | OPEN |
-| BUG-30 | SPEC-V02-8 | Simpler, friendlier wording with the citation requirement intact. | OPEN |
+| BUG-30 | SPEC-V02-8 | Simpler, friendlier wording with the citation requirement intact. | FIXED · live cited answer |
 | BUG-31 | Infrastructure | Reassess the absence of AVX2 on the Arvan CPU after the pilot. | DEFERRED |
 
 | ID | 6A correction | Code status | Commit |
@@ -190,5 +190,7 @@ The annotated stable baseline `v0.2.9-arvan-100users-stable` points to `acf13500
 
 | ID | Scope | Status |
 | --- | --- | --- |
-| BUG-50 | Retry a failed answer in place on the existing user message and retain a single question after reload. | In review |
-| BUG-51 | Verified account identity in the footer and a multi-section account settings dialog. | In review |
+| BUG-50 | Retry a failed answer in place on the existing user message and retain a single question after reload. | FIXED · live Chrome |
+| BUG-51 | Verified account identity in the footer and a multi-section account settings dialog. | FIXED · live Chrome |
+
+[Deployment and browser evidence](reports/SPEC-V02-8-ROUTER-TONE-RETRY-SETTINGS-REPORT.md). The expanded scope router bypassed retrieval for the presidential query. The expanded routing behavior is verified. The under-3-second browser latency target remains open (3.85–4.04 s). A fresh contextual financial answer retained citations and rendered in 46.39 s. BUG-21 remains open for historical attribution.
