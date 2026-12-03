@@ -13,6 +13,7 @@ export default async function HistoryPage(){
   const staging=stagingRequested();
   const authenticated=staging||process.env.AUTH_CI_LOGIN_MODE==='true';
   let logoutCsrf:string|undefined;
+  let accountName:string|undefined;
   if(authenticated){
     if(!secureBrowser(request))return <p role="alert">ورود امن در دسترس نیست.</p>;
     const active=handle?await getActive(handle).catch(()=>undefined):null;
@@ -27,9 +28,17 @@ export default async function HistoryPage(){
       if(result.status!==200)return <p role="alert">تأیید نشست در دسترس نیست.</p>;
     }
     logoutCsrf=csrf(handle);
+    // The hint was verified by the OIDC bootstrap and stored in the encrypted BFF alias.
+    // Pass only the bounded display claim, never the token.
+    try{
+      const payload=active.idTokenHint?.split('.')[1];
+      const name=payload?JSON.parse(Buffer.from(payload,'base64url').toString('utf8')).preferred_username:null;
+      if(typeof name==='string'&&name.trim()&&[...name].length<=128&&
+        !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name))accountName=name;
+    }catch{/* Older sessions can lack the optional identity display claim. */}
   }else if(handle&&secureBrowser(request)){
     // The isolated UI fixture renders independently of staged authentication.
     try{logoutCsrf=csrf(handle);}catch{/* Auth configuration is unavailable. */}
   }
-  return <ProductChat logoutCsrf={logoutCsrf} recoverExpiredSession={staging}/>;
+  return <ProductChat logoutCsrf={logoutCsrf} recoverExpiredSession={staging} accountName={accountName}/>;
 }

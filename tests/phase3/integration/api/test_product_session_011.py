@@ -240,6 +240,29 @@ class RealProductSession011(unittest.TestCase):
         t = token or self.signed(pending, query=raw_query, override=override)[0]
         return self.request("GET", LIST, t, query=query)
 
+    def test_API011_06_retry_receipt_reuses_owner_message_for_reload(self):
+        a = self.login("A")
+        owner = a["owner_id"]
+        payload = {"kind":"send_message_request","contract_version":"product.v1",
+                   "requested_conversation_id":None,"client_message_id":history_api.uid(),
+                   "idempotency_key":history_api.uid(),"question":"پرسش مالی برای تلاش مجدد"}
+        with psycopg.connect(os.environ["DB_APP_DSN"], autocommit=True, row_factory=dict_row) as conn:
+            original = history_api.send_t1(conn, owner, payload, history_api.uid(), history_api.uid())
+            thread, message = original["resolved_conversation_id"], original["message_id"]
+            retry = {**payload,"requested_conversation_id":thread,"client_message_id":history_api.uid(),
+                     "idempotency_key":history_api.uid()}
+            created = history_api.send_t1(conn, owner, retry, history_api.uid(), history_api.uid(),
+                                          retry_message=message)
+            replayed = history_api.send_t1(conn, owner, retry, history_api.uid(), history_api.uid(),
+                                           retry_message=message)
+            self.assertEqual(created["message_id"],message)
+            self.assertEqual(replayed["disposition"],"replayed")
+            page = history_api.list_messages(conn,owner,thread)
+            self.assertEqual([item["message_id"] for item in page["items"]],[message])
+            with self.assertRaises(history_api.NotFound):
+                history_api.send_t1(conn, owner, {**retry,"client_message_id":history_api.uid(),
+                    "question":"پرسش متفاوت"}, history_api.uid(), history_api.uid(), retry_message=message)
+
     def test_API011_05_sidebar_metadata_mutations_and_filtered_keyset(self):
         a, b = self.login("A"), self.login("B")
         target = self.seed(a, "sidebar-old")

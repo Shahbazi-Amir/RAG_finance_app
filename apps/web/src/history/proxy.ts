@@ -117,7 +117,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     }else if(quota){
       if(query.size!==0)return new Response(null,{status:422,headers:noStore});
     }else{
-      if(query.size!==0||request.headers.get('origin')!==publicOrigin()||
+      const retry=query.get('retry');
+      if((query.size!==0&&(!send||query.size!==1||!retry||!/^[A-Za-z0-9_-]{1,64}$/.test(retry)))||
+         request.headers.get('origin')!==publicOrigin()||
          request.headers.get('sec-fetch-site')!=='same-origin'||
          !request.headers.get('content-type')?.startsWith('application/json'))
         return new Response(null,{status:403,headers:noStore});
@@ -129,6 +131,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         if(!conformsToProductV1(value,'send_message_request'))
           return new Response(null,{status:422,headers:noStore});
       }catch{return new Response(null,{status:422,headers:noStore});}
+      if(retry)signedQuery='?retry='+retry;
     }
     try{
       const operation=cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':quota?'daily-quota':listed?'history':thread?'messages':

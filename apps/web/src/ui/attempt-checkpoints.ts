@@ -11,6 +11,15 @@ export type AttemptCheckpoint=Pick<SendRequest,
     created_at:number;resolved_conversation_id:string|null
   };
 type StoragePort=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
+export function newAttemptCheckpoint(request:SendRequest):AttemptCheckpoint{
+  return {
+    requested_conversation_id:request.requested_conversation_id,
+    client_message_id:request.client_message_id,
+    idempotency_key:request.idempotency_key,
+    created_at:Date.now(),
+    resolved_conversation_id:null,
+  };
+}
 const id=(x:unknown):x is string=>
   typeof x==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(x);
 const key=(x:unknown):x is string=>

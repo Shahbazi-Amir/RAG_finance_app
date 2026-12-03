@@ -537,3 +537,49 @@ def test_generation_error_telemetry_stores_only_error_class_and_status(tmp_path)
         assert b"private-provider-detail" not in service.telemetry.path.read_bytes()
     finally:
         service.close()
+
+
+def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
+    from threading import Event
+    from src.phase3.rag_runtime.arvan_live_dispatch import _parse_scope_route, WARM_TONE_GUIDANCE
+
+    assert "تودل‌برو" in WARM_TONE_GUIDANCE and "NO_ANSWER" in WARM_TONE_GUIDANCE
+    assert _parse_scope_route('{"route":"OUT_OF_SCOPE"}') == "OUT_OF_SCOPE"
+    assert _parse_scope_route('```json\n{"route":"GREETING"}\n```') == "FINANCIAL"
+    assert _parse_scope_route('{"route":"GREETING","route":"IDENTITY"}') == "FINANCIAL"
+    assert _parse_scope_route("not json") == "FINANCIAL"
+
+    router = Mock(side_effect=["OUT_OF_SCOPE", RuntimeError("router timeout")])
+    generate = Mock(return_value=ANSWER)
+    worker = Mock(side_effect=lambda req, _: {
+        "attempt_id": req["attempt_id"], "source": {"question": req["question"]}})
+    service = ArvanLiveDispatch(tmp_path / "worker", generate, LiveAnswerStore(tmp_path), scope_router=router)
+    service._exchange = worker
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    try:
+        done1 = Event()
+        permit1 = CommittedDispatchPermit("owner", AttemptBinding(
+            binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+        assert service.reserve_slot("owner")
+        service.enqueue(permit1, binding, "رییس جمهور ایران کیه؟", "m1", on_complete=lambda *_: done1.set())
+        assert done1.wait(5)
+        res1 = service.read(binding, "m1")
+        assert res1["outcome"] == "CONVERSATIONAL"
+        assert "پرسش‌های سواد مالی" in res1["reply"]
+        worker.assert_not_called()
+        generate.assert_not_called()
+
+        done2 = Event()
+        b2 = replace(binding, attempt_id="e" * 32)
+        permit2 = CommittedDispatchPermit("owner", AttemptBinding(
+            b2.attempt_id, b2.attempt_request_id, b2.attempt_trace_id), uuid4())
+        assert service.reserve_slot("owner")
+        service.enqueue(permit2, b2, "لطفاً این مسئله را شرح بده", "m2", on_complete=lambda *_: done2.set())
+        assert done2.wait(5)
+        assert service.read(b2, "m2")["outcome"] == "ANSWER"
+        worker.assert_called_once()
+        generate.assert_called_once()
+        assert router.call_count == 2
+    finally:
+        service.close()

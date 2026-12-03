@@ -41,6 +41,27 @@ CITATION_REPAIR_GUIDANCE = (
     "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
     "نمی‌کنند، NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
 )
+WARM_TONE_GUIDANCE = (
+    "\nبیان پاسخ را ساده، صمیمی، تودل‌برو و قابل‌فهم برای عموم بنویس؛ "
+    "از واژه‌های خشک اداری پرهیز کن و مفاهیم مالی را روان و کاربردی توضیح بده، "
+    "اما تمام استنادها، نقل‌قول‌های دقیق از منابع و مرز NO_ANSWER را بدون کوچک‌ترین تغییر "
+    "یا افزودن ادعای خارج از منبع حفظ کن."
+)
+SCOPE_ROUTER_TIMEOUT_SECONDS = 5
+SCOPE_ROUTER_SYSTEM_PROMPT = (
+    "تو فقط یک مسیریاب فوق‌سریع برای دستیار سواد مالی فارسی هستی. "
+    "بر اساس پرسش کاربر فقط یکی از این ۴ برچسب را در قالب JSON دقیق برگردان: "
+    '{"route":"FINANCIAL"} یا {"route":"OUT_OF_SCOPE"} یا {"route":"GREETING"} یا {"route":"IDENTITY"}. '
+    "قواعد: "
+    "1) FINANCIAL: هر پرسش مرتبط با سواد مالی، پول، بودجه، پس‌انداز، بدهی، وام، بانک، سرمایه‌گذاری، "
+    "بورس، بیمه، مالیات، تورم، اقتصاد فردی، کسب درآمد یا شغل/شغل دوم، یا پرسش ترکیبی که حتی یک بخش مالی دارد. "
+    "در صورت تردید همیشه FINANCIAL برگردان. "
+    "2) GREETING: صرفاً احوالپرسی، تشکر یا پرسش دربارهٔ موضوعات قابل پاسخ بدون سؤال مالی. "
+    "3) IDENTITY: صرفاً پرسش دربارهٔ هویت یا مدل هوش مصنوعی دستیار بدون سؤال مالی. "
+    "4) OUT_OF_SCOPE: صرفاً موضوعات کاملاً غیرمالی (سیاست، رییس‌جمهور، ورزش، فوتبال، آشپزی، فیلم، هواشناسی، "
+    "تاریخ، اطلاعات عمومی و مانند آن) بدون هیچ جنبهٔ مالی یا درآمدی. "
+    "هیچ توضیح اضافه‌ای ننویس؛ فقط همان شیء JSON."
+)
 
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
@@ -130,6 +151,119 @@ def conversational_reply(question):
             "سرمایه‌گذاری با هم صحبت کنیم.")
 
 
+def _route_reply_text(route):
+    if route == "OUT_OF_SCOPE":
+        return OUT_OF_SCOPE_REPLY
+    if route == "IDENTITY":
+        return "دستیار هوشمند مشاور سواد مالی"
+    if route == "GREETING":
+        return (
+            "سلام! من مشاور مالی‌ات هستم. خوشحالم که اینجایی. "
+            "اگر دوست داری، دربارهٔ سواد مالی، بودجه‌بندی، مدیریت بدهی، پس‌انداز یا "
+            "سرمایه‌گذاری با هم صحبت کنیم."
+        )
+    return None
+
+
+def _parse_scope_route(raw_content):
+    if not isinstance(raw_content, str):
+        return "FINANCIAL"
+    def unique(items):
+        if len(items) != 1 or items[0][0] != "route":
+            raise ValueError("invalid scope response")
+        return dict(items)
+    try:
+        parsed = json.loads(raw_content, object_pairs_hook=unique)
+    except ValueError:
+        return "FINANCIAL"
+    route = parsed.get("route") if isinstance(parsed, dict) else None
+    return route if isinstance(route, str) and route in {
+        "FINANCIAL", "OUT_OF_SCOPE", "GREETING", "IDENTITY",
+    } else "FINANCIAL"
+
+
+_FINANCIAL_CUES = re.compile(
+    r"مالی|پول|بودجه|پس[\s‌]*انداز|بدهی|وام|بانک|سرمایه|بورس|بیمه|مالیات|تورم|"
+    r"اقتصاد|درآمد|شغل|حقوق|دستمزد|قیمت|هزینه|خرج|مخارج|دارایی|اعتبار|پرداخت|سود|خرید|فروش|قسط"
+)
+
+
+def build_scope_router(diagnostic_root, gateway_settings):
+    """Build a bounded, fail-safe pre-RAG scope classifier on the pinned HTTPS gateway."""
+    from urllib import parse, request
+
+    receipt_sha = "7c4d5a8867ef4ac62cbf7171185d92e74f1be6f6214a35abbcf04be0de77b37e"
+    receipt = None
+    for path in diagnostic_root.glob("C028_one_diagnostic_*/C028.summary.*.json"):
+        if path.is_file():
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() == receipt_sha:
+                receipt = json.loads(raw)
+                break
+    values = {}
+    for line in gateway_settings.read_text(encoding="utf-8-sig").splitlines():
+        m = re.fullmatch(r"\s*(?:export\s+)?(ARVAN_GATEWAY_URL|ARVAN_GATEWAY_API_KEY)\s*=\s*(.*)", line)
+        if m:
+            key, val = m.groups()
+            if key in values:
+                raise ValueError("GATEWAY_SETTINGS_DUPLICATE")
+            val = val.strip()
+            if val.startswith(("'", '"')):
+                if len(val) < 2 or val[-1] != val[0]:
+                    raise ValueError("GATEWAY_SETTINGS_INVALID")
+                val = val[1:-1]
+            else:
+                val = val.split(" #", 1)[0].strip()
+            values[key] = val
+    parts = parse.urlsplit(values.get("ARVAN_GATEWAY_URL", ""))
+    secret = values.get("ARVAN_GATEWAY_API_KEY", "")
+    endpoint = parse.urlunsplit(("https", parts.netloc, "/v1/chat/completions", "", ""))
+    if (parts.scheme != "https" or not parts.hostname or parts.username is not None
+            or parts.password is not None or parts.port is not None or parts.query or parts.fragment
+            or parts.path.rstrip("/") not in ("", "/v1", "/v1/chat/completions")
+            or not secret or "*" in secret or secret.startswith("<") or any(c.isspace() for c in secret)
+            or not receipt or receipt.get("http_status") != 200
+            or hashlib.sha256(endpoint.encode()).hexdigest() != receipt["identity"]["endpoint_fingerprint_sha256"]):
+        raise ValueError("GATEWAY_SETTINGS_INVALID")
+
+    class NoRedirect(request.HTTPRedirectHandler):
+        def redirect_request(self, *args):
+            return None
+
+    opener = request.build_opener(request.ProxyHandler({}), NoRedirect())
+    profile = {"model": ARVAN_ANSWER_MODEL, "temperature": 0, "max_tokens": 48}
+
+    def classify(question, turns=()):
+        if turns or len(question) > 400 or _FINANCIAL_CUES.search(normalized_query(question)):
+            return "FINANCIAL"
+        messages = [
+            {"role": "system", "content": SCOPE_ROUTER_SYSTEM_PROMPT},
+            {"role": "user", "content": json.dumps(
+                {"question": question},
+                ensure_ascii=False,
+            )},
+        ]
+        req = request.Request(
+            endpoint,
+            data=json.dumps({**profile, "messages": messages}).encode("utf-8"),
+            headers={"Authorization": "apikey " + secret, "Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with opener.open(req, timeout=SCOPE_ROUTER_TIMEOUT_SECONDS) as response:
+                raw = response.read(16385)
+            if len(raw) > 16384:
+                return "FINANCIAL"
+            doc = json.loads(raw)
+            content = doc["choices"][0]["message"]["content"]
+            return _parse_scope_route(content)
+        except Exception:
+            logging.getLogger(__name__).warning("ARVAN_SCOPE_ROUTER_FALLBACK_TO_RAG")
+            return "FINANCIAL"
+
+    return classify
+
+
 class LiveAnswerStore:
     """Durable results keyed by the authenticated owner and original question."""
 
@@ -150,10 +284,16 @@ class LiveAnswerStore:
         metadata.update({key: producer[key] for key in ("cache_hit", "contextualized", "failure_code")
                          if key in producer})
         with closing(sqlite3.connect(self.path)) as conn, conn:
-            conn.execute("INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?)",
+            saved = conn.execute("""INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(owner,conversation,message) DO UPDATE SET
+                    attempt=excluded.attempt,result=excluded.result,metadata=excluded.metadata
+                WHERE answers.attempt<>excluded.attempt
+                  AND json_extract(answers.result,'$.state')<>'READY'""",
                          (binding.owner_user_id, binding.resolved_conversation_id,
                           message, binding.attempt_id, json.dumps(result),
                           json.dumps(metadata)))
+            if saved.rowcount != 1:
+                raise sqlite3.IntegrityError("live result already finalized")
 
     def read(self, owner, conversation, messages):
         if not messages:
@@ -176,11 +316,12 @@ class LiveAnswerStore:
 
 
 class ArvanLiveDispatch:
-    def __init__(self, worker_socket, generate, store=None, *, rewrite=None):
+    def __init__(self, worker_socket, generate, store=None, *, rewrite=None, scope_router=None):
         self.worker_socket = worker_socket
         self.generate = generate
         self.store = store
         self.rewrite = rewrite
+        self.scope_router = scope_router
         self.telemetry = None
         self.attempt_ids = {}
         self.cache = None
@@ -190,6 +331,7 @@ class ArvanLiveDispatch:
         self.producer_issue_category = None
         self.retrieval = ThreadPoolExecutor(max_workers=1)
         self.generation = ThreadPoolExecutor(max_workers=2)
+        self.routing = ThreadPoolExecutor(max_workers=2)
         self.lock = Lock()
         self.results = {}
         self.completions = {}
@@ -231,7 +373,7 @@ class ArvanLiveDispatch:
         if hashlib.sha256(source).hexdigest() != ENGINE_SHA:
             raise DispatchClaimDenied()
         def citation_advisory(*, reasoning_retry=False):
-            instructions = advisory_style(reasoning_retry=reasoning_retry)
+            instructions = advisory_style(reasoning_retry=reasoning_retry) + WARM_TONE_GUIDANCE
             if reasoning_retry:
                 instructions += CITATION_REPAIR_GUIDANCE
             return instructions
@@ -263,7 +405,13 @@ class ArvanLiveDispatch:
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
             raise DispatchClaimDenied()
-        service = cls(worker_socket, generate, LiveAnswerStore(state), rewrite=rewrite_follow_up)
+        try:
+            scope_router = build_scope_router(diagnostic_root, gateway_settings)
+        except (ValueError, KeyError, TypeError, OSError):
+            logging.getLogger(__name__).warning("ARVAN_SCOPE_ROUTER_CONFIG_FALLBACK_TO_RAG")
+            scope_router = None
+        service = cls(worker_socket, generate, LiveAnswerStore(state),
+                      rewrite=rewrite_follow_up, scope_router=scope_router)
         service.producer_issue_category = producer_issue_category
         if service._exchange({"probe": True}, 5) != {"ready": True}:
             raise DispatchClaimDenied()
@@ -452,7 +600,43 @@ class ArvanLiveDispatch:
                 else:
                     self._finish(key, result)
                 return
+        if (self.scope_router is not None and share and self.store is not None
+                and len(question) <= 400 and not _FINANCIAL_CUES.search(normalized_query(question))):
+            self._submit(self.routing, self._route_and_retrieve, key, binding, message_id, question, turns, share)
+            return
         self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
+
+    def _route_and_retrieve(self, key, binding, message_id, question, turns, share):
+        if self._is_cancelled(key):
+            self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+            return
+        try:
+            with self._measure(binding, "rewrite_ms"):
+                route = self.scope_router(question, turns)
+        except Exception:
+            route = "FINANCIAL"
+        if route not in ("FINANCIAL", "OUT_OF_SCOPE", "GREETING", "IDENTITY"):
+            route = "FINANCIAL"
+        logging.getLogger(__name__).info("ARVAN_SCOPE_ROUTER route=%s", route)
+        if self._is_cancelled(key):
+            self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+            return
+        reply = _route_reply_text(route)
+        if reply:
+            result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply}
+            try:
+                with self._measure(binding, "save_ms"):
+                    self.store.save(binding, message_id, result, {
+                        "cache_hit": False, "contextualized": False})
+            except sqlite3.Error:
+                self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+            else:
+                self._finish(key, result)
+            return
+        try:
+            self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
+        except DispatchClaimDenied:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR")
 
     def _retrieve(self, key, binding, message_id, question, turns, share):
         attempt_id = binding.attempt_id
@@ -612,6 +796,7 @@ class ArvanLiveDispatch:
                 self.expiry.cancel()
         self.generation.shutdown(wait=False, cancel_futures=True)
         self.retrieval.shutdown(wait=False, cancel_futures=True)
+        self.routing.shutdown(wait=False, cancel_futures=True)
 
 
 def public_terminal_result(reason):

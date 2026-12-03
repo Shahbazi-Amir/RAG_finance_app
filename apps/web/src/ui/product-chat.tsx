@@ -12,12 +12,13 @@ import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
-import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,statusCorrelators,
+import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,statusCorrelators,newAttemptCheckpoint,
   type AttemptCheckpoint} from './attempt-checkpoints';
 
 type ListData={items:ConversationView[];next:string|null;more:boolean};
 type ThreadData={items:MessageView[];answers:AnswerView[];liveAnswers:Record<string,StagingLiveResult>;next:string|null;more:boolean};
 type Attempt= {record:AttemptCheckpoint;viewId:string;question:string|null;phase:HistoryStatus|'sending'|'transport_unknown'|'invalid_answer'|'status_error';
+  retry?:boolean;
   attemptId:string|null;messageId:string|null;answer:Answer|null;confirmed:boolean;
   engine:EngineStatus|null;engineUnavailable:boolean;
   sources:RetrievedSources|null;sourcesUnavailable:boolean;live?:StagingLiveResult};
@@ -127,7 +128,15 @@ function LiveProgress({attempt,onRetry}:{attempt:Attempt;onRetry?:()=>void}){
 function sessionStore():Storage|null{
   try{return window.sessionStorage;}catch{return null;}
 }
-export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{logoutCsrf?:string;recoverExpiredSession?:boolean}){
+const settingsTabs={
+  sessions:'نشست‌های فعال',usage:'مصرف',plan:'پلن',archive:'آرشیو',
+  profile:'پروفایل',personal:'شخصی‌سازی',support:'پشتیبانی',
+} as const;
+type SettingsTab=keyof typeof settingsTabs;
+
+export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName}:{
+  logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;
+}){
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
   const [listState,setListState]=useState<'loading'|'ready'|'error'|'unauthorized'>('loading');
   const [selected,setSelected]=useState<string>('draft:new');
@@ -151,6 +160,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
   const [archiveState,setArchiveState]=useState<'loading'|'ready'|'error'>('loading');
   const archiveEpoch=useRef(0);
   const settingsDialog=useRef<HTMLDialogElement>(null);
+  const [settingsTab,setSettingsTab]=useState<SettingsTab>('archive');
+  const [largerText,setLargerText]=useState(false);
+  const displayName=accountName??'حساب کاربری';
+  const avatar=accountName?Array.from(accountName)[0]?.toLocaleUpperCase():'ح';
   const sessionsDialog=useRef<ActiveSessionsHandle>(null);
   const accountTrigger=useRef<HTMLButtonElement>(null);
   const accountPanel=useRef<HTMLDivElement>(null);
@@ -652,6 +665,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     setAccountMenu(null);
     open();
   }
+  function chooseSettings(tab:SettingsTab){
+    setSettingsTab(tab);
+    if(tab==='archive')void loadArchive();
+    if(tab==='usage')void refreshQuota();
+  }
+  function openSettings(tab:SettingsTab){
+    accountAction(()=>{
+      chooseSettings(tab);
+      settingsDialog.current?.showModal();
+    });
+  }
   async function changeSidebar(target:ConversationView,mutation:SidebarMutation){
     if(!logoutCsrf||lost.current||sidebarMutation.current)return;
     sidebarMutation.current=true;
@@ -706,10 +730,6 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     if(selected!==id)composerInput.current?.focus({preventScroll:true});
     void loadList();
   }
-  function retryQuestion(question:string){
-    setDrafts(old=>({...old,[selected]:question}));
-    document.getElementById('product-question')?.focus({preventScroll:true});
-  }
   function stopAttempt(attempt:Attempt){
     const id=attempt.record.client_message_id;
     cancelled.current.add(id);
@@ -749,10 +769,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       void signal().catch(()=>undefined);
     }
   }
-  async function submit(e:FormEvent<HTMLFormElement>){
+  function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
+    void submitQuestion((drafts[selected]??'').trim());
+  }
+  async function submitQuestion(question:string,retryMessage?:string){
     if(lost.current||sending.current||listState!=='ready'||!canSend)return;
-    const question=(drafts[selected]??'').trim();
     if(!question)return;
     // A draft is a UI-only ID. The API allocates a real conversation on T1.
     const original=selected.startsWith('draft:')?null:selected;
@@ -761,10 +783,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
           original!==null&&(a.record.resolved_conversation_id??a.record.requested_conversation_id)===original)))
       return;
     const request=newSend(question,original);
-    const record:AttemptCheckpoint={
-      requested_conversation_id:request.requested_conversation_id,
-      client_message_id:request.client_message_id,idempotency_key:request.idempotency_key,
-      created_at:Date.now(),resolved_conversation_id:null};
+    const record=newAttemptCheckpoint(request);
     const s=sessionStore();
     if(!s||!retainCheckpoint(s,record)){
       setError('این مرورگر امکان ذخیرهٔ شناسهٔ پیگیری را ندارد؛ پرسش ارسال نشد.');
@@ -777,14 +796,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     restoreComposer.current=true;
     activeSend.current=record.client_message_id;
     sending.current=true;setBusy(true);setError('');
-    setDrafts(all=>({...all,[selected]:''}));
+    if(!retryMessage)setDrafts(all=>({...all,[selected]:''}));
     const attempt:Attempt={record,viewId:selected,question,phase:'sending',attemptId:null,
-      messageId:null,answer:null,confirmed:false,engine:null,engineUnavailable:false,
+      retry:!!retryMessage,messageId:retryMessage??null,answer:null,confirmed:false,engine:null,engineUnavailable:false,
       sources:null,sourcesUnavailable:false};
     attemptsRef.current={...attemptsRef.current,[record.client_message_id]:attempt};
     setAttempts(all=>({...all,[record.client_message_id]:attempt}));
     try{
-      const receipt=await sendMessage(request,controller.signal); // exactly one POST per user action
+      const receipt=await sendMessage(request,controller.signal,retryMessage);
       if(lost.current||controller.signal.aborted)return;
       void refreshQuota();
       setAttempts(all=>{const prev=all[record.client_message_id];return prev?
@@ -801,14 +820,15 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       void probe(record); // GET only
     }catch(e){
       if(controller.signal.aborted||invalidate(e)||lost.current)return;
-      if(e instanceof HistoryFailure&&(e.reason==='busy'||e.reason==='quota')){
+      if(e instanceof HistoryFailure&&(e.reason==='busy'||e.reason==='quota'||
+         (retryMessage&&[404,409,422].includes(e.status)))){
         forgetCheckpoint(s,record.client_message_id);
         setAttempts(all=>{
           const next={...all};
           delete next[record.client_message_id];
           return next;
         });
-        setDrafts(all=>({...all,[selected]:all[selected]||question}));
+        if(!retryMessage)setDrafts(all=>({...all,[selected]:all[selected]||question}));
         if(e.reason==='quota'&&e.dailyQuota)setQuota(e.dailyQuota);
         setError(failureLabel(e));
         return;
@@ -850,7 +870,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
     }
     jumpOnSend.current=false;
   },[attempts,selected]);
-  return <main className={'history-shell product-shell'+(sidebarCollapsed?' sidebar-collapsed':'')} dir="rtl">
+  return <main className={'history-shell product-shell'+(sidebarCollapsed?' sidebar-collapsed':'')+
+    (largerText?' product-large-text':'')} dir="rtl">
     <a href="#product-main" className="history-skip">
       رفتن به محتوای اصلی گفت‌وگو
     </a>
@@ -950,7 +971,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
               setAccountMenu(current=>current?null:{
                 right:window.innerWidth-rect.right,bottom:window.innerHeight-rect.top+6,
               });
-            }}><span className="account-avatar" aria-hidden="true">ح</span> حساب کاربری</button>
+            }}><span className="account-avatar" aria-hidden="true">{avatar}</span>
+            <span className="account-identity"><bdi>{displayName}</bdi><small>پایلوت</small></span></button>
           <dialog ref={logoutDialog} className="active-sessions" aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post">
@@ -963,7 +985,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       </div>
     </aside>
     {accountMenu&&<div ref={accountPanel} className="account-menu" role="menu" dir="rtl"
-      aria-label="منوی حساب کاربری" style={{right:accountMenu.right,bottom:accountMenu.bottom}}
+      aria-label="منوی حساب کاربری" style={{right:accountMenu.right,bottom:accountMenu.bottom,
+        maxHeight:`calc(100dvh - ${accountMenu.bottom+8}px)`}}
       onBlur={event=>{
         if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==accountTrigger.current)
           setAccountMenu(null);
@@ -973,11 +996,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         event.preventDefault();
         accountAction(()=>{});
       }}>
-      <button type="button" role="menuitem" onClick={()=>accountAction(()=>{
-        settingsDialog.current?.showModal();void loadArchive();
-      })}>تنظیمات</button>
-      <button type="button" role="menuitem" disabled={listState!=='ready'}
-        onClick={()=>accountAction(()=>sessionsDialog.current?.open())}>نشست‌های فعال</button>
+      <div className="account-menu-heading"><span className="account-avatar" aria-hidden="true">{avatar}</span>
+        <span className="account-identity"><bdi>{displayName}</bdi><small>پایلوت</small></span></div>
+      <button type="button" role="menuitem" onClick={()=>openSettings('plan')}>ارتقای پلن</button>
+      <button type="button" role="menuitem" onClick={()=>openSettings('personal')}>شخصی‌سازی</button>
+      <button type="button" role="menuitem" onClick={()=>openSettings('profile')}>پروفایل</button>
+      <button type="button" role="menuitem" onClick={()=>openSettings('archive')}>تنظیمات</button>
+      <hr/>
+      <button type="button" role="menuitem" onClick={()=>openSettings('support')}>پشتیبانی</button>
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
@@ -985,7 +1011,31 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
       <header><h2 id="account-settings-title">تنظیمات</h2>
         <button type="button" onClick={()=>settingsDialog.current?.close()}>بستن</button>
       </header>
-      <section aria-labelledby="archived-conversations-title">
+      <div className="settings-layout">
+      <nav aria-label="بخش‌های تنظیمات">
+        {(Object.keys(settingsTabs) as SettingsTab[]).map(tab=><button type="button" key={tab}
+          aria-current={tab===settingsTab?'page':undefined} onClick={()=>chooseSettings(tab)}>{settingsTabs[tab]}</button>)}
+      </nav>
+      <div className="settings-content">
+      {settingsTab==='sessions'&&<section><h3>نشست‌های فعال</h3>
+        <button type="button" disabled={listState!=='ready'} onClick={()=>sessionsDialog.current?.open()}>مدیریت نشست‌ها</button>
+      </section>}
+      {settingsTab==='usage'&&<section><h3>مصرف روزانه</h3>
+        {quota&&quota.limit!==null&&quota.remaining!==null?<div>
+          <label>پرسش‌های استفاده‌شده <progress value={quota.limit-quota.remaining} max={Math.max(1,quota.limit)}/></label>
+          <p>{quota.remaining.toLocaleString('fa-IR')} از {quota.limit.toLocaleString('fa-IR')} پرسش باقی مانده است.</p>
+        </div>:<p>{quota?'برای حساب شما سقف روزانه تعیین نشده است.':'سهمیهٔ روزانه در دسترس نیست.'}</p>}
+      </section>}
+      {settingsTab==='plan'&&<section><h3>پلن پایلوت</h3><p>ارتقای پلن در دورهٔ پایلوت در دسترس نیست.</p></section>}
+      {settingsTab==='profile'&&<section><h3>پروفایل</h3><p>نام کاربری <bdi>{displayName}</bdi></p></section>}
+      {settingsTab==='personal'&&<section><h3>شخصی‌سازی</h3>
+        <label><input type="checkbox" checked={largerText} onChange={event=>setLargerText(event.target.checked)}/> متن درشت گفت‌وگو</label>
+      </section>}
+      {settingsTab==='support'&&<section><h3>پشتیبانی</h3>
+        <p>وضعیت ارسال پرسش {canSend?'در دسترس است.':'در دسترس نیست.'}</p>
+        <button type="button" onClick={()=>void loadList()}>بازخوانی وضعیت تاریخچه</button>
+      </section>}
+      {settingsTab==='archive'&&<section aria-labelledby="archived-conversations-title">
         <h3 id="archived-conversations-title">گفت‌وگوهای آرشیوشده</h3>
         {archiveState==='loading'&&<p role="status">در حال بارگذاری…</p>}
         {archiveState==='error'&&<p role="status">بازخوانی آرشیو انجام نشد. <button type="button"
@@ -1005,7 +1055,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         </li>)}</ul>
         {archive.more&&<button type="button" disabled={archiveState==='loading'}
           onClick={()=>void loadArchive(archive.next)}>نمایش گفت‌وگوهای آرشیوشدهٔ بیشتر</button>}
-      </section>
+      </section>}
+      </div>
+      </div>
     </dialog>
     {conversationMenu&&<div ref={menuPanel} className="conversation-context-menu" role="menu" dir="rtl"
       aria-label="گزینه‌های گفت‌وگو" style={{
@@ -1118,8 +1170,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
             </article>
             {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
               ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
-              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={()=>retryQuestion(m.text)}/>:
-              attempt?<LiveProgress attempt={attempt} onRetry={()=>retryQuestion(m.text)}/>:
+              attempt?.retry?<LiveProgress attempt={attempt} onRetry={()=>void submitQuestion(m.text,m.id)}/>:
+              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={()=>void submitQuestion(m.text,m.id)}/>:
+              attempt?<LiveProgress attempt={attempt} onRetry={()=>void submitQuestion(m.text,m.id)}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
@@ -1128,7 +1181,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false}:{lo
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
           <Fragment key={a.record.client_message_id}>
             {a.question&&<article className="history-user"><p className="history-message-text">{a.question}</p></article>}
-            {a.question&&<LiveProgress attempt={a} onRetry={()=>retryQuestion(a.question!)}/>}
+            {a.question&&<LiveProgress attempt={a}/>}
           </Fragment>)}
         {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
           className="history-answer product-attempt"

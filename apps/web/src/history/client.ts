@@ -317,8 +317,11 @@ function acceptedReceipt(payload:unknown, original:SendRequest):{id:string;messa
      o.resolved_conversation_id!==original.requested_conversation_id)invalid();
   return {id:text(o.resolved_conversation_id),messageId:text(o.message_id)};
 }
-export async function sendMessage(original:SendRequest,signal?:AbortSignal):Promise<{id:string;messageId:string}>{
-  return acceptedReceipt(await api('messages','POST',original,signal),original);
+export async function sendMessage(original:SendRequest,signal?:AbortSignal,retryMessage?:string):Promise<{id:string;messageId:string}>{
+  if(retryMessage&&!/^[A-Za-z0-9_-]{1,64}$/.test(retryMessage))invalid();
+  const receipt=acceptedReceipt(await api('messages'+(retryMessage?'?retry='+retryMessage:''),'POST',original,signal),original);
+  if(retryMessage&&receipt.messageId!==retryMessage)invalid();
+  return receipt;
 }
 /** Poll is a GET of the original opaque correlators; it must not need the
  * question or accept a newly created Send payload after refresh. */

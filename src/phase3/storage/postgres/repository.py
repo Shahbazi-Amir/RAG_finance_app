@@ -129,10 +129,12 @@ def create_conversation(conn, owner, request, request_id, trace_id, *, rollback=
                     idempotency_key=request["idempotency_key"],payload_sha256=fp,
                     disposition="created",conversation=snapshot)
 
-def send_t1(conn, owner, request, request_id, trace_id, *, rollback=False):
+def send_t1(conn, owner, request, request_id, trace_id, *, rollback=False, retry_message=None):
     check_wire(request,"send_message_request")
     orig = request["requested_conversation_id"]
     fp = fingerprint(request,("client_message_id","requested_conversation_id","question"))
+    if retry_message:
+        fp = fingerprint({"send":fp,"retry":retry_message},("send","retry"))
     scope = json.dumps([owner,"send_message",orig,request["client_message_id"],
                         request["idempotency_key"]],ensure_ascii=False)
     with conn.transaction():
@@ -153,9 +155,16 @@ def send_t1(conn, owner, request, request_id, trace_id, *, rollback=False):
         else:
             _fetch_conversation(conn,owner,orig,lock=True)
             cid=orig
-        mid=uid()
-        conn.execute("""INSERT INTO history_l1.messages(owner_id,id,conversation_id,role,body)
-            VALUES(%s,%s,%s,'user',%s)""",(owner,mid,cid,request["question"]))
+        mid=retry_message or uid()
+        if retry_message:
+            row=conn.execute("""SELECT body FROM history_l1.messages
+                WHERE owner_id=%s AND conversation_id=%s AND id=%s AND role='user'""",
+                (owner,cid,mid)).fetchone()
+            if row is None or row["body"]!=request["question"]:
+                raise NotFound("NOT_FOUND")
+        else:
+            conn.execute("""INSERT INTO history_l1.messages(owner_id,id,conversation_id,role,body)
+                VALUES(%s,%s,%s,'user',%s)""",(owner,mid,cid,request["question"]))
         rid=uid()
         row=conn.execute("""INSERT INTO history_l1.send_receipts
           (id,owner_id,requested_conversation_id,resolved_conversation_id,user_message_id,
@@ -314,17 +323,19 @@ def read_status(conn,owner,query,request_id,trace_id, *, session_transaction=Fal
         return doc
 
 
-def terminal_codes_by_message(conn, owner, conversation, messages):
+def latest_attempts_by_message(conn, owner, conversation, messages):
     if not messages:
         return {}
     scoped(conn, owner)
-    rows = conn.execute("""SELECT r.user_message_id, a.error_code
+    rows = conn.execute("""SELECT DISTINCT ON (r.user_message_id)
+        r.user_message_id, a.id, a.state, a.error_code
         FROM history_l1.send_receipts r JOIN history_l1.execution_attempts a
           ON a.owner_id=r.owner_id AND a.send_receipt_id=r.id
         WHERE r.owner_id=%s AND r.resolved_conversation_id=%s
-          AND r.user_message_id=ANY(%s) AND a.state IN ('failed','attempt_unknown')
-          AND left(a.error_code,5)='LIVE_'""", (owner, conversation, messages)).fetchall()
-    return {row["user_message_id"]: row["error_code"] for row in rows}
+          AND r.user_message_id=ANY(%s)
+        ORDER BY r.user_message_id,r.created_at DESC,r.id DESC""",
+        (owner, conversation, messages)).fetchall()
+    return {row["user_message_id"]: row for row in rows}
 
 def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_title=False,
                        sidebar=None, exclude_archived=False):

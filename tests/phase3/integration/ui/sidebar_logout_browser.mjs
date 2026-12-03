@@ -132,7 +132,8 @@ try {
     const handle = freshCookie();
     const receiptId = randomUUID();
     await writePending(handle, {attemptId:randomUUID(), receiptId, ownerId:'fixture-owner',
-      epoch:0, generation:0, sessionVerifier:freshCookie()});
+      epoch:0, generation:0, sessionVerifier:freshCookie(),
+      idTokenHint:'fixture.'+Buffer.from(JSON.stringify({preferred_username:'pilot_fixture'})).toString('base64url')+'.fixture'});
     assert.equal(await activate(handle, receiptId), true);
     const context = await browser.newContext({ignoreHTTPSErrors:true,
       hasTouch:mobile,
@@ -178,6 +179,7 @@ try {
     const accountMenu=page.getByRole('menu',{name:'منوی حساب کاربری'});
     const openAccount=()=>account.click();
     await account.waitFor();
+    assert.match(await account.textContent(),/pilot_fixture/);
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
     const row=page.getByTestId('conversation-thread-fixture');
     const menu=page.getByRole('menu',{name:'گزینه‌های گفت‌وگو'});
@@ -187,17 +189,25 @@ try {
     if(!mobile){
       await openAccount();
       assert.deepEqual(await accountMenu.getByRole('menuitem').allTextContents(),
-        ['تنظیمات','نشست‌های فعال','خروج از حساب کاربری']);
+        ['ارتقای پلن','شخصی‌سازی','پروفایل','تنظیمات','پشتیبانی','خروج از حساب کاربری']);
       await page.keyboard.press('Escape');
       await accountMenu.waitFor({state:'hidden'});
       assert.equal(await account.evaluate(el=>el===document.activeElement),true);
       assert.equal(await page.locator('.history-sidebar-scroll').evaluate(
         el=>getComputedStyle(el).scrollbarWidth),'thin');
       await openAccount();
-      await accountMenu.getByRole('menuitem',{name:'نشست‌های فعال'}).click();
+      await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
+      const settingsDialog=page.getByRole('dialog',{name:'تنظیمات'});
+      const navigation=settingsDialog.getByRole('navigation',{name:'بخش‌های تنظیمات'});
+      assert.equal(await navigation.getByRole('button').count(),7);
+      await navigation.getByRole('button',{name:'نشست‌های فعال'}).click();
+      await settingsDialog.getByRole('button',{name:'مدیریت نشست‌ها'}).click();
       const sessions=page.getByRole('dialog',{name:'نشست‌های فعال'});
       await sessions.waitFor();
       await sessions.getByRole('button',{name:'بستن'}).click();
+      await navigation.getByRole('button',{name:'پروفایل'}).click();
+      await settingsDialog.getByText('pilot_fixture',{exact:true}).waitFor();
+      await settingsDialog.getByRole('button',{name:'بستن'}).click();
       const missingCsrf=await page.evaluate(()=>fetch('/api/history/conversations/thread-fixture/sidebar',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'pin',value:true}),
       }).then(response=>response.status));

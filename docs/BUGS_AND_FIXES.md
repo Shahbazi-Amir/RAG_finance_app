@@ -183,3 +183,12 @@ The locked annotated tag `v0.2.8-arvan-100users-stable` points to `e8bb5816ee85b
 BUG-21 remains open for historical attribution. The exact second-job question rendered a cited financial result from the live cache in 1.45 seconds. Its contextual follow-up used fresh retrieval and rendered a cited answer in 66.81 seconds. The dispatcher regression covers second-job, debt and financial-literacy routing.
 
 [6E deployment and browser evidence](reports/SPEC-V02-6E-UX-FASTGATE-ACCOUNTMENU-REPORT.md)
+
+### SPEC-V02-8 router, retry and account settings
+
+The annotated stable baseline `v0.2.9-arvan-100users-stable` points to `acf13500b55bca98e0126fc1da30a89710645b18`.
+
+| ID | Scope | Status |
+| --- | --- | --- |
+| BUG-50 | Retry a failed answer in place on the existing user message and retain a single question after reload. | In review |
+| BUG-51 | Verified account identity in the footer and a multi-section account settings dialog. | In review |

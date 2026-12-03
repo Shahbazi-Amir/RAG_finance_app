@@ -81,7 +81,7 @@ export async function productRequest(
   if(isRevoke&&(query||rawBody||!/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/.test(operationId)))deny();
   if(isMessages&&(!paging.test(query)||!validId.test(operationId)||rawBody))deny();
   if((isStatus||isEngineStatus||isSources||isLiveResult||isCancel)&&(!statusQuery.test(query)||operationId||rawBody))deny();
-  if(isSend&&(query||operationId||!rawBody||
+  if(isSend&&((query&&!/^\?retry=[A-Za-z0-9_-]{1,64}$/.test(query))||operationId||!rawBody||
       Buffer.byteLength(rawBody,'utf8')>8192||
       (stagingRequested()?!stagingSendEnabled():
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
@@ -95,7 +95,7 @@ export async function productRequest(
     isEngineStatus?'/v1/message-requests/engine-status':
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
-  const rawQuery=(isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel)?query.slice(1):'';
+  const rawQuery=(isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
   const method=(isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
     isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);

@@ -24,6 +24,7 @@ let finishSend;
 let acceptedSend = null;
 let historyReady = false;
 let engineBusy = false;
+let expectedRetry = null;
 try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -43,6 +44,7 @@ try {
       }
       if (acceptedSend&&path.endsWith('/messages')) {
         const request=req.postDataJSON();
+        if(expectedRetry)assert.equal(new URL(req.url()).searchParams.get('retry'),expectedRetry);
         return route.fulfill({status:202,json:{
           ...fixture('valid_send_message_receipt'),
           requested_conversation_id:request.requested_conversation_id,
@@ -81,7 +83,7 @@ try {
       if(id===ids[1]&&acceptedSend){
         const item={...fixture('valid_user_message'),conversation_id:id,message_id:acceptedSend.id,
           created_at:'2026-02-02T00:00:00Z',text:acceptedSend.question};
-        doc.items.push(item);
+        if(!doc.items.some(message=>message.message_id===item.message_id))doc.items.push(item);
         if(historyReady)doc.staging_live_answers[item.message_id]=acceptedSend.result;
       }
       Object.assign(doc.page, {limit: 30, has_more: false, next_cursor: null});
@@ -212,11 +214,33 @@ try {
   await send.click();
   await page.getByText('سامانه در حال حاضر شلوغ است؛ لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.').waitFor();
   assert.equal(await page.getByText(/۵ ثانیه/).count(),0);
+  engineBusy=false;
+  const retryQuestion='پیام '+titles[1]+' ABC-123';
+  expectedRetry=fixture('valid_user_message').message_id;
+  acceptedSend={id:expectedRetry,question:retryQuestion,result:{
+    state:'READY',outcome:'ANSWER',claims:[{text:'پاسخ پس از تلاش مجدد',quote:'شاهد',chunk_id:'chunk_1'}],
+  }};
+  historyReady=false;
+  const draft='پرسش بعدی آماده است';
+  assert.equal(await composer.inputValue(),draft);
+  await log.getByRole('button',{name:'تلاش مجدد',exact:true}).click();
+  await page.locator('.live-waiting').waitFor();
+  assert.equal(await composer.inputValue(),draft);
+  assert.equal(await log.getByText(retryQuestion,{exact:true}).count(),1);
+  historyReady=true;
+  await log.getByText('پاسخ پس از تلاش مجدد',{exact:true}).waitFor();
+  assert.equal(await log.getByText(retryQuestion,{exact:true}).count(),1);
+  assert.equal(await log.getByRole('button',{name:'تلاش مجدد',exact:true}).count(),0);
+  await page.reload();
+  await page.getByRole('button',{name:'بازکردن فهرست گفت‌وگوها'}).click();
+  await second.click();
+  await log.getByText('پاسخ پس از تلاش مجدد',{exact:true}).waitFor();
+  assert.equal(await log.getByText(retryQuestion,{exact:true}).count(),1);
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-login-required').waitFor();
   assert.equal(await log.getByText(/پیام گفت‌وگوی دوم/).count(), 0);
-  assert.equal(writes, 4);
+  assert.equal(writes, 5);
   console.log(engine + ' revoked: History purged after 401 without another write');
 } finally {
   await context.close();

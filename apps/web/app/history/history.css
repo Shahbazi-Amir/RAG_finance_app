@@ -273,3 +273,18 @@
 .account-settings header{justify-content:space-between}
 .account-settings li{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 .account-settings .archived-conversation-title{max-width:100%;overflow-wrap:anywhere;text-align:start}
+
+.account-menu{overflow:auto}
+.account-menu-heading{display:flex;align-items:center;gap:8px;padding:8px}
+.account-menu hr{border:0;border-top:1px solid #dbeafe;margin:4px}
+.settings-layout{display:grid;grid-template-columns:9rem minmax(0,1fr);gap:14px}
+.settings-layout nav{display:flex;flex-direction:column;gap:4px}
+.settings-layout nav button{text-align:start}
+.settings-layout nav button[aria-current=page]{background:#dbeafe;border-color:#bfdbfe}
+.settings-content{min-width:0}
+.settings-content progress{display:block;width:100%;margin-block:8px;accent-color:#2563eb}
+.product-large-text .history-message-text,.product-large-text .history-compose textarea{font-size:1.15rem}
+@media(max-width:500px){
+  .settings-layout{grid-template-columns:1fr}
+  .settings-layout nav{flex-direction:row;flex-wrap:wrap}
+}

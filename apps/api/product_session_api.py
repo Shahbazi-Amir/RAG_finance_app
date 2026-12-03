@@ -72,7 +72,7 @@ from src.phase3.auth.keycloak_device_revocation import (
 from src.phase3.storage.postgres import auth_session
 # Use the same repository module as History, including its exception classes.
 from repository import (
-    finalize_t3, mark_attempt, soft_delete_conversation, start_t2, terminal_codes_by_message,
+    finalize_t3, latest_attempts_by_message, mark_attempt, soft_delete_conversation, start_t2,
     update_conversation_sidebar,
 )
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
@@ -363,25 +363,23 @@ def session_messages(conversation_id: str, request: Request):
             return response
         document = json.loads(response.body)
         questions = [item["message_id"] for item in document["items"] if item["role"] == "user"]
+        latest = latest_attempts_by_message(ctx["conn"], ctx["owner"], conversation_id, questions)
         try:
-            cancelled = ctx["conn"].execute("""SELECT r.user_message_id
-                FROM history_l1.send_receipts r JOIN history_l1.execution_attempts a
-                  ON a.owner_id=r.owner_id AND a.send_receipt_id=r.id
-                WHERE r.owner_id=%s AND r.resolved_conversation_id=%s
-                  AND r.user_message_id=ANY(%s) AND a.state='cancelled'""",
-                (ctx["owner"], conversation_id, questions)).fetchall()
-            stopped = {row["user_message_id"] for row in cancelled}
-            answers = service.history(ctx["owner"], conversation_id,
-                                      [message for message in questions if message not in stopped])
-            for message in stopped:
-                answers[message] = {"state":"CANCELLED","outcome":None,"claims":[]}
+            saved = service.store.read(ctx["owner"], conversation_id, questions) if service.store else {}
         except sqlite3.Error:
-            answers = {}
-        missing = [message for message in questions if message not in answers
-                   or (answers[message]["state"] == "UNKNOWN" and "failure" not in answers[message])]
-        for message, code in terminal_codes_by_message(
-                ctx["conn"], ctx["owner"], conversation_id, missing).items():
-            answers[message] = public_terminal_result(code)
+            saved = {}
+        answers = {}
+        for message in questions:
+            attempt = latest.get(message)
+            stored = saved.get(message)
+            if attempt and attempt["state"] == "cancelled":
+                answers[message] = {"state":"CANCELLED","outcome":None,"claims":[]}
+            elif (stored and (not attempt or stored[0] == attempt["id"]) and
+                  (stored[1]["state"] != "UNKNOWN" or "failure" in stored[1])):
+                answers[message] = stored[1]
+            elif (attempt and attempt["state"] in ("failed", "attempt_unknown") and
+                  (attempt["error_code"] or "").startswith("LIVE_")):
+                answers[message] = public_terminal_result(attempt["error_code"])
         document["staging_live_answers"] = {
             message: user_live_result(result) for message, result in answers.items()
         }
@@ -952,7 +950,7 @@ def _record_arvan_error(proof, attempt_id, state, reason):
         return True
 
 
-def _run_arvan_send(request, raw_body, payload):
+def _run_arvan_send(request, raw_body, payload, retry_message=None):
     service = _arvan_service()
     if service is None or not 1 <= len(payload["question"].strip()) <= 2000:
         raise DispatchClaimDenied()
@@ -973,10 +971,23 @@ def _run_arvan_send(request, raw_body, payload):
                 raise history.ApiFailure(503, "ENGINE_BUSY", "technical")
             admitted_owner = owner
             conn = ctx["conn"]
+            prior = None
+            if retry_message:
+                thread = payload["requested_conversation_id"]
+                prior = latest_attempts_by_message(conn, owner, thread, [retry_message]).get(retry_message)
             receipt = history.send_t1(
-                conn, owner, payload, ctx["request_id"], ctx["trace_id"])
+                conn, owner, payload, ctx["request_id"], ctx["trace_id"],
+                **({"retry_message": retry_message} if retry_message else {}))
             if receipt["disposition"] == "replayed":
                 return receipt, None
+            if retry_message:
+                if prior is None:
+                    raise history.NotFound("NOT_FOUND")
+                if prior["state"] not in ("failed", "attempt_unknown"):
+                    raise history.Conflict("ATTEMPT_NOT_RETRYABLE")
+                saved = service.store.read(owner, thread, [retry_message]).get(retry_message)
+                if saved and saved[0] == prior["id"] and saved[1]["state"] == "READY":
+                    raise history.Conflict("ATTEMPT_NOT_RETRYABLE")
             message_id = receipt["message_id"]
             attempt = start_t2(
                 conn, owner, payload["requested_conversation_id"],
@@ -1098,12 +1109,18 @@ async def session_send_message(request: Request, background_tasks: BackgroundTas
         if (_PRIVATE_STAGING_PROFILE is not None
                 and not _PRIVATE_STAGING_PROFILE.allowed_peer(request.scope)):
             raise TrustRejected()
-        if request.scope.get("query_string") or len(request.headers.getlist("content-length")) > 1:
+        raw_query = request.scope.get("query_string", b"")
+        retry = re.fullmatch(rb"retry=([A-Za-z0-9_-]{1,64})", raw_query)
+        if (raw_query and not retry) or len(request.headers.getlist("content-length")) > 1:
             raise history.ApiFailure(422, "INVALID_REQUEST", "validation")
         payload, raw_body = await history._read_body(
             request, "send_message_request", include_raw=True)
+        if retry and (not payload["requested_conversation_id"] or
+                      os.getenv("API_RUNNER_EXECUTION_MODE") != "LIVE_DISPATCH"):
+            raise history.ApiFailure(422, "INVALID_REQUEST", "validation")
         if os.getenv("API_RUNNER_EXECUTION_MODE") == "LIVE_DISPATCH":
-            response = await run_in_threadpool(_run_arvan_send, request, raw_body, payload)
+            response = await run_in_threadpool(_run_arvan_send, request, raw_body, payload,
+                                               retry[1].decode("ascii") if retry else None)
         elif (_PRIVATE_STAGING_PROFILE is not None
                 and os.getenv("API_RUNNER_EXECUTION_MODE") != "NO_DISPATCH_ONLY"):
             # Never execute synthetic fixture inside private staging.
