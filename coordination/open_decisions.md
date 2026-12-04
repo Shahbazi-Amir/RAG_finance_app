@@ -1,10 +1,25 @@
 # Open decisions — no hidden freeze
 
+## Issue #82 — authenticated entry, privacy and recovery
+
+This reconciliation records the signed owner decisions and their bounded implementation evidence. The Issue body is unavailable in the local repository, so the exact closure scope still needs confirmation. Earlier proposal checkpoints below preserve their status at the time of writing. Use this section and the linked owner records for the current status of these decisions.
+
+| Area | Approved decision and implementation evidence | Open or external prerequisite |
+| --- | --- | --- |
+| Authenticated entry (`H-DEC-01`, P3M05/P3M06) | Product sign-in is OIDC-only. First-party password hashing is `N/A_APPROVED` for Phase 3. Keycloak, signed Product sessions, mTLS, browser logout and owner-scoped History/RLS have isolated CI evidence. [Owner decision](OWNER_DECISIONS_20261126.md#۳-تصمیمهای-محصولی-و-امنیتی-برای-باز-کردن-m01--m05--m10--m15) · [P3-14 evidence](../docs/reports/SPEC-P3-14-nb23-baseline-tailoring-and-closure.md) | Complete protected-route and log coverage and the target role/table isolation matrix remain pending target verification. |
+| Privacy (`H-DEC-05`, P3M15/P3M21) | The owner deferred final Consent/Withdrawal, Delete, Export and Feedback beyond the App-only slice. Subsequent pilot evidence covers soft deletion of a conversation, with History returning 404 and PostgreSQL retaining the conversation and message. Deletion and Export have independent approval paths. [Owner decision](OWNER_DECISIONS_20261126.md) · [Soft-delete witness](../docs/reports/SPEC-V02-9-CHAT-FOLDERS-REPORT.md#live-browser-and-cleanup) | Consent and withdrawal, hard deletion, retention, post-revocation deletion status, backup policy, Export scope and feedback acceptance remain open. The organizational privacy assessment is deferred to post-pilot. Baseline technical privacy and isolation still require target evidence. [Owner tailoring](OWNER_DECISIONS_20261127.md#spec-p3-14--owner-tailoring--waiver) |
+| Disaster recovery (P3M04/P3M22) | The owner approved daily PostgreSQL backups as the basis for `RPO <= 24h`, tightened to `RPO <= 15m` once WAL/PITR archiving is enabled, and `RTO <= 2h` for full database and service restoration. Isolated CI verified populated DB recovery, logical restore and restart/replay with migration 011. [Approved targets](OWNER_DECISIONS_20261127.md#approved-decisions-6-items) · [P3-14 evidence](../docs/reports/SPEC-P3-14-nb23-baseline-tailoring-and-closure.md) | Target WAL/PITR activation and restored recovery points, backup encryption and retention, target 011 recovery, and a timed whole-service restore including knowledge assets await evidence and sign-off in the authorized target window. |
+| Password recovery (P3M05, SPEC-V02-7 / BUG-29) | Manual reset by a Keycloak administrator remains the approved fallback. The owner deferred SMTP-based self-service to post-pilot / Phase 4. Local scaffolding is parked at `e282dc2d811685d859a769ec5464e63308a41423` on `wip/spec-v02-7-smtp-reset`. Its SMTP transport is separate from Keycloak's recovery flow. [Owner deferral](OWNER_DECISIONS_20261127.md#approved-decisions-6-items) | Self-service remains blocked pending approved Arvan SMTP configuration and a disposable mailbox. Integration must then verify delivery, equivalent public responses, token expiry and single use, and session invalidation. Activation requires separate authorization under the recorded deferral. |
+
+Implementation evidence, owner policy and supervisor acceptance are tracked separately for these existing roadmap items.
+
+## Earlier decisions and proposal checkpoints
+
 1. **Reference provenance (closed for eight copies):** User reports clean local Mac checkout including `660566e`; manual transfer canceled. GitHub Blob SHAs and independently computed copy SHA-256 are recorded in `references/phase2/source_manifest.json`. Local Mac file bytes were not read by this agent; any future version replacement still requires approval.
 2. **NB23/Phase2:** `formal_readiness=BLOCKED`, `accepted_for_phase3=false`; need accepted Release and Module00 evidence.
-3. Auth/session method, consent wording, scope of support role and PII policy require employer approval.
+3. Product sign-in is approved as OIDC-only. See the [Issue #82 reconciliation](#issue-82--authenticated-entry-privacy-and-recovery) for the remaining session evidence, consent and PII policy work. Support role scope still requires approval.
 4. Retention/deletion/backup and export: operational P3-04/P3-07/P3-11 expects export; modular M15 conditions it on Scope approval. Decide before implementation.
-5. Hosting/provider/model/data-transfer policy, capacity/budget/SLO and RPO/RTO require workload and employer evidence; no assumptions here.
+5. Hosting/provider/model/data-transfer policy and capacity/budget require specific review. The [signed owner record](OWNER_DECISIONS_20261127.md#approved-decisions-6-items) sets the pilot SLO, workload and recovery targets. Target recovery evidence remains pending.
 6. Draft NB23 request missing history, context and source/authority filters; real streaming, Citation resolution and outcome mapping not verified.
 7. Advanced PWA versus responsive baseline, operations ownership and Gate delegation remain unresolved.
 
