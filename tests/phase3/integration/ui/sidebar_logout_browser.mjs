@@ -131,9 +131,11 @@ try {
   for (const mobile of [false, true]) {
     const handle = freshCookie();
     const receiptId = randomUUID();
+    const displayName=mobile?'pilot_fixture':'کاربر آزمایشی';
+    const claims={name:mobile?'\u202einvalid':'  کاربر آزمایشی  ',preferred_username:'pilot_fixture'};
     await writePending(handle, {attemptId:randomUUID(), receiptId, ownerId:'fixture-owner',
       epoch:0, generation:0, sessionVerifier:freshCookie(),
-      idTokenHint:'fixture.'+Buffer.from(JSON.stringify({preferred_username:'pilot_fixture'})).toString('base64url')+'.fixture'});
+      idTokenHint:'fixture.'+Buffer.from(JSON.stringify(claims)).toString('base64url')+'.fixture'});
     assert.equal(await activate(handle, receiptId), true);
     const context = await browser.newContext({ignoreHTTPSErrors:true,
       hasTouch:mobile,
@@ -194,8 +196,11 @@ try {
     const accountMenu=page.getByRole('menu',{name:'منوی حساب کاربری'});
     const openAccount=()=>account.click();
     await account.waitFor();
-    assert.match(await account.textContent(),/حساب کاربری.*pilot_fixture/);
+    await account.getByText(displayName,{exact:true}).waitFor();
     assert.doesNotMatch(await account.textContent(),/پایلوت/);
+    await page.reload();
+    if(mobile)await page.getByRole('button',{name:'بازکردن فهرست گفت‌وگوها'}).click();
+    await account.getByText(displayName,{exact:true}).waitFor();
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
     const row=page.getByTestId('conversation-thread-fixture');
     const menu=page.getByRole('menu',{name:'گزینه‌های گفت‌وگو'});
@@ -247,7 +252,7 @@ try {
       await openAccount();
       await accountMenu.getByRole('menuitem',{name:'پروفایل'}).click();
       const profile=page.getByRole('dialog',{name:'پروفایل'});
-      await profile.getByText('pilot_fixture',{exact:true}).waitFor();
+      await profile.getByText(displayName,{exact:true}).waitFor();
       await profile.getByRole('button',{name:'بستن'}).click();
       const chatUrl=page.url();
       await openAccount();
@@ -440,6 +445,10 @@ try {
     assert.equal(await getActive(handle), null);
     const cookies = await context.cookies(origin + realm);
     assert.ok(cookies.every(cookie => cookie.name !== SESSION && !realmCookies.includes(cookie.name)));
+    await page.goto(origin+'/history');
+    await page.getByTestId('login-submit').waitFor();
+    assert.equal(new URL(page.url()).pathname,'/login');
+    assert.equal(await account.count(),0);
     await context.close();
     console.log((mobile ? 'mobile /history' : 'desktop /') + ': CSRF 403, logout POST 303, cookies removed');
   }

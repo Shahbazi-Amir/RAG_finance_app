@@ -545,7 +545,8 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
     from threading import Event
     from src.phase3.rag_runtime.arvan_live_dispatch import _parse_scope_route, WARM_TONE_GUIDANCE
 
-    assert "تودل‌برو" in WARM_TONE_GUIDANCE and "NO_ANSWER" in WARM_TONE_GUIDANCE
+    assert "فارسی ساده، صمیمی و محترمانه" in WARM_TONE_GUIDANCE
+    assert "نقل‌قول‌ها را عیناً بیاور" in WARM_TONE_GUIDANCE and "NO_ANSWER" in WARM_TONE_GUIDANCE
     assert _parse_scope_route('{"route":"OUT_OF_SCOPE"}') == "OUT_OF_SCOPE"
     assert _parse_scope_route('```json\n{"route":"GREETING"}\n```') == "FINANCIAL"
     assert _parse_scope_route('{"route":"GREETING","route":"IDENTITY"}') == "FINANCIAL"

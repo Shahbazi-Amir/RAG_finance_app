@@ -34,9 +34,14 @@ export default async function HistoryPage({searchParams}:{
     // Pass only the bounded display claim, never the token.
     try{
       const payload=active.idTokenHint?.split('.')[1];
-      const name=payload?JSON.parse(Buffer.from(payload,'base64url').toString('utf8')).preferred_username:null;
-      if(typeof name==='string'&&name.trim()&&[...name].length<=128&&
-        !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(name))accountName=name;
+      const claims=payload?JSON.parse(Buffer.from(payload,'base64url').toString('utf8')):null;
+      for(const value of [claims?.name,claims?.preferred_username]){
+        if(typeof value==='string'&&value.trim()&&[...value].length<=128&&
+          !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value)){
+          accountName=value.trim();
+          break;
+        }
+      }
     }catch{/* Older sessions can lack the optional identity display claim. */}
   }else if(handle&&secureBrowser(request)){
     // The isolated UI fixture renders independently of staged authentication.

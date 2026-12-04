@@ -212,6 +212,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
 }){
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
   const [listState,setListState]=useState<'loading'|'ready'|'error'|'unauthorized'>('loading');
+  const [sessionInvalidated,setSessionInvalidated]=useState(false);
   const [selected,setSelected]=useState<string>('draft:new');
   const [drafts,setDrafts]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Record<string,ThreadData>>({});
@@ -398,6 +399,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const invalidate=useCallback((e:unknown,confirmed=true):boolean=>{
     if(!(e instanceof HistoryFailure&&e.reason==='unauthorized'))return false;
     lost.current=true;
+    setSessionInvalidated(true);
     ownerFence.current.invalidate();
     const s=sessionStore();if(s)forgetCheckpoints(s);
     for(const controller of controllers.current.values())controller.abort();
@@ -414,8 +416,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     setArchive({items:[],next:null,more:false});
     setFolderList([]);setFolderPages({});setOpenFolders({});
     folderDialog.current?.close();moveDialog.current?.close();
-    setAccountMenu(null);
+    setFolderMenu(null);setAccountMenu(null);
     settingsDialog.current?.close();
+    supportDialog.current?.close();
+    planDialog.current?.close();profileDialog.current?.close();personalDialog.current?.close();
+    logoutDialog.current?.close();
     setConversationMenu(null);cancelLongPress();
     setThreads({});setSelected('draft:new');setDrafts({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
@@ -1162,7 +1167,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf} ref={sessionsDialog}/>}
-        {logoutCsrf&&!(recoverExpiredSession&&listState==='unauthorized')?<>
+        {logoutCsrf&&!sessionInvalidated?<>
           <button type="button" className="account-trigger" data-testid="sidebar-account" ref={accountTrigger}
             aria-haspopup="menu" aria-expanded={accountMenu!==null}
             onClick={event=>{
