@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+from html import unescape
 import json
 import re
 from dataclasses import dataclass
@@ -194,15 +195,18 @@ def validate_no_dispatch_context_ready(
 
 
 _REASONING_MARKUP = re.compile(
-    r"<\s*/?\s*(?:think|thinking|analysis|reasoning)(?=[\s/>])"
-    r"|<\|\s*(?:analysis|reasoning)\s*\|>"
-    r"|(?m:^\s*(?:chain[- ]of[- ]thought|reasoning process|زنجیره[ٔ‌ی ]*استدلال)\s*[:：])",
+    r"<\s*/?\s*(?:think|thinking|analysis|reasoning|scratchpad)(?=[\s/>]|$)"
+    r"|<\|\s*(?:channel\s*\|>\s*|/\s*)?(?:analysis|reasoning|thinking)(?:\s*\|>|\b)"
+    r"|(?:^|\n|[.!?؟]\s+)\s*(?:[>#*_`-]+\s*)*"
+    r"(?:chain[- ]of[- ]thought|reasoning process|internal (?:reasoning|analysis|monologue)"
+    r"|زنجیره[ٔ‌ی ]*استدلال|(?:استدلال|تحلیل|تفکر)[ِ‌ ]+داخلی)"
+    r"\s*(?:[*_`]+\s*)?[:：]",
     re.IGNORECASE,
 )
 
 
 def has_reasoning_markup(text):
-    return isinstance(text, str) and _REASONING_MARKUP.search(text) is not None
+    return isinstance(text, str) and _REASONING_MARKUP.search(unescape(text)) is not None
 
 
 def staging_display_text(text):

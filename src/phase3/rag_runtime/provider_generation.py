@@ -16,6 +16,12 @@ _FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls",
 NON_REASONING_REVIEW = "PROVIDER_NON_REASONING_UNVERIFIED"
 TEMPORARY_PROVIDER_STATUSES = frozenset({502, 503, 504})
 USAGE_REVIEW_REASONS = ("PROVIDER_USAGE_INVALID", "PROVIDER_COMPLETION_CAP_EXCEEDED")
+REASONING_MESSAGE_FIELDS = ("reasoning_content", "reasoning", "reasoning_details")
+
+
+def without_reasoning_fields(message):
+    """Keep content and validation metadata while dropping private side channels."""
+    return {key: value for key, value in message.items() if key not in REASONING_MESSAGE_FIELDS}
 
 
 @contextmanager

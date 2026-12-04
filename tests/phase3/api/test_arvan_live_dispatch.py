@@ -13,17 +13,17 @@ from uuid import uuid4
 
 from src.phase3.rag_runtime.arvan_live_dispatch import (
     ArvanLiveDispatch, CITATION_REPAIR_GUIDANCE, LiveAnswerStore, PROVIDER_RESPONSE_ISSUES,
-    is_follow_up, public_result,
+    is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
-from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit
+from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit, DispatchClaimDenied
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
 from src.phase3.rag_runtime.staging_preflight import AttemptBinding
 
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
-    from arvan_gateway import (PROVIDER_TIMEOUT_SECONDS, advisory_style, finalize_generation,
+    from arvan_gateway import (advisory_style, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
                                multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
@@ -99,7 +99,7 @@ class ProviderGenerationTests(unittest.TestCase):
             self.assertEqual(profile, {"model": "Gemini-2.5-Flash-lite",
                                        "max_tokens": 4096, "temperature": 0})
             self.assertEqual(issues, [])
-            self.assertEqual(isolate_reasoning_content(message, PROFILE), {"content": "مستند"})
+            self.assertEqual(isolate_reasoning_content(message), {"content": "مستند"})
         self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
                          "REVIEW_REQUIRED")
 
@@ -288,16 +288,50 @@ class ArvanGatewayTests(unittest.TestCase):
                                          usage, PROFILE), ["REASONING_CONTENT_PRESENT"])
 
     def test_separate_reasoning_is_discarded_without_altering_grounded_output(self):
-        message = {"reasoning_content": "private", "content": "{}"}
-        with self.assertLogs("arvan_gateway", level="WARNING"):
-            clean = isolate_reasoning_content(message, PROFILE)
-        self.assertEqual(clean, {"content": "{}"})
-        self.assertEqual(metadata_issues(ALIAS, clean, {}, PROFILE), [])
-        self.assertEqual(metadata_issues(ALIAS, {**clean, "content": "<think>private</think>"},
-                                         {}, PROFILE), ["REASONING_CONTENT_PRESENT"])
-        self.assertEqual(public_result({"issues": ["QUOTE_NOT_VERIFIED"]})["state"],
-                         "REVIEW_REQUIRED")
-        self.assertEqual(PROVIDER_TIMEOUT_SECONDS, 180)
+        answer = {"outcome": "ANSWER", "claims": [
+            {"text": "پاسخ", "citation": {"chunk_id": "c1", "quote": "شاهد"}}]}
+        message = {"role": "assistant", "content": json.dumps(answer),
+                   "reasoning_content": "private", "reasoning": {"text": "private"},
+                   "reasoning_details": [{"text": "private"}]}
+        for profile in (PROFILE, {"model": "Gemini-2.5-Flash-lite"}):
+            with self.subTest(profile=profile), self.assertLogs("arvan_gateway") as logs:
+                clean = isolate_reasoning_content(message)
+                self.assertEqual(clean, {"role": "assistant", "content": message["content"]})
+                usage = {"reasoning_tokens": 0}
+                issues = metadata_issues({"model": profile["model"]}, clean, usage, profile)
+                self.assertEqual(issues, [])
+                result = finalize_generation({**json.loads(clean["content"]), "issues": issues}, usage)
+                self.assertEqual(public_result(result), {"state": "READY", "outcome": "ANSWER",
+                    "claims": [{"text": "پاسخ", "quote": "شاهد", "chunk_id": "c1"}]})
+                self.assertEqual(logs.output, [
+                    "WARNING:arvan_gateway:ARVAN_PROVIDER_SEPARATE_REASONING_DISCARDED"])
+        self.assertEqual(message["reasoning_content"], "private")
+
+    def test_inline_reasoning_is_rejected_in_message_text_and_quote(self):
+        for marker in ("<think>private</think>", "&lt;think&gt;private",
+                       "<|channel|>analysis<|message|>private", "**تحلیل داخلی:** private"):
+            with self.subTest(marker=marker):
+                clean = isolate_reasoning_content({"content": marker, "reasoning": None})
+                self.assertEqual(metadata_issues(ALIAS, clean, {}, PROFILE),
+                                 ["REASONING_CONTENT_PRESENT"])
+                for field in ("text", "quote"):
+                    with self.subTest(field=field):
+                        claim = {"text": "پاسخ", "citation": {"chunk_id": "c1", "quote": "شاهد"}}
+                        target = claim if field == "text" else claim["citation"]
+                        target[field] = marker
+                        raw = {"outcome": "ANSWER", "issues": [], "claims": [claim]}
+                        checked = finalize_generation(raw, {})
+                        self.assertEqual(checked["issues"], ["REASONING_CONTENT_PRESENT"])
+                        self.assertEqual(public_result(checked),
+                                         {"state": "REVIEW_REQUIRED", "outcome": None, "claims": []})
+                        with self.assertRaises(DispatchClaimDenied):
+                            public_result(raw)
+                        saved_claim = {"text": "پاسخ", "quote": "شاهد", "chunk_id": "c1"}
+                        saved_claim[field] = marker
+                        saved = {"state": "READY", "outcome": "ANSWER", "claims": [saved_claim]}
+                        self.assertEqual(user_live_result(saved), {
+                            "state": "UNKNOWN", "outcome": None, "claims": [],
+                            "failure": "TECHNICAL_ERROR"})
 
     def test_retry_for_provider_finish_or_usage_requires_fresh_validated_answer(self):
         for issue in PROVIDER_RESPONSE_ISSUES:

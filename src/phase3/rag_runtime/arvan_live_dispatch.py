@@ -42,10 +42,10 @@ CITATION_REPAIR_GUIDANCE = (
     "نمی‌کنند، NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
 )
 WARM_TONE_GUIDANCE = (
-    "\nبیان پاسخ را ساده، صمیمی، تودل‌برو و قابل‌فهم برای عموم بنویس؛ "
-    "از واژه‌های خشک اداری پرهیز کن و مفاهیم مالی را روان و کاربردی توضیح بده، "
-    "اما تمام استنادها، نقل‌قول‌های دقیق از منابع و مرز NO_ANSWER را بدون کوچک‌ترین تغییر "
-    "یا افزودن ادعای خارج از منبع حفظ کن."
+    "\nبه فارسی ساده، صمیمی و محترمانه بنویس. واژه‌های رایج را به عبارت‌های اداری "
+    "ترجیح بده و اگر اصطلاح مالی لازم است، آن را کوتاه و بر پایهٔ همان منبع توضیح بده. "
+    "دقت عددها و قیدهای مالی را حفظ کن. فقط نتیجهٔ مستند را در JSON بنویس. "
+    "نقل‌قول‌ها را عیناً بیاور و در نبود شواهد کافی، قاعدهٔ NO_ANSWER را رعایت کن."
 )
 SCOPE_ROUTER_TIMEOUT_SECONDS = 5
 SCOPE_ROUTER_SYSTEM_PROMPT = (
@@ -94,6 +94,12 @@ def rewrite_follow_up(question, turns):
 
 def user_live_result(result):
     if result["state"] == "REVIEW_REQUIRED":
+        return public_terminal_result("LIVE_EXECUTION_ERROR")
+    # History may contain projections saved under an older marker policy.
+    if result["outcome"] == "ANSWER" and any(
+        has_reasoning_markup(value)
+        for claim in result["claims"] for value in (claim["text"], claim["quote"])
+    ):
         return public_terminal_result("LIVE_EXECUTION_ERROR")
     return result
 
@@ -833,10 +839,11 @@ def public_result(result):
         except ValueError:
             raise DispatchClaimDenied() from None
         quote, chunk = citation["quote"], citation["chunk_id"]
-        if not all(isinstance(value, str) and value.strip() and len(value) <= limit
-                   for value, limit in ((quote, 2000), (chunk, 256))):
+        if not isinstance(quote, str) or not quote.strip() or len(quote) > 2000:
             raise DispatchClaimDenied()
         if has_reasoning_markup(quote):
+            raise DispatchClaimDenied()
+        if not isinstance(chunk, str) or not chunk.strip() or len(chunk) > 256:
             raise DispatchClaimDenied()
         safe.append({"text": text, "quote": quote, "chunk_id": chunk})
     return {"state": "READY", "outcome": outcome, "claims": safe}

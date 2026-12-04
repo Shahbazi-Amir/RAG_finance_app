@@ -2,21 +2,20 @@
 
 import logging
 
+from src.phase3.rag_runtime.provider_generation import (
+    REASONING_MESSAGE_FIELDS, without_reasoning_fields,
+)
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
 logger = logging.getLogger(__name__)
 PROVIDER_TIMEOUT_SECONDS = 180
 
 
-def isolate_reasoning_content(message, profile):
-    """Exclude the provider's distinct reasoning field from answer handling."""
-    if (profile.get("model") == "DeepSeek-V4-Flash"
-            and profile.get("thinking") == {"type": "disabled"}
-            and isinstance(message.get("reasoning_content"), str)):
-        if message["reasoning_content"]:
-            logger.warning("ARVAN_PROVIDER_SEPARATE_REASONING_DISCARDED")
-        return {key: value for key, value in message.items() if key != "reasoning_content"}
-    return message
+def isolate_reasoning_content(message):
+    """Drop provider reasoning fields before inspecting the final content."""
+    if any(message.get(key) for key in REASONING_MESSAGE_FIELDS):
+        logger.warning("ARVAN_PROVIDER_SEPARATE_REASONING_DISCARDED")
+    return without_reasoning_fields(message)
 
 
 def require_provider_success(status):
@@ -56,7 +55,7 @@ def metadata_issues(doc, message, usage, profile):
     elif not (reported or omission_allowed):
         issues.append("REASONING_COUNT_MISSING")
     if (any(message.get(key) not in (None, "")
-            for key in ("reasoning", "reasoning_content", "reasoning_details"))
+            for key in REASONING_MESSAGE_FIELDS)
             or has_reasoning_markup(message.get("content"))):
         issues.append("REASONING_CONTENT_PRESENT")
     return issues
@@ -121,7 +120,7 @@ def overlay_generation(source):
         'timeout=180)': 'timeout=provider_timeout)',
         "    message = choice[\"message\"]\n": (
             "    from arvan_gateway import isolate_reasoning_content\n"
-            "    message = isolate_reasoning_content(choice[\"message\"], profile)\n"
+            "    message = isolate_reasoning_content(choice[\"message\"])\n"
         ),
         "raise RuntimeError(f\"C016_OUTCOME_UNKNOWN_HELD:{type(exc).__name__}\") from None": "raise",
         '    need(transport["http"] == 200, f"C016_GATEWAY_HTTP_ERROR | {raw_path}")': (
@@ -249,8 +248,8 @@ def advisory_style(*, reasoning_retry=False):
         if reasoning_retry else ""
     )
     return (
-        "\nبا لحنی گرم، همدلانه و روشن، مستقیم با مخاطب فارسی‌زبان صحبت کن. "
-        "ادعاهای کوتاه را به ترتیب طبیعی بنویس تا کنار هم یک پاسخ پیوسته بسازند. "
+        "\nپاسخ را با نکتهٔ اصلیِ مستند شروع کن. هر ادعا را در یک جملهٔ کوتاه "
+        "و روشن بنویس و جمله‌ها را طوری مرتب کن که کنار هم یک پاسخ پیوسته بسازند. "
         "در پرسش چندبخشی، اجزا را به ترتیب اصلی شماره‌گذاری کن و هر بخش پوشش‌داده‌شده "
         "را با ادعای کوتاه و نقل‌قول دقیق از شواهد همان بخش پاسخ بده. "
         "اگر شواهد بخشی کافی نیست، شماره یا نام آن و عبارت «برای این بخش شواهد کافی ندارم» "
@@ -259,6 +258,6 @@ def advisory_style(*, reasoning_retry=False):
         "ساختار JSON، سقف ادعاها و تطابق دقیق نقل‌قول‌ها را حفظ کن. "
         "تنها اگر منابع پشتیبانی می‌کنند، یک گام عملی پیشنهاد بده. "
         "توصیهٔ شخصی، وعدهٔ سود، مثال عددی یا واقعیتی خارج از نقل‌قول منابع اضافه نکن. "
-        "برای گرم‌تر شدن لحن، متن نقل‌قول و قالب JSON را تغییر نده."
+        "ساده‌نویسی فقط برای متن ادعاست. نقل‌قول را عیناً کپی کن و قالب JSON را حفظ کن."
         + retry_directive
     )
