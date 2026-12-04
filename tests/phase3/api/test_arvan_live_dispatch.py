@@ -9,6 +9,7 @@ from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
 from unittest.mock import Mock, patch
+from urllib.error import HTTPError
 from uuid import uuid4
 
 from src.phase3.rag_runtime.arvan_live_dispatch import (
@@ -404,6 +405,95 @@ class ArvanGatewayTests(unittest.TestCase):
 
 
 class ArvanQueueTests(unittest.TestCase):
+    def test_follow_up_without_prior_answer_is_saved_as_clarification(self):
+        binding = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
+                                 "client", "key12345", "a" * 32, "b" * 32, "c" * 32)
+        with TemporaryDirectory() as folder:
+            store = LiveAnswerStore(Path(folder))
+            service = ArvanLiveDispatch(Path("/unused"), Mock(), store)
+            try:
+                self.assertTrue(service.reserve_slot("owner"))
+                permit = CommittedDispatchPermit("owner", AttemptBinding(
+                    binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+                with patch.object(service, "_exchange") as retrieve:
+                    service.enqueue(permit, binding, "بیشتر توضیح بده", "message")
+                    retrieve.assert_not_called()
+                service.generate.assert_not_called()
+                result = user_live_result(service.read(binding, "message"))
+                self.assertEqual(result["outcome"], "CLARIFICATION")
+                self.assertIn("کدام موضوع", result["reply"])
+                self.assertEqual(service.history("owner", "conversation", ["message"])["message"], result)
+                store.save(binding, "legacy", {"state": "READY", "outcome": "NO_ANSWER", "claims": []},
+                           {"cache_hit": False, "contextualized": False})
+                self.assertEqual(service.read(binding, "legacy"), result)
+            finally:
+                service.close()
+
+    def test_generation_outcomes_remain_distinct_in_poll_and_saved_projections(self):
+        from src.phase3.rag_runtime.arvan_live_dispatch import public_terminal_result
+        from src.phase3.rag_runtime.provider_generation import (
+            decode_provider_completion, generate_with_bounded_retry,
+        )
+
+        binding = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
+                                 "client", "key12345", "a" * 32, "b" * 32, "c" * 32)
+        abstain = {"outcome": "NO_ANSWER", "issues": [], "claims": []}
+        invalid = {"outcome": None, "issues": ["OUTPUT_NOT_VALID_JSON"], "claims": []}
+        no_response = {"state": "REVIEW_REQUIRED", "outcome": None, "claims": [],
+                       "failure": "NO_USABLE_RESPONSE"}
+        timeout = {"state": "UNKNOWN", "outcome": None, "claims": [], "failure": "TIMEOUT"}
+        unavailable = {**timeout, "failure": "PROVIDER_UNAVAILABLE"}
+        for value, attempts, terminal, expected in (
+            (abstain, 1, None, {"state": "READY", "outcome": "NO_ANSWER", "claims": []}),
+            (b"", 2, "LIVE_REVIEW_REQUIRED", no_response),
+            (b'{"choices":[]}', 2, "LIVE_REVIEW_REQUIRED", no_response),
+            (invalid, 2, "LIVE_REVIEW_REQUIRED", no_response),
+            (TimeoutError(), 1, "LIVE_TIMEOUT", timeout),
+            (HTTPError("", 503, "", None, None), 3, "LIVE_PROVIDER_ERROR", unavailable),
+        ):
+            with self.subTest(value=value), TemporaryDirectory() as folder:
+                calls = []
+
+                def call(timeout, repair):
+                    calls.append(repair)
+                    if isinstance(value, bytes):
+                        decode_provider_completion(value)
+                    if isinstance(value, Exception):
+                        raise value
+                    return value
+
+                def generate(*args):
+                    return generate_with_bounded_retry(call, (), producer_issue_category,
+                                                       pause=lambda _: None)
+
+                store = LiveAnswerStore(Path(folder))
+                service = ArvanLiveDispatch(Path("/unused"), generate, store)
+                try:
+                    with patch.object(service, "_exchange", side_effect=lambda req, _: {
+                        "attempt_id": req["attempt_id"], "source": {"question": req["question"]},
+                    }):
+                        self.assertTrue(service.reserve_slot("owner"))
+                        permit = CommittedDispatchPermit("owner", AttemptBinding(
+                            binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id),
+                            uuid4())
+                        service.enqueue(permit, binding, "بودجه چیست؟", "message")
+                        service.retrieval.shutdown()
+                        service.generation.shutdown()
+                    self.assertEqual(len(calls), attempts)
+                    if terminal == "LIVE_REVIEW_REQUIRED":
+                        self.assertEqual(calls, [False, True])
+                    self.assertEqual(user_live_result(service.read(binding, "message")), expected)
+                    if terminal:
+                        later_session = replace(binding, session_generation=2)
+                        self.assertEqual(user_live_result(service.read(
+                            later_session, "missing", terminal_code=terminal)), expected)
+                        self.assertEqual(public_terminal_result(terminal), expected)
+                        store.save(binding, "message", expected, {"failure_code": terminal})
+                    saved = service.history("owner", "conversation", ["message"])["message"]
+                    self.assertEqual(user_live_result(saved), expected)
+                finally:
+                    service.close()
+
     def test_four_owners_receive_results_through_one_retrieval_worker(self):
         release = Event()
         reached = []

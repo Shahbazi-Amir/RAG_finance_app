@@ -371,9 +371,9 @@ export async function cancelMessage(original:StatusCorrelation,csrf:string):Prom
 }
 export type StagingLiveResult=Readonly<{
   state:'PENDING'|'READY'|'UNKNOWN'|'REVIEW_REQUIRED'|'CANCELLED';
-  outcome:'ANSWER'|'NO_ANSWER'|'CONVERSATIONAL'|null;
+  outcome:'ANSWER'|'NO_ANSWER'|'CLARIFICATION'|'CONVERSATIONAL'|null;
   reply?:string;
-  failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR';
+  failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR'|'NO_USABLE_RESPONSE';
   claims:ReadonlyArray<Readonly<{text:string;quote:string;chunk_id:string}>>;
 }>;
 export async function recoverLiveResult(original:StatusCorrelation,attemptId:string,
@@ -395,7 +395,8 @@ function liveResult(value:unknown):StagingLiveResult{
   const {state,outcome,claims}=o;
   if(state==='READY'){
     if(o.failure!==undefined)return invalid();
-    if(outcome==='CONVERSATIONAL'&&claims.length===0&&typeof o.reply==='string'&&
+    if((outcome==='CONVERSATIONAL'||outcome==='CLARIFICATION')&&
+       claims.length===0&&typeof o.reply==='string'&&
        o.reply.trim().length>0&&o.reply.length<=800)return {state,outcome,claims:[],reply:o.reply};
     if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[]};
     if(outcome!=='ANSWER'||claims.length<1||claims.length>5)return invalid();
@@ -412,6 +413,8 @@ function liveResult(value:unknown):StagingLiveResult{
   if((state!=='PENDING'&&state!=='UNKNOWN'&&state!=='REVIEW_REQUIRED'&&state!=='CANCELLED')||
      outcome!==null||claims.length!==0)return invalid();
   if(o.failure!==undefined){
+    if(state==='REVIEW_REQUIRED'&&o.failure==='NO_USABLE_RESPONSE')
+      return {state,outcome,claims:[],failure:o.failure};
     if(state!=='UNKNOWN'||(o.failure!=='TIMEOUT'&&o.failure!=='PROVIDER_UNAVAILABLE'&&
       o.failure!=='TECHNICAL_ERROR'))return invalid();
     return {state,outcome,claims:[],failure:o.failure};

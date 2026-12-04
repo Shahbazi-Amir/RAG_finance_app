@@ -1051,7 +1051,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
             # current staging SQLite projection rather than creating a T3.
             return
         reviewed = result["state"] == "REVIEW_REQUIRED"
-        reason = "LIVE_EXECUTION_ERROR" if reviewed else reason
+        reason = "LIVE_REVIEW_REQUIRED" if reviewed else reason
         try:
             if not _record_arvan_error(
                 proof, binding.attempt_id, "failed" if reviewed else "attempt_unknown", reason
@@ -1124,10 +1124,10 @@ def session_arvan_live_result(request: Request):
             raise history.NotFound()
         result = service.read(_invited_binding_from_status(ctx, doc), doc["message_id"],
                               terminal_code=doc["terminal_code"])
-        if doc["status"] == "attempt_pending" and result["state"] == "UNKNOWN":
+        if doc["status"] == "attempt_pending" and result["state"] in {"UNKNOWN", "REVIEW_REQUIRED"}:
             # Between T2 committing and the dispatcher publishing its state,
-            # the result store may not have a row yet. Only durable terminal
-            # status can turn that lookup miss into a user-facing error.
+            # a lookup miss or an in-memory error may precede the durable
+            # terminal status that allows the user to retry.
             result = {"state": "PENDING", "outcome": None, "claims": []}
         return JSONResponse({
             "kind": "arvan_staging_live_result",

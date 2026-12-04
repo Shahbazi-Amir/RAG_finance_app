@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
  HistoryFailure,newSend,newCreate,mergeUnique,sendMessage,createConversation,
- recoverStatus,conversations,messages,failureLabel
+ recoverStatus,recoverLiveResult,conversations,messages,failureLabel
 } from '../../../apps/web/src/history/client.ts';
 import {conformsToProductV1} from '../../../apps/web/src/history/product-validation.ts';
+import {liveTechnicalFailureLabel} from '../../../apps/web/src/ui/answer-visibility.ts';
 
 // Every negative response is a mutation of a real POSITIVE product.v1 fixture.
 const cases=JSON.parse(readFileSync(
@@ -89,6 +90,34 @@ test('history HTTP 200 keeps user messages with persisted terminal failure state
   await reject(()=>messages(page.conversation_id,2),{...body,staging_live_answers:{
    [question.message_id]:{...result,claims:[{text:'unverified'}]}}});
  }
+});
+test('polling and history distinguish abstention, clarification and generation failures',async()=>{
+ const page=answeredPage();
+ const question=page.items.find(item=>item.role==='user');
+ const request=newSend(question.text??'بودجه چیست؟',page.conversation_id);
+ const poll=()=>recoverLiveResult(request,'attempt_1','trace_attempt_1');
+ const envelope={kind:'arvan_staging_live_result',contract_version:'staging.arvan_live_result.v1',
+  attempt_id:'attempt_1',attempt_trace_id:'trace_attempt_1'};
+ const results=[
+  {state:'READY',outcome:'NO_ANSWER',claims:[]},
+  {state:'READY',outcome:'CLARIFICATION',claims:[],reply:'لطفاً موضوع را روشن‌تر کنید.'},
+  {state:'REVIEW_REQUIRED',outcome:null,claims:[],failure:'NO_USABLE_RESPONSE'},
+  {state:'UNKNOWN',outcome:null,claims:[],failure:'TIMEOUT'},
+  {state:'UNKNOWN',outcome:null,claims:[],failure:'PROVIDER_UNAVAILABLE'},
+ ];
+ for(const result of results){
+  await withFetch(async(url)=>reply(String(url).includes('/live-result?')?{...envelope,...result}:
+   {...page,staging_live_answers:{[question.message_id]:result}}),async()=>{
+   assert.deepEqual(await poll(),result);
+   assert.deepEqual((await messages(page.conversation_id,2)).liveAnswers[question.message_id],result);
+  });
+ }
+ assert.equal(liveTechnicalFailureLabel('NO_USABLE_RESPONSE'),'پاسخ قابل‌استفاده برنگشت');
+ assert.notEqual(liveTechnicalFailureLabel('TIMEOUT'),liveTechnicalFailureLabel('PROVIDER_UNAVAILABLE'));
+ await reject(poll,{...envelope,state:'READY',outcome:'NO_ANSWER',claims:[],failure:'NO_USABLE_RESPONSE'});
+ await withFetch(async()=>reply({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},503),async()=>{
+  await assert.rejects(poll,e=>e instanceof HistoryFailure&&e.status===503&&e.reason==='unavailable');
+ });
 });
 test('wire IDs original null, contract version and replay scope',()=>{
  const first=newSend('پرسش اول',null),second=newSend('پرسش دوم','conv_1');

@@ -94,7 +94,7 @@ def rewrite_follow_up(question, turns):
 
 def user_live_result(result):
     if result["state"] == "REVIEW_REQUIRED":
-        return public_terminal_result("LIVE_EXECUTION_ERROR")
+        return public_terminal_result("LIVE_REVIEW_REQUIRED")
     # History may contain projections saved under an older marker policy.
     if result["outcome"] == "ANSWER" and any(
         has_reasoning_markup(value)
@@ -102,6 +102,11 @@ def user_live_result(result):
     ):
         return public_terminal_result("LIVE_EXECUTION_ERROR")
     return result
+
+
+def clarification_result():
+    return {"state": "READY", "outcome": "CLARIFICATION", "claims": [],
+            "reply": "لطفاً بگویید دربارهٔ کدام موضوع یا پرسش می‌خواهید بیشتر بدانید."}
 
 
 OUT_OF_SCOPE_REPLY = (
@@ -289,7 +294,8 @@ class LiveAnswerStore:
         metadata = {key: producer[key] for key in
                     ("model", "usage", "semantic_support", "locator_openability")
                     if key in producer}
-        metadata.update({key: producer[key] for key in ("cache_hit", "contextualized", "failure_code")
+        metadata.update({key: producer[key] for key in
+                         ("cache_hit", "contextualized", "failure_code", "evidence_checked")
                          if key in producer})
         with closing(sqlite3.connect(self.path)) as conn, conn:
             saved = conn.execute("""INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?)
@@ -309,10 +315,18 @@ class LiveAnswerStore:
         placeholders = ", ".join("?" for _ in messages)
         with closing(sqlite3.connect(self.path)) as conn:
             rows = conn.execute(
-                "SELECT message, attempt, result FROM answers "
+                "SELECT message, attempt, result, metadata FROM answers "
                 f"WHERE owner = ? AND conversation = ? AND message IN ({placeholders})",
                 (owner, conversation, *messages)).fetchall()
-        return {message: (attempt, json.loads(result)) for message, attempt, result in rows}
+        results = {}
+        for message, attempt, payload, metadata in rows:
+            result = json.loads(payload)
+            # Older context-free follow-ups were saved without producer metadata.
+            if (result["outcome"] == "NO_ANSWER"
+                    and json.loads(metadata) == {"cache_hit": False, "contextualized": False}):
+                result = clarification_result()
+            results[message] = (attempt, result)
+        return results
 
 
     def answered_messages(self, owner, conversation):
@@ -535,14 +549,14 @@ class ArvanLiveDispatch:
         try:
             contextual = is_follow_up(question)
             reply = None if contextual and turns else conversational_reply(question)
-            if self.store is not None and (reply or contextual and not turns):
-                result = {"state": "READY", "outcome": "NO_ANSWER", "claims": []}
-                if reply:
-                    result.update(outcome="CONVERSATIONAL", reply=reply)
+            if (contextual and not turns) or (reply and self.store is not None):
+                result = (clarification_result() if contextual else
+                          {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply})
                 try:
-                    with self._measure(binding, "save_ms"):
-                        self.store.save(binding, message_id, result, {
-                            "cache_hit": False, "contextualized": False})
+                    if self.store is not None:
+                        with self._measure(binding, "save_ms"):
+                            self.store.save(binding, message_id, result, {
+                                "cache_hit": False, "contextualized": False})
                 except sqlite3.Error:
                     self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
                 else:
@@ -694,7 +708,8 @@ class ArvanLiveDispatch:
             if self.store and result["state"] == "READY":
                 with self._measure(binding, "save_ms"):
                     self.store.save(binding, message_id, result, {
-                        **producer, "cache_hit": False, "contextualized": bool(turns)})
+                        **producer, "cache_hit": False, "contextualized": bool(turns),
+                        "evidence_checked": True})
                 if self.cache and share and result["outcome"] == "ANSWER":
                     try:
                         if self.cache.save(source["question"], producer, contextual=False):
@@ -809,7 +824,8 @@ class ArvanLiveDispatch:
 
 def public_terminal_result(reason):
     if reason == "LIVE_REVIEW_REQUIRED":
-        return {"state": "REVIEW_REQUIRED", "outcome": None, "claims": []}
+        return {"state": "REVIEW_REQUIRED", "outcome": None, "claims": [],
+                "failure": "NO_USABLE_RESPONSE"}
     failure = {
         "LIVE_TIMEOUT": "TIMEOUT",
         "LIVE_QUEUE_TIMEOUT": "TIMEOUT",

@@ -39,6 +39,7 @@ export function productOutcomeLabel(answer:Answer):string {
 }
 
 export function liveTechnicalFailureLabel(failure:unknown):string{
+  if(failure==='NO_USABLE_RESPONSE')return 'پاسخ قابل‌استفاده برنگشت';
   if(failure==='TIMEOUT')return 'زمان پاسخ‌دهی سرویس به پایان رسید. دوباره تلاش کنید.';
   if(failure==='PROVIDER_UNAVAILABLE')return 'سرویس پاسخ‌دهی موقتاً در دسترس نیست.';
   if(failure==='TECHNICAL_ERROR')return 'پاسخ‌دهی با خطای موقت مواجه شد؛ لطفاً دوباره تلاش کنید.';

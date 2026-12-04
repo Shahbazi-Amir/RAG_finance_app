@@ -17,6 +17,22 @@ NON_REASONING_REVIEW = "PROVIDER_NON_REASONING_UNVERIFIED"
 TEMPORARY_PROVIDER_STATUSES = frozenset({502, 503, 504})
 USAGE_REVIEW_REASONS = ("PROVIDER_USAGE_INVALID", "PROVIDER_COMPLETION_CAP_EXCEEDED")
 REASONING_MESSAGE_FIELDS = ("reasoning_content", "reasoning", "reasoning_details")
+PROVIDER_RESPONSE_INVALID = "PROVIDER_RESPONSE_INVALID"
+
+
+class InvalidProviderResponse(ValueError):
+    """The gateway returned no usable completion envelope."""
+
+
+def decode_provider_completion(raw):
+    try:
+        doc = json.loads(raw)
+        choices = doc["choices"]
+        if isinstance(choices, list) and choices and isinstance(choices[0]["message"], dict):
+            return doc, choices[0]
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise InvalidProviderResponse(PROVIDER_RESPONSE_INVALID)
 
 
 def without_reasoning_fields(message):
@@ -116,6 +132,8 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             raise TimeoutError()
         try:
             result = call(min(180, remaining), repair)
+        except InvalidProviderResponse:
+            result = {"outcome": None, "claims": [], "issues": [PROVIDER_RESPONSE_INVALID]}
         except HTTPError as exc:
             status = exc.code
             if type(status) is int and 100 <= status <= 599:

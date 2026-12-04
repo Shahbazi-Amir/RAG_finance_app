@@ -3,7 +3,7 @@
 import logging
 
 from src.phase3.rag_runtime.provider_generation import (
-    REASONING_MESSAGE_FIELDS, without_reasoning_fields,
+    PROVIDER_RESPONSE_INVALID, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
 )
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
@@ -74,6 +74,7 @@ def finalize_generation(result, usage):
 
 
 RETRYABLE_ANSWER_ISSUES = frozenset({
+    PROVIDER_RESPONSE_INVALID,
     "OUTPUT_NOT_VALID_JSON", "OUTPUT_SCHEMA_INVALID", "NO_ANSWER_HAS_CLAIMS",
     "INVALID_OUTCOME_OR_MISSING_CLAIM_CITATIONS", "CITATION_FIELDS_MISSING_OR_INVALID",
     "TEXT_MISSING", "SOURCE_OUT_OF_RANGE", "QUOTE_MISSING", "QUOTE_NOT_IN_REFERENCED_CHUNK",
@@ -118,8 +119,10 @@ def overlay_generation(source):
         'system["content"] + "\\n\\n" + rule':
             'system["content"] + "\\n\\n" + rule + advisory_style(reasoning_retry=reasoning_retry)',
         'timeout=180)': 'timeout=provider_timeout)',
-        "    message = choice[\"message\"]\n": (
+        '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
             "    from arvan_gateway import isolate_reasoning_content\n"
+            "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
+            "    doc, choice = decode_provider_completion(raw)\n"
             "    message = isolate_reasoning_content(choice[\"message\"])\n"
         ),
         "raise RuntimeError(f\"C016_OUTCOME_UNKNOWN_HELD:{type(exc).__name__}\") from None": "raise",

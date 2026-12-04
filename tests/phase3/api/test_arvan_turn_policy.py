@@ -62,7 +62,9 @@ def test_standalone_in_open_thread_writes_and_reuses_shared_cache(tmp_path):
     for question in ("بیشتر توضیح بده", "همون رو توضیح بده", "یک مثال عملی از همون بزن", "این یعنی چی؟"):
         assert is_follow_up(question)
         assert "سواد مالی" in rewrite_follow_up(question, history)
-    assert user_live_result(public_terminal_result("LIVE_REVIEW_REQUIRED")) == public_terminal_result("LIVE_EXECUTION_ERROR")
+    assert user_live_result(public_terminal_result("LIVE_REVIEW_REQUIRED")) == {
+        "state": "REVIEW_REQUIRED", "outcome": None, "claims": [], "failure": "NO_USABLE_RESPONSE",
+    }
     question = "با بدهی چی کار کنم؟"
     assert not is_follow_up(question)
     assert not is_follow_up("برای شغل دوم چه پیشنهادی داری؟؟؟")

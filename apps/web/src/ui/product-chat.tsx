@@ -95,12 +95,14 @@ function LiveAnswer({result,onRetry}:{result:StagingLiveResult;onRetry?:()=>void
   if(result.state==='CANCELLED')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(result.state==='REVIEW_REQUIRED'||result.state==='UNKNOWN')return <section
     role="status" className="history-answer live-technical-error" data-testid="live-technical-error">
-    <p>{liveTechnicalFailureLabel(result.failure??'TECHNICAL_ERROR')}</p>
+    <p>{liveTechnicalFailureLabel(result.failure??
+      (result.state==='REVIEW_REQUIRED'?'NO_USABLE_RESPONSE':'TECHNICAL_ERROR'))}</p>
     {onRetry&&<button type="button" className="secondary" onClick={onRetry}>تلاش مجدد</button>}
   </section>;
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
-    {result.outcome==='CONVERSATIONAL'?<p className="history-message-text">{result.reply}</p>:
-      result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">اطلاعات مربوط به این پرسش در منابع مالی فعلی وجود ندارد.</p>:<>
+    {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
+      ?<p className="history-message-text">{result.reply}</p>:
+      result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">در منابع بررسی‌شده، شواهد کافی برای پاسخ به این پرسش پیدا نشد</p>:<>
       <p className="history-message-text">{result.claims.map(claim=>claim.text.trim()).join(' ')}</p>
       <details>
         <summary>مشاهده منابع و نقل‌قول‌ها</summary>
@@ -475,7 +477,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             if(attempt.viewId!==id||!attempt.messageId||attempt.live?.state==='READY'||
                attempt.phase==='cancelled'||cancelled.current.has(key))continue;
             const result=page.liveAnswers[attempt.messageId];
-            if(result?.state!=='READY')continue;
+            if(result?.state!=='READY'&&(result?.state!=='REVIEW_REQUIRED'||attempt.retry))continue;
             const question=page.items.find(message=>message.id===attempt.messageId)?.text;
             next={...next,[key]:{...attempt,live:result,question:attempt.question??question??null}};
           }
@@ -1318,6 +1320,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         {(messagesFor?.items??[]).map(m=>{
           const liveAnswer=messagesFor?.liveAnswers[m.id];
           const attempt=liveByMessage.get(m.id);
+          const retry=canSend&&!busy?()=>void submitQuestion(m.text,m.id):undefined;
           return <Fragment key={m.id}>
             <article data-testid={'history-message-'+m.id}
               className={m.role==='user'?'history-user':'history-answer'}>
@@ -1327,9 +1330,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             </article>
             {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
               ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
-              attempt?.retry?<LiveProgress attempt={attempt} onRetry={()=>void submitQuestion(m.text,m.id)}/>:
-              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={()=>void submitQuestion(m.text,m.id)}/>:
-              attempt?<LiveProgress attempt={attempt} onRetry={()=>void submitQuestion(m.text,m.id)}/>:
+              attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry}/>:
+              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry}/>:
+              attempt?<LiveProgress attempt={attempt} onRetry={retry}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
