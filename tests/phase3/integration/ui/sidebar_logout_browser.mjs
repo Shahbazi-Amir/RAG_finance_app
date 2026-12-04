@@ -209,6 +209,10 @@ try {
       await page.keyboard.press('Escape');
       await accountMenu.waitFor({state:'hidden'});
       assert.equal(await account.evaluate(el=>el===document.activeElement),true);
+      await openAccount();
+      await accountMenu.waitFor();
+      await page.mouse.click(12,12);
+      await accountMenu.waitFor({state:'hidden'});
       assert.equal(await page.locator('.history-sidebar-scroll').evaluate(
         el=>getComputedStyle(el).scrollbarWidth),'thin');
       await openAccount();
@@ -216,6 +220,18 @@ try {
       const settingsDialog=page.getByRole('dialog',{name:'تنظیمات'});
       const navigation=settingsDialog.getByRole('navigation',{name:'بخش‌های تنظیمات'});
       assert.deepEqual(await navigation.getByRole('button').allTextContents(),['نشست‌های فعال','مصرف','آرشیو']);
+      const settingsBounds=await settingsDialog.boundingBox();
+      await page.mouse.click(settingsBounds.x+5,settingsBounds.y+5);
+      assert.equal(await settingsDialog.isVisible(),true,'clicking dialog padding keeps it open');
+      await page.mouse.click(12,12);
+      await settingsDialog.waitFor({state:'hidden'});
+      assert.equal(await account.evaluate(el=>el===document.activeElement),true);
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
+      await page.keyboard.press('Escape');
+      await settingsDialog.waitFor({state:'hidden'});
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
       await navigation.getByRole('button',{name:'نشست‌های فعال'}).click();
       await settingsDialog.getByRole('button',{name:'مدیریت نشست‌ها'}).click();
       const sessions=page.getByRole('dialog',{name:'نشست‌های فعال'});
@@ -233,13 +249,28 @@ try {
       const profile=page.getByRole('dialog',{name:'پروفایل'});
       await profile.getByText('pilot_fixture',{exact:true}).waitFor();
       await profile.getByRole('button',{name:'بستن'}).click();
+      const chatUrl=page.url();
       await openAccount();
       await accountMenu.getByRole('menuitem',{name:'پشتیبانی'}).click();
-      await page.waitForURL('**/support');
+      const support=page.getByRole('dialog',{name:'پشتیبانی'});
+      await support.waitFor();
+      assert.equal(page.url(),chatUrl,'opening support preserves the current chat URL');
       for(const heading of ['راهنما','راه‌های ارتباطی','گزارش مشکل']){
-        await page.getByRole('heading',{name:heading,exact:true}).waitFor();
+        await support.getByRole('heading',{name:heading,exact:true}).waitFor();
       }
-      await page.getByRole('link',{name:'بازگشت به چت'}).click();
+      assert.equal(await support.getByRole('link').count(),0);
+      await page.mouse.click(12,12);
+      await support.waitFor({state:'hidden'});
+      await openAccount();
+      await accountMenu.getByRole('menuitem',{name:'پشتیبانی'}).click();
+      await page.keyboard.press('Escape');
+      await support.waitFor({state:'hidden'});
+      assert.equal(await account.evaluate(el=>el===document.activeElement),true);
+      const legacySupport=await context.newPage();
+      await legacySupport.goto(origin+'/support');
+      await legacySupport.waitForURL('**/history?support=1');
+      await legacySupport.getByRole('dialog',{name:'پشتیبانی'}).waitFor();
+      await legacySupport.close();
       await row.waitFor();
       const missingCsrf=await page.evaluate(()=>fetch('/api/history/conversations/thread-fixture/sidebar',{
         method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'pin',value:true}),
@@ -252,20 +283,42 @@ try {
       const createFolder=page.getByRole('dialog',{name:'پوشهٔ جدید'});
       await createFolder.getByRole('textbox').fill('بودجه');
       await createFolder.getByRole('textbox').press('Enter');
-      await page.getByRole('button',{name:/بودجه/}).click();
+      await page.locator(`button[aria-controls="folder-${folderId}"]`).click();
       await open();
       await action('انتقال به پوشه');
       const move=page.getByRole('dialog',{name:'انتقال به پوشه'});
       await move.getByRole('combobox').selectOption(folderId);
       await move.getByRole('button',{name:'انتقال',exact:true}).click();
       await page.locator('#folder-'+folderId).getByTestId('conversation-thread-fixture').waitFor();
-      await page.getByLabel('گزینه‌های پوشهٔ بودجه').click();
-      await page.getByRole('button',{name:'تغییر نام پوشه',exact:true}).click();
+      const folderTrigger=page.getByRole('button',{name:'گزینه‌های پوشهٔ بودجه'});
+      const folderMenu=page.getByRole('menu',{name:'گزینه‌های پوشهٔ بودجه'});
+      await folderTrigger.click();
+      await folderMenu.waitFor();
+      assert.deepEqual(await folderMenu.getByRole('menuitem').allTextContents(),['تغییر نام پوشه','حذف پوشه']);
+      assert.deepEqual(await folderMenu.evaluate(el=>{
+        const style=getComputedStyle(el);
+        const deletion=getComputedStyle(el.querySelector('.folder-delete'));
+        return [style.position,style.direction,style.backgroundColor,style.borderRadius,
+          deletion.color,el.parentElement===document.body];
+      }),['fixed','rtl','rgb(255, 255, 255)','10px','rgb(153, 27, 27)',true]);
+      const bounds=await folderMenu.boundingBox();
+      const folderTitle=await folderTrigger.evaluate(el=>el.previousElementSibling.getBoundingClientRect().toJSON());
+      assert.ok(bounds.x>=0&&bounds.y>=0&&bounds.x+bounds.width<=1280&&bounds.y+bounds.height<=800);
+      assert.ok(bounds.x+bounds.width<=folderTitle.left||bounds.x>=folderTitle.right||
+        bounds.y+bounds.height<=folderTitle.top||bounds.y>=folderTitle.bottom,'menu must not overlap folder title');
+      await page.mouse.click(12,12);
+      await folderMenu.waitFor({state:'hidden'});
+      await folderTrigger.click();
+      await page.keyboard.press('Escape');
+      await folderMenu.waitFor({state:'hidden'});
+      assert.equal(await folderTrigger.evaluate(el=>el===document.activeElement),true);
+      await folderTrigger.click();
+      await folderMenu.getByRole('menuitem',{name:'تغییر نام پوشه'}).click();
       const renameFolder=page.getByRole('dialog',{name:'تغییر نام پوشه'});
       await renameFolder.getByRole('textbox').fill('هزینه‌ها');
       await renameFolder.getByRole('textbox').press('Enter');
       await page.getByLabel('گزینه‌های پوشهٔ هزینه‌ها').click();
-      await page.getByRole('button',{name:'حذف پوشه',exact:true}).click();
+      await page.getByRole('menuitem',{name:'حذف پوشه',exact:true}).click();
       await page.getByRole('dialog',{name:'حذف پوشه'}).getByRole('button',{name:'حذف پوشه'}).click();
       await page.getByRole('navigation',{name:'مکالمات ثبت‌شده'}).getByTestId('conversation-thread-fixture').waitFor();
       await open();
@@ -302,6 +355,20 @@ try {
       await row.waitFor();
     }
     if(mobile){
+      await page.getByRole('button',{name:'+ پوشهٔ جدید',exact:true}).click();
+      const mobileFolder=page.getByRole('dialog',{name:'پوشهٔ جدید'});
+      await mobileFolder.getByRole('textbox').fill('پوشهٔ موبایل');
+      await mobileFolder.getByRole('textbox').press('Enter');
+      const mobileTrigger=page.getByRole('button',{name:'گزینه‌های پوشهٔ پوشهٔ موبایل'});
+      await mobileTrigger.click();
+      const mobileMenu=page.getByRole('menu',{name:'گزینه‌های پوشهٔ پوشهٔ موبایل'});
+      await mobileMenu.waitFor();
+      const mobileBounds=await mobileMenu.boundingBox();
+      const mobileRow=await mobileTrigger.evaluate(el=>el.parentElement.getBoundingClientRect().toJSON());
+      assert.ok(mobileBounds.x>=0&&mobileBounds.x+mobileBounds.width<=390);
+      assert.ok(mobileBounds.y>=mobileRow.bottom||mobileBounds.y+mobileBounds.height<=mobileRow.top);
+      await page.keyboard.press('Escape');
+      await mobileMenu.waitFor({state:'hidden'});
       const touch=type=>row.evaluate((el,type)=>{
         const rect=el.getBoundingClientRect();
         const point=new Touch({identifier:1,target:el,clientX:rect.x+10,clientY:rect.y+10});

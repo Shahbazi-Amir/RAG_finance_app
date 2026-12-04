@@ -1,5 +1,6 @@
 'use client';
-import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent,type MouseEvent} from 'react';
+import {createPortal} from 'react-dom';
 import Link from 'next/link';
 import {conversations,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,mergeUnique,folders,updateFolder,type Folder,type ConversationView,type SidebarMutation,type MessageView,
@@ -9,6 +10,7 @@ import {verifiedSourceUrl,verifiedSourceLocatorLabel,verifiedSourceTypeLabel} fr
 import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
+import SupportContent from './support-content';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
@@ -17,6 +19,76 @@ import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,stat
 
 type ListData={items:ConversationView[];next:string|null;more:boolean};
 type ThreadData={items:MessageView[];answers:AnswerView[];liveAnswers:Record<string,StagingLiveResult>;next:string|null;more:boolean};
+type FolderMenuAnchor={folder:Folder;trigger:HTMLButtonElement};
+
+function closeOnBackdrop(event:MouseEvent<HTMLDialogElement>){
+  if(event.target!==event.currentTarget)return;
+  const {left,right,top,bottom}=event.currentTarget.getBoundingClientRect();
+  if(event.clientX<left||event.clientX>=right||event.clientY<top||event.clientY>=bottom)
+    event.currentTarget.close();
+}
+
+function FolderMenu({anchor,onClose,onAction}:{
+  anchor:FolderMenuAnchor;onClose:()=>void;onAction:(action:'rename'|'delete')=>void;
+}){
+  const panel=useRef<HTMLDivElement>(null);
+  useLayoutEffect(()=>{
+    const menu=panel.current;
+    if(!menu)return;
+    const {trigger}=anchor;
+    const rect=trigger.getBoundingClientRect();
+    const row=trigger.parentElement?.getBoundingClientRect()??rect;
+    const {width,height}=menu.getBoundingClientRect();
+    const inset=8,gap=6;
+    const viewportWidth=document.documentElement.clientWidth;
+    const viewportHeight=document.documentElement.clientHeight;
+    const side=rect.left-gap-width;
+    if(side>=inset){
+      menu.style.left=side+'px';
+      menu.style.top=Math.max(inset,Math.min(rect.top,viewportHeight-height-inset))+'px';
+      menu.style.maxHeight=(viewportHeight-2*inset)+'px';
+    }else{
+      const below=viewportHeight-row.bottom-gap-inset;
+      const above=row.top-gap-inset;
+      const openBelow=below>=height||below>=above;
+      menu.style.left=Math.max(inset,Math.min(rect.right-width,viewportWidth-width-inset))+'px';
+      menu.style.maxHeight=Math.max(0,openBelow?below:above)+'px';
+      if(openBelow)menu.style.top=(row.bottom+gap)+'px';
+      else menu.style.bottom=(viewportHeight-row.top+gap)+'px';
+    }
+    menu.querySelector('button')?.focus({preventScroll:true});
+    const outside=(event:PointerEvent)=>{
+      if(event.target instanceof Node&&!menu.contains(event.target)&&!trigger.contains(event.target))onClose();
+    };
+    const scroll=(event:Event)=>{
+      if(!(event.target instanceof Node&&menu.contains(event.target)))onClose();
+    };
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape')return;
+      event.preventDefault();
+      trigger.focus({preventScroll:true});
+      onClose();
+    };
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('keydown',escape);
+    window.addEventListener('scroll',scroll,true);
+    window.addEventListener('resize',onClose);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('keydown',escape);
+      window.removeEventListener('scroll',scroll,true);
+      window.removeEventListener('resize',onClose);
+    };
+  },[anchor,onClose]);
+  return createPortal(<div ref={panel} className="account-menu folder-menu" dir="rtl" role="menu"
+    aria-label={'گزینه‌های پوشهٔ '+anchor.folder.name}
+    onBlur={event=>{
+      if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==anchor.trigger)onClose();
+    }}>
+    <button type="button" role="menuitem" onClick={()=>onAction('rename')}>تغییر نام پوشه</button>
+    <button type="button" role="menuitem" className="folder-delete" onClick={()=>onAction('delete')}>حذف پوشه</button>
+  </div>,document.body);
+}
 type Attempt= {record:AttemptCheckpoint;viewId:string;question:string|null;phase:HistoryStatus|'sending'|'transport_unknown'|'invalid_answer'|'status_error';
   retry?:boolean;
   attemptId:string|null;messageId:string|null;answer:Answer|null;confirmed:boolean;
@@ -135,8 +207,8 @@ const settingsTabs={
 } as const;
 type SettingsTab=keyof typeof settingsTabs;
 
-export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName}:{
-  logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;
+export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName,initialSupport=false}:{
+  logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;
 }){
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
   const [listState,setListState]=useState<'loading'|'ready'|'error'|'unauthorized'>('loading');
@@ -158,6 +230,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   }|null>(null);
   const menuPanel=useRef<HTMLDivElement>(null);
   const [folderList,setFolderList]=useState<Folder[]>([]);
+  const [folderMenu,setFolderMenu]=useState<FolderMenuAnchor|null>(null);
+  const closeFolderMenu=useCallback(()=>setFolderMenu(null),[]);
   const [folderPages,setFolderPages]=useState<Record<string,ListData>>({});
   const [openFolders,setOpenFolders]=useState<Record<string,boolean>>({});
   const folderReads=useRef(new Map<string,number>());
@@ -173,6 +247,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [archiveState,setArchiveState]=useState<'loading'|'ready'|'error'>('loading');
   const archiveEpoch=useRef(0);
   const settingsDialog=useRef<HTMLDialogElement>(null);
+  const supportDialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{
+    if(initialSupport&&!supportDialog.current?.open)supportDialog.current?.showModal();
+  },[initialSupport]);
   const planDialog=useRef<HTMLDialogElement>(null);
   const profileDialog=useRef<HTMLDialogElement>(null);
   const personalDialog=useRef<HTMLDialogElement>(null);
@@ -193,10 +271,18 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       setAccountMenu(null);
     };
     const resize=()=>setAccountMenu(null);
+    const escape=(event:KeyboardEvent)=>{
+      if(event.key!=='Escape')return;
+      event.preventDefault();
+      accountTrigger.current?.focus({preventScroll:true});
+      setAccountMenu(null);
+    };
     document.addEventListener('pointerdown',dismiss,true);
+    document.addEventListener('keydown',escape);
     window.addEventListener('resize',resize);
     return ()=>{
       document.removeEventListener('pointerdown',dismiss,true);
+      document.removeEventListener('keydown',escape);
       window.removeEventListener('resize',resize);
     };
   },[accountMenu]);
@@ -1033,14 +1119,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
               aria-controls={'folder-'+folder.id} onClick={()=>{
                 const open=!openFolders[folder.id];setOpenFolders(old=>({...old,[folder.id]:open}));
                 if(open)void loadFolder(folder.id);
-              }}>{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</button>
-            <details className="folder-actions">
-              <summary aria-label={'گزینه‌های پوشهٔ '+folder.name}>⋯</summary>
-              {(['rename','delete'] as const).map(action=><button type="button" key={action} onClick={event=>{
-                event.currentTarget.closest('details')?.removeAttribute('open');
-                setFolderError('');setFolderEdit({action,id:folder.id,name:folder.name});folderDialog.current?.showModal();
-              }}>{action==='rename'?'تغییر نام پوشه':'حذف پوشه'}</button>)}
-            </details>
+              }}><span className="nav-thread-text">{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</span></button>
+            <button type="button" className="conversation-more"
+              aria-label={'گزینه‌های پوشهٔ '+folder.name} aria-haspopup="menu"
+              aria-expanded={folderMenu?.folder.id===folder.id} onClick={event=>{
+                const trigger=event.currentTarget;
+                setFolderMenu(current=>current?.folder.id===folder.id?null:{folder,trigger});
+              }}>⋯</button>
           </div>
           <div className="history-list folder-threads" id={'folder-'+folder.id} hidden={!openFolders[folder.id]}>
             {folderPages[folder.id]?.items.map(conversationRow)}
@@ -1098,17 +1183,20 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
+    {folderMenu&&<FolderMenu key={folderMenu.folder.id} anchor={folderMenu} onClose={closeFolderMenu}
+      onAction={action=>{
+        const {folder,trigger}=folderMenu;
+        trigger.focus({preventScroll:true});
+        closeFolderMenu();
+        setFolderError('');setFolderEdit({action,id:folder.id,name:folder.name});
+        folderDialog.current?.showModal();
+      }}/>}
     {accountMenu&&<div ref={accountPanel} className="account-menu" role="menu" dir="rtl"
       aria-label="منوی حساب کاربری" style={{right:accountMenu.right,bottom:accountMenu.bottom,
         maxHeight:`calc(100dvh - ${accountMenu.bottom+8}px)`}}
       onBlur={event=>{
         if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==accountTrigger.current)
           setAccountMenu(null);
-      }}
-      onKeyDown={event=>{
-        if(event.key!=='Escape')return;
-        event.preventDefault();
-        accountAction(()=>{});
       }}>
       <div className="account-menu-heading"><span className="account-avatar" aria-hidden="true">{avatar}</span>
         <span className="account-identity"><bdi>{displayName}</bdi><small>پایلوت</small></span></div>
@@ -1117,7 +1205,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>profileDialog.current?.showModal())}>پروفایل</button>
       <button type="button" role="menuitem" onClick={()=>openSettings('archive')}>تنظیمات</button>
       <hr/>
-      <Link href="/support" role="menuitem">پشتیبانی</Link>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>supportDialog.current?.showModal())}>پشتیبانی</button>
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
@@ -1140,7 +1228,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </header>
       <label><input type="checkbox" checked={largerText} onChange={event=>setLargerText(event.target.checked)}/> متن درشت گفت‌وگو</label>
     </dialog>
-    <dialog ref={settingsDialog} className="active-sessions account-settings" dir="rtl" aria-labelledby="account-settings-title">
+    <dialog ref={settingsDialog} className="active-sessions account-settings" dir="rtl"
+      aria-labelledby="account-settings-title" onClick={closeOnBackdrop}>
       <header><h2 id="account-settings-title">تنظیمات</h2>
         <button type="button" onClick={()=>settingsDialog.current?.close()}>بستن</button>
       </header>
@@ -1182,6 +1271,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </section>}
       </div>
       </div>
+    </dialog>
+    <dialog ref={supportDialog} className="active-sessions account-settings support-dialog" dir="rtl"
+      aria-labelledby="support-title" onClick={closeOnBackdrop}>
+      <header><h2 id="support-title">پشتیبانی</h2>
+        <button type="button" onClick={()=>supportDialog.current?.close()}>بستن</button>
+      </header>
+      <SupportContent/>
     </dialog>
     {conversationMenu&&<div ref={menuPanel} className="conversation-context-menu" role="menu" dir="rtl"
       aria-label="گزینه‌های گفت‌وگو" style={{

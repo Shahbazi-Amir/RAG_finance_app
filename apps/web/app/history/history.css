@@ -295,6 +295,11 @@
 .conversation-folders h2{margin:0}
 .folder-threads{padding-inline-start:12px}
 .folder-threads[hidden]{display:none}
-.folder-actions{position:relative}
-.folder-actions summary{cursor:pointer;list-style:none;padding-inline:8px}
-.folder-actions[open]{display:grid;gap:4px}
+.folder-menu{width:min(12rem,calc(100vw - 16px))}
+.folder-menu [role=menuitem].folder-delete{color:#991b1b}
+.folder-menu [role=menuitem].folder-delete:is(:hover,:focus-visible){background:#fff1f2;color:#7f1d1d}
+.support-content{line-height:1.75}
+.support-content section{padding-block:.75rem;border-block-start:1px solid #d5e0d7}
+.support-content :is(h3,p){margin-block:0 .45rem}
+.support-content textarea{display:block;width:100%;margin-block:.5rem;padding:.5rem;
+  border:1px solid #bdd2c1;border-radius:6px;color:inherit;background:#f4faf5;font:inherit;resize:vertical}

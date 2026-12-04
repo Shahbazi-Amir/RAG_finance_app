@@ -7,7 +7,9 @@ import {SESSION,cookie,csrf,secureBrowser} from '../../src/auth/server/initial-b
 import ProductChat from '../../src/ui/product-chat';
 import './history.css';
 
-export default async function HistoryPage(){
+export default async function HistoryPage({searchParams}:{
+  searchParams:Promise<{support?:string|string[]}>;
+}){
   const request=new Request('http://127.0.0.1',{headers:await headers()});
   const handle=cookie(request,SESSION);
   const staging=stagingRequested();
@@ -40,5 +42,6 @@ export default async function HistoryPage(){
     // The isolated UI fixture renders independently of staged authentication.
     try{logoutCsrf=csrf(handle);}catch{/* Auth configuration is unavailable. */}
   }
-  return <ProductChat logoutCsrf={logoutCsrf} recoverExpiredSession={staging} accountName={accountName}/>;
+  return <ProductChat logoutCsrf={logoutCsrf} recoverExpiredSession={staging} accountName={accountName}
+    initialSupport={(await searchParams).support==='1'}/>;
 }

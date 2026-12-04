@@ -96,7 +96,7 @@ try {
   const first = nav.getByRole('button', {name: titles[0]});
   const second = nav.getByRole('button', {name: titles[1]});
   await first.waitFor();
-  await log.getByText('پاسخ‌دهی با خطای موقت مواجه شد؛ لطفاً دوباره تلاش کنید.').waitFor();
+  await log.getByText('پاسخ قابل‌استفاده برنگشت',{exact:true}).waitFor();
   assert.equal(await page.getByTestId('history-owner-revalidation-required').count(),0);
   const composer=page.getByTestId('history-question');
   const send=page.getByRole('button',{name:'ارسال پرسش'});
