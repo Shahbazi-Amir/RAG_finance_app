@@ -54,9 +54,10 @@ SCOPE_ROUTER_SYSTEM_PROMPT = (
     '{"route":"FINANCIAL"} یا {"route":"OUT_OF_SCOPE"} یا {"route":"GREETING"} یا {"route":"IDENTITY"}. '
     "قواعد: "
     "1) FINANCIAL: هر پرسش مرتبط با سواد مالی، پول، بودجه، پس‌انداز، بدهی، وام، بانک، سرمایه‌گذاری، "
-    "بورس، بیمه، مالیات، تورم، اقتصاد فردی، کسب درآمد یا شغل/شغل دوم، یا پرسش ترکیبی که حتی یک بخش مالی دارد. "
+    "بورس، بیمه، مالیات، تورم، اقتصاد فردی، معیشت، امرار معاش، کسب درآمد یا شغل، "
+    "حتی در پیامی که با سلام یا تشکر آغاز می‌شود. "
     "در صورت تردید همیشه FINANCIAL برگردان. "
-    "2) GREETING: صرفاً احوالپرسی، تشکر یا پرسش دربارهٔ موضوعات قابل پاسخ بدون سؤال مالی. "
+    "2) GREETING: کل پیام صرفاً سلام، احوالپرسی یا تشکر است و هیچ درخواست دیگری ندارد. "
     "3) IDENTITY: صرفاً پرسش دربارهٔ هویت یا مدل هوش مصنوعی دستیار بدون سؤال مالی. "
     "4) OUT_OF_SCOPE: صرفاً موضوعات کاملاً غیرمالی (سیاست، رییس‌جمهور، ورزش، فوتبال، آشپزی، فیلم، هواشناسی، "
     "تاریخ، اطلاعات عمومی و مانند آن) بدون هیچ جنبهٔ مالی یا درآمدی. "
@@ -115,67 +116,58 @@ OUT_OF_SCOPE_REPLY = (
 _NON_FINANCIAL_TOPICS = (
     r"(?:فوتبال|والیبال|بسکتبال|تنیس|ورزش|آشپزی|فیلم|سینما|موسیقی)"
 )
+_EXPLICIT_SCOPE_TOPICS = re.compile(
+    rf"\b(?:{_NON_FINANCIAL_TOPICS}|سیاست|تاریخ|پایتخت|هواشناسی|آب و هوا|رییس جمهور|رئیس جمهور)\b"
+)
 _TOPIC_REQUEST = re.compile(
     rf"(?:درباره ?ی?|در مورد|راجع به) {_NON_FINANCIAL_TOPICS} "
     r"(?:(?:برای(?:م| من)? |به من )?(?:حرف بزن|توضیح بده|بگو)|چی می دانی)"
 )
+_GREETING = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخیر|شب بخیر)"
+_SMALLTALK = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
+_THANKS = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
+_SOCIAL = rf"(?:{_GREETING}|{_SMALLTALK}|{_THANKS})"
 
 
 def conversational_reply(question):
     """Keep local routing limited to complete, recognized standalone prompts."""
-    clean = re.sub(r"[^\w\s]", " ", question.replace("\u200c", " ").translate(
-        str.maketrans("يك", "یک")))
+    clean = re.sub(r"[^\w\s]", " ", normalized_query(question))
     words = " ".join(clean.split())
-    if len(words) > 160:
+    if len(words) > 160 or _has_financial_cue(question):
         return None
+    subject = re.sub(rf"^(?:{_SOCIAL} )+", "", words)
     identity = (r"(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) "
                 r"هوش مصنوعی هستی|چه مدلی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه|مدل هوش مصنوعی ات چیست)")
-    if re.fullmatch(identity, words):
+    if re.fullmatch(identity, subject):
         return "دستیار هوشمند مشاور سواد مالی"
-    if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", words):
-        return _route_reply_text("OUT_OF_SCOPE")
-    if _TOPIC_REQUEST.fullmatch(words) or re.fullmatch(
-        rf"{_NON_FINANCIAL_TOPICS} (?:چیست|چیه|یعنی چی)", words,
+    if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", subject):
+        return OUT_OF_SCOPE_REPLY
+    if _TOPIC_REQUEST.fullmatch(subject) or re.fullmatch(
+        rf"{_NON_FINANCIAL_TOPICS} (?:چیست|چیه|یعنی چی)", subject,
     ) or re.fullmatch(
         r"(?:طرز تهیه (?:کیک|پیتزا|املت)(?: خانگی)?|چطور (?:کیک|پیتزا|املت) (?:بپزم|درست کنم)|"
         r"(?:هوای|آب و هوای) (?:امروز|فردا)(?: تهران)? (?:چطوره|چطور است)|"
-        r"نتیجه (?:بازی|مسابقه) (?:فوتبال|والیبال) (?:چی شد|چه شد))", words,
+        r"نتیجه (?:بازی|مسابقه) (?:فوتبال|والیبال) (?:چی شد|چه شد))", subject,
     ):
         return OUT_OF_SCOPE_REPLY
-    greeting = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخیر|شب بخیر)"
-    smalltalk = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
-    thanks = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
-    intro = (r"(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی)|خودت رو معرفی کن|"
-             r"چه کمکی می تونی بکنی|چه کمکی می توانی بکنی|چه کمکی می کنی|چه کاری می تونی انجام بدی)")
+    intro = (rf"(?:{identity}|خودت رو معرفی کن|چه کمکی می تونی بکنی|"
+             r"چه کمکی می توانی بکنی|چه کمکی می کنی|چه کاری می تونی انجام بدی)")
     help_request = (
         r"(?:(?:تو |شما )?چه نوع هوش مصنوعی هستی و در چه زمینه هایی می تونی کمک کنی|"
         r"چه نوع سوالی بپرسم که جواب بدی|(?:دیگه )?در چه حوزه هایی می تونم سوال بپرسم)"
     )
-    social = rf"(?:{greeting}|{smalltalk}|{thanks}|{intro})"
-    if not re.fullmatch(rf"(?:{social}(?: {social})*|{help_request})", words):
+    if re.fullmatch(rf"(?:{intro})(?: {intro})*|{help_request}", subject):
+        return "من دستیار سواد مالی‌ام. می‌توانم دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی کمک کنم."
+    if not re.fullmatch(rf"{_SOCIAL}(?: {_SOCIAL})*", words):
         return None
-    if re.fullmatch(thanks, words):
+    if re.fullmatch(_THANKS, words):
         lead = "خواهش می‌کنم، خوشحالم که تونستم کمک کنم."
-    elif re.search(smalltalk, words):
+    elif re.search(_SMALLTALK, words):
         lead = "سلام! من مشاور مالی‌ات هستم. ممنون که پرسیدی، خوشحالم که اینجایی."
     else:
         lead = "سلام! من مشاور مالی‌ات هستم. خوشحالم که اینجایی."
     return (lead + " اگر دوست داری، دربارهٔ سواد مالی، بودجه‌بندی، مدیریت بدهی، پس‌انداز یا "
             "سرمایه‌گذاری با هم صحبت کنیم.")
-
-
-def _route_reply_text(route):
-    if route == "OUT_OF_SCOPE":
-        return OUT_OF_SCOPE_REPLY
-    if route == "IDENTITY":
-        return "دستیار هوشمند مشاور سواد مالی"
-    if route == "GREETING":
-        return (
-            "سلام! من مشاور مالی‌ات هستم. خوشحالم که اینجایی. "
-            "اگر دوست داری، دربارهٔ سواد مالی، بودجه‌بندی، مدیریت بدهی، پس‌انداز یا "
-            "سرمایه‌گذاری با هم صحبت کنیم."
-        )
-    return None
 
 
 def _parse_scope_route(raw_content):
@@ -196,9 +188,15 @@ def _parse_scope_route(raw_content):
 
 
 _FINANCIAL_CUES = re.compile(
-    r"مالی|پول|بودجه|پس[\s‌]*انداز|بدهی|وام|بانک|سرمایه|بورس|بیمه|مالیات|تورم|"
-    r"اقتصاد|درآمد|شغل|حقوق|دستمزد|قیمت|هزینه|خرج|مخارج|دارایی|اعتبار|پرداخت|سود|خرید|فروش|قسط"
+    r"مالی|پول|بودجه|پس[\s‌-]*انداز|بدهی|وام|بانک|سرمایه|بورس|بیمه|مالیات|تورم|"
+    r"اقتصاد|در[اآ]مد|شغل|حقوق|دستمزد|قیمت|هزینه|خرج|مخارج|دارایی|اعتبار|پرداخت|سود|خرید|فروش|قسط|"
+    r"معیشت|معاش|ت[أا]مین[\s‌]+زندگی|"
+    r"کار[\s‌]+(?:دوم|پاره[\s‌-]*وقت)|اشتغال|استخدام|کسب[\s‌-]*و[\s‌-]*کار"
 )
+
+
+def _has_financial_cue(question):
+    return bool(_FINANCIAL_CUES.search(normalized_query(question)))
 
 
 def build_scope_router(diagnostic_root, gateway_settings):
@@ -247,7 +245,7 @@ def build_scope_router(diagnostic_root, gateway_settings):
     profile = {"model": ARVAN_ANSWER_MODEL, "temperature": 0, "max_tokens": 48}
 
     def classify(question, turns=()):
-        if turns or len(question) > 400 or _FINANCIAL_CUES.search(normalized_query(question)):
+        if turns or len(question) > 400 or _has_financial_cue(question):
             return "FINANCIAL"
         messages = [
             {"role": "system", "content": SCOPE_ROUTER_SYSTEM_PROMPT},
@@ -547,9 +545,9 @@ class ArvanLiveDispatch:
                 self.completions[key] = on_complete
         self._observe("start", binding.attempt_id)
         try:
-            contextual = is_follow_up(question)
+            contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
             reply = None if contextual and turns else conversational_reply(question)
-            if (contextual and not turns) or (reply and self.store is not None):
+            if (contextual and not turns) or reply:
                 result = (clarification_result() if contextual else
                           {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply})
                 try:
@@ -623,7 +621,7 @@ class ArvanLiveDispatch:
                     self._finish(key, result)
                 return
         if (self.scope_router is not None and share and self.store is not None
-                and len(question) <= 400 and not _FINANCIAL_CUES.search(normalized_query(question))):
+                and len(question) <= 400 and not _has_financial_cue(question)):
             self._submit(self.routing, self._route_and_retrieve, key, binding, message_id, question, turns, share)
             return
         self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
@@ -637,15 +635,17 @@ class ArvanLiveDispatch:
                 route = self.scope_router(question, turns)
         except Exception:
             route = "FINANCIAL"
-        if route not in ("FINANCIAL", "OUT_OF_SCOPE", "GREETING", "IDENTITY"):
+        # Local rules own greeting and identity replies. A scope rejection
+        # from the classifier needs an explicit nonfinancial topic.
+        if route != "OUT_OF_SCOPE" or not _EXPLICIT_SCOPE_TOPICS.search(normalized_query(question)):
             route = "FINANCIAL"
         logging.getLogger(__name__).info("ARVAN_SCOPE_ROUTER route=%s", route)
         if self._is_cancelled(key):
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
-        reply = _route_reply_text(route)
-        if reply:
-            result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply}
+        if route == "OUT_OF_SCOPE":
+            result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [],
+                      "reply": OUT_OF_SCOPE_REPLY}
             try:
                 with self._measure(binding, "save_ms"):
                     self.store.save(binding, message_id, result, {

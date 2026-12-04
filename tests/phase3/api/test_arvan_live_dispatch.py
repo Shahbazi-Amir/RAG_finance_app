@@ -13,7 +13,8 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 from src.phase3.rag_runtime.arvan_live_dispatch import (
-    ArvanLiveDispatch, CITATION_REPAIR_GUIDANCE, LiveAnswerStore, PROVIDER_RESPONSE_ISSUES,
+    ArvanLiveDispatch, CITATION_REPAIR_GUIDANCE, LiveAnswerStore, OUT_OF_SCOPE_REPLY,
+    PROVIDER_RESPONSE_ISSUES, _parse_scope_route,
     is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
@@ -402,6 +403,96 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("diagnostic_root", inspect.signature(ns["generate"]).parameters)
         with self.assertRaisesRegex(ValueError, "ANCHOR_MISMATCH"):
             overlay_generation(source.decode().replace("RETURNED_MODEL_REVIEW", "CHANGED"))
+
+
+class ArvanScopeRoutingTests(unittest.TestCase):
+    def assert_dispatch_route(self, question, router, *, expected, uses_router=False):
+        binding = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
+                                 "client", "key12345", "a" * 32, "b" * 32, "c" * 32)
+        done = Event()
+        answer = {"outcome": "ANSWER", "issues": [], "claims": [
+            {"text": "پاسخ مستند", "citation": {"chunk_id": "c1", "quote": "شاهد"}}]}
+        generate = Mock(return_value=answer)
+        worker = Mock(side_effect=lambda req, _: {
+            "attempt_id": req["attempt_id"], "source": {"question": req["question"]}})
+        with TemporaryDirectory() as folder:
+            service = ArvanLiveDispatch(Path("/unused"), generate, LiveAnswerStore(Path(folder)),
+                                        scope_router=router)
+            try:
+                service._exchange = worker
+                self.assertTrue(service.reserve_slot("owner"))
+                permit = CommittedDispatchPermit("owner", AttemptBinding(
+                    binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+                service.enqueue(permit, binding, question, "message", on_complete=lambda *_: done.set())
+                self.assertTrue(done.wait(5))
+                result = service.read(binding, "message")
+                if expected is None:
+                    self.assertEqual(result["outcome"], "ANSWER")
+                    worker.assert_called_once()
+                    self.assertEqual(worker.call_args.args[0]["question"], question)
+                    generate.assert_called_once()
+                else:
+                    self.assertEqual(result["outcome"], "CONVERSATIONAL")
+                    self.assertIn(expected, result["reply"])
+                    self.assertEqual(result["claims"], [])
+                    worker.assert_not_called()
+                    generate.assert_not_called()
+                if uses_router:
+                    router.assert_called_once_with(question, ())
+                else:
+                    router.assert_not_called()
+            finally:
+                service.close()
+
+    def test_financial_and_mixed_turns_bypass_the_scope_classifier(self):
+        for question in (
+            "برای شغل دوم چه پیشنهادی داری؟",
+            "سلام، درباره شغل و درآمد چه پیشنهادی داری؟",
+            "سلام، برای امرار معاش چه پیشنهادی داری؟",
+            "درود، چطور هزینه‌های معیشت را کمتر کنم؟",
+            "سلام، برای کار پاره‌وقت چه پیشنهادی داری؟",
+            "ممنون، برای تامين زندگی چه کنم؟",
+            "سلام، برای پس‌انداز چطور برنامه‌ریزی کنم؟",
+            "سلام، بودجه را چطور تنظیم کنم؟",
+            "درباره فوتبال توضیح بده و بگو هزینه‌اش چقدر است",
+            "چه مدلی هستی و چطور درآمدم را بیشتر کنم؟",
+            "بیشتر توضیح بده درباره بودجه",
+        ):
+            with self.subTest(question=question):
+                self.assert_dispatch_route(question, Mock(return_value="GREETING"), expected=None)
+
+    def test_pure_social_and_identity_turns_stay_local(self):
+        for question, reply in (
+            ("سلام!", "سلام"),
+            ("سلام، حال شما چطوره؟", "سلام"),
+            ("خیلی ممنون", "خواهش می‌کنم"),
+            ("سلام، چه مدلی هستی؟", "دستیار هوشمند مشاور سواد مالی"),
+            ("تو کی هستی؟ چه کمکی می‌تونی بکنی؟", "من دستیار سواد مالی‌ام"),
+        ):
+            with self.subTest(question=question):
+                self.assert_dispatch_route(question, Mock(), expected=reply)
+
+    def test_clear_out_of_scope_turns_do_not_call_the_worker(self):
+        for question in ("سلام، درباره فوتبال توضیح بده", "طرز تهیه کیک", "رییس جمهور ایران کیه؟"):
+            with self.subTest(question=question):
+                self.assert_dispatch_route(question, Mock(), expected=OUT_OF_SCOPE_REPLY)
+        self.assert_dispatch_route("پایتخت ژاپن کجاست؟", Mock(return_value="OUT_OF_SCOPE"),
+                                   expected=OUT_OF_SCOPE_REPLY, uses_router=True)
+
+    def test_ambiguous_or_invalid_scope_results_fall_back_to_rag(self):
+        question = "سلام، می‌شود راهنمایی‌ام کنی؟"
+        for response in (
+            '{"route":"FINANCIAL"}', '{"route":"GREETING"}', '{"route":"IDENTITY"}',
+            '{"route":"OUT_OF_SCOPE"}', '{"route":"GREETING","route":"IDENTITY"}',
+            "not JSON", '["OUT_OF_SCOPE"]',
+        ):
+            with self.subTest(response=response):
+                router = Mock(side_effect=lambda *_: _parse_scope_route(response))
+                self.assert_dispatch_route(question, router, expected=None, uses_router=True)
+        for failure in (TimeoutError(), RuntimeError("unavailable")):
+            with self.subTest(failure=type(failure).__name__):
+                self.assert_dispatch_route(question, Mock(side_effect=failure),
+                                           expected=None, uses_router=True)
 
 
 class ArvanQueueTests(unittest.TestCase):
