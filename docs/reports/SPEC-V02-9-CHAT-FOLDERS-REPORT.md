@@ -2,6 +2,20 @@
 
 The starting point was stable tag `v0.2.10-arvan-100users-stable` at `9f1daad2ca82116798393e4d312245104691b1e8` on `phase3/completion`. The implementation is `12c22c26c2eda31e3f53470d54040540978f00e9`. [Implementation CI #47189332642](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/47189332642) passed 7/7. Trivy reported 0 Critical and 0 High for both images.
 
+## Issue #83 — historical image scan reconciliation
+
+| Image | Evidence for the tracked image path |
+| --- | --- |
+| API | The isolated build from `infra/phase3_l1/Dockerfile.api` reported **0 CRITICAL / 0 HIGH** for `12c22c26c2eda31e3f53470d54040540978f00e9` in [run 47189332642](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/47189332642). The earlier 2 CRITICAL / 49 HIGH count describes the pre-hardening image. [P3-11 baseline](SPEC-P3-11-app-gates-closure-and-nb23-pin.md#verification-and-disposition) · [P3-12 rebuild](SPEC-P3-12-image-hardening-and-ci-green.md#verification) |
+| Web | The isolated build from `infra/phase3_l1/Dockerfile.web` reported **0 CRITICAL / 0 HIGH** for the same SHA and run. The earlier 1 CRITICAL / 48 HIGH count describes the pre-hardening image. [P3-12 rebuild](SPEC-P3-12-image-hardening-and-ci-green.md#verification) |
+| PostgreSQL | The historical PR84 lab scan recorded 140 HIGH+CRITICAL findings. The Keycloak Compose file pins a PostgreSQL image for the IdP database. This report has no current-image scan receipt for that configured image or for the Product database. [Historical lab receipt](../../coordination/integration/APP_ONLY_SECURITY_RESIDUAL_AND_CAPACITY_20261125.md) · [Keycloak Compose](../../infra/arvan-staging/keycloak.compose.yml) |
+| Keycloak | The historical PR84 IdP scan recorded 6 HIGH+CRITICAL findings. The tracked Compose image uses the same pinned digest as the PR84 scanner's IdP reference. A current scan and disposition for those findings are unverified. [PR84 scan targets](../../scripts/phase3/f3_lab_image_supply_chain.sh) · [Keycloak Compose](../../infra/arvan-staging/keycloak.compose.yml) |
+| Worker | The rollout builds a separate image from `infra/nb23-v4/Dockerfile.arvan-worker`. The two-image CI scan does not cover it, and there is no Worker Trivy receipt in the evidence reviewed here. [Rollout build](../../infra/arvan-staging/ROLLOUT.md#1-review-and-stage-the-release) · [CI image scan](../../.github/workflows/phase3-isolated-evidence.yml) |
+
+The P3-11 API/Web findings are superseded for the rebuilt images at the cited SHA. PR84 retains its role as a historical lab record, including its slim API, PostgreSQL, IdP and browser findings. The newer App-only results apply to the two images built by `staging-and-image-check`. This reconciliation did not run a fresh scan on `f67a051` or verify deployed image identities.
+
+The evidence supports closing #83 if its scope is reconciling the old API/Web scans. The Issue's scope is not recorded in the local repository. If it includes the full stack, closure still requires scan receipts for the relevant image identities and owner disposition for any residual findings. Supervisor acceptance and release gates are separate.
+
 ## Implementation and isolated verification
 
 Migration 017 adds owner-scoped folders with RLS and per-owner name uniqueness. A composite foreign key limits the optional conversation reference to the same owner. Deleting a folder clears that reference while preserving conversations and messages. The folder count includes active, unarchived conversations only.
