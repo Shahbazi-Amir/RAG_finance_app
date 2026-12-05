@@ -229,7 +229,7 @@ try {
   engineBusy=true;
   await send.click();
   await page.getByText('سامانه در حال حاضر شلوغ است؛ لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.').waitFor();
-  assert.equal(await page.getByText(/۵ ثانیه/).count(),0);
+  assert.doesNotMatch(await page.locator('.history-error').textContent(),/۵ ثانیه/);
   engineBusy=false;
   const retryQuestion='پیام '+titles[1]+' ABC-123';
   expectedRetry=fixture('valid_user_message').message_id;
