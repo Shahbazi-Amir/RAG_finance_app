@@ -291,7 +291,7 @@ def test_standalone_identity_and_out_of_domain_are_local():
 
 
 @pytest.mark.parametrize("prompt,expected",[
-    ("سلام چه طوری؟","مشاور مالی"),
+    ("سلام چه طوری؟","دستیار هوشمند سواد مالی"),
     ("درباره فوتبال برای حرف بزن","پرسش‌های سواد مالی"),
 ])
 def test_social_reply_with_thread_is_durable_and_bypasses_provider_and_cache(prompt,expected):
@@ -369,7 +369,9 @@ def test_live_dispatch_signals_timeout_completion_once(tmp_path):
 def test_conversational_help_stays_local(question):
     from src.phase3.rag_runtime.arvan_live_dispatch import conversational_reply
 
-    assert "بودجه‌بندی" in conversational_reply(question)
+    from src.phase3.rag_runtime.product_manifesto import TOPICS
+    reply = conversational_reply(question)
+    assert all(topic in reply for topic in TOPICS)
     assert conversational_reply(question + " و وام چیست؟") is None
 
 

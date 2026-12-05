@@ -3,7 +3,8 @@
 import logging
 
 from src.phase3.rag_runtime.provider_generation import (
-    PROVIDER_RESPONSE_INVALID, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
+    InvalidProviderResponse, PROVIDER_CONTENT_EMPTY, PROVIDER_ENVELOPE_ISSUES,
+    PROVIDER_REASONING_ONLY, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
 )
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
@@ -16,6 +17,23 @@ def isolate_reasoning_content(message):
     if any(message.get(key) for key in REASONING_MESSAGE_FIELDS):
         logger.warning("ARVAN_PROVIDER_SEPARATE_REASONING_DISCARDED")
     return without_reasoning_fields(message)
+
+
+def answer_message(message):
+    """Unwrap only a complete JSON fence and let the producer validate the result."""
+    from re import fullmatch, DOTALL, IGNORECASE
+
+    clean = isolate_reasoning_content(message)
+    content = clean.get("content")
+    if content is None or isinstance(content, str) and not content.strip():
+        reason = (PROVIDER_REASONING_ONLY if any(message.get(key) for key in REASONING_MESSAGE_FIELDS)
+                  else PROVIDER_CONTENT_EMPTY)
+        raise InvalidProviderResponse(reason)
+    if isinstance(content, str):
+        fenced = fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content.strip(), DOTALL | IGNORECASE)
+        if fenced:
+            clean["content"] = fenced[1]
+    return clean
 
 
 def require_provider_success(status):
@@ -74,7 +92,7 @@ def finalize_generation(result, usage):
 
 
 RETRYABLE_ANSWER_ISSUES = frozenset({
-    PROVIDER_RESPONSE_INVALID,
+    *PROVIDER_ENVELOPE_ISSUES,
     "OUTPUT_NOT_VALID_JSON", "OUTPUT_SCHEMA_INVALID", "NO_ANSWER_HAS_CLAIMS",
     "INVALID_OUTCOME_OR_MISSING_CLAIM_CITATIONS", "CITATION_FIELDS_MISSING_OR_INVALID",
     "TEXT_MISSING", "SOURCE_OUT_OF_RANGE", "QUOTE_MISSING", "QUOTE_NOT_IN_REFERENCED_CHUNK",
@@ -120,10 +138,10 @@ def overlay_generation(source):
             'system["content"] + "\\n\\n" + rule + advisory_style(reasoning_retry=reasoning_retry)',
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
-            "    from arvan_gateway import isolate_reasoning_content\n"
+            "    from arvan_gateway import answer_message\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
-            "    message = isolate_reasoning_content(choice[\"message\"])\n"
+            "    message = answer_message(choice[\"message\"])\n"
         ),
         "raise RuntimeError(f\"C016_OUTCOME_UNKNOWN_HELD:{type(exc).__name__}\") from None": "raise",
         '    need(transport["http"] == 200, f"C016_GATEWAY_HTTP_ERROR | {raw_path}")': (

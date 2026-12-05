@@ -1,4 +1,5 @@
 'use client';
+import ModalShell from './modal-shell';
 import {useImperativeHandle,useRef,useState,type Ref} from 'react';
 
 type Session={session_id:string;ip:string|null;device:string|null;browser:string|null;
@@ -52,9 +53,8 @@ export default function ActiveSessions({csrf,ref}:{csrf:string;ref:Ref<ActiveSes
     setConfirmAll(false);dialog.current?.showModal();void load();
   }}));
   return <>
-    <dialog ref={dialog} aria-label="نشست‌های فعال" className="active-sessions">
+    <ModalShell ref={dialog} aria-label="نشست‌های فعال">
       <h2>نشست‌های فعال</h2>
-      <button type="button" onClick={()=>dialog.current?.close()}>بستن</button>
       {busy&&<p role="status">در حال به‌روزرسانی…</p>}
       {error&&<p role="status">{error} <button type="button" disabled={busy} onClick={()=>void load(failedAction,confirmAll&&failedAction?.action==='revoke_others')}>تلاش مجدد</button></p>}
       <ul>{sessions.map(session=><li key={session.session_id}>
@@ -75,6 +75,7 @@ export default function ActiveSessions({csrf,ref}:{csrf:string;ref:Ref<ActiveSes
       <form ref={logoutAllForm} method="post" action="/api/auth/logout" hidden>
         <input type="hidden" name="csrf" value={csrf}/>
       </form>
-    </dialog>
+      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>dialog.current?.close()}>بستن</button></footer>
+    </ModalShell>
   </>;
 }

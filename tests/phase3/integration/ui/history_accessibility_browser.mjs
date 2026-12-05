@@ -7,6 +7,7 @@ assert.equal(base.hostname, '127.0.0.1');
 assert.equal(base.protocol, 'http:');
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.HISTORY_BROWSER_ENGINE ?? 'chromium';
+const responseFeatures=process.env.EXPECT_RESPONSE_FEATURES!=='false';
 assert.ok(['chromium', 'firefox', 'webkit'].includes(engine));
 const registry = JSON.parse(await readFile(new URL(
   '../../../../packages/contracts/fixtures/product.v1.cases.json', import.meta.url), 'utf8'));
@@ -192,6 +193,8 @@ try {
     await send.click();
     await unavailableStatus;
     await page.waitForFunction(()=>document.querySelector('.live-waiting')!==null);
+    if(responseFeatures)await page.getByTestId('response-timer').waitFor();
+    else assert.equal(await page.getByTestId('response-timer').count(),0);
     historyReady=true;
     await log.getByText(question,{exact:true}).waitFor();
     await page.locator('.live-waiting').waitFor({state:'hidden'});
@@ -203,6 +206,17 @@ try {
     state:'READY',outcome:'ANSWER',claims:[{text:'پاسخ مستند تاریخچه',quote:'شاهد پاسخ',chunk_id:'chunk_1'}],
   });
   await log.getByText('پاسخ مستند تاریخچه',{exact:true}).waitFor();
+  const quoteDisclosure=log.getByText('مشاهده منابع و نقل‌قول‌ها',{exact:true});
+  if(responseFeatures){
+    await log.getByTestId('response-duration').waitFor();
+    await quoteDisclosure.click();
+    await log.getByText('شاهد پاسخ',{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await log.getByText('شاهد پاسخ',{exact:true}).waitFor({state:'hidden'});
+  }else{
+    assert.equal(await log.getByTestId('response-duration').count(),0);
+    assert.equal(await quoteDisclosure.count(),0);
+  }
   await settleFromHistory('msg_history_no_answer','پیگیری بدون شاهد',{
     state:'READY',outcome:'NO_ANSWER',claims:[],
   });

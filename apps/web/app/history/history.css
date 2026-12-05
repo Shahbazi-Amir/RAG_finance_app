@@ -303,3 +303,9 @@
 .support-content :is(h3,p){margin-block:0 .45rem}
 .support-content textarea{display:block;width:100%;margin-block:.5rem;padding:.5rem;
   border:1px solid #bdd2c1;border-radius:6px;color:inherit;background:#f4faf5;font:inherit;resize:vertical}
+
+.modal-actions{display:flex;align-items:center;gap:.5rem;inline-size:100%;margin-block-start:1rem}
+.modal-actions .modal-dismiss{margin-inline-start:auto}
+.response-timer{display:inline-block;margin-inline-start:.5rem;color:#475569;font-size:.8rem;
+  font-variant-numeric:tabular-nums;white-space:nowrap}
+.live-answer>.response-timer{margin-block-start:.35rem;margin-inline-start:0}

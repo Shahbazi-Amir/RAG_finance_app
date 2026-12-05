@@ -207,6 +207,24 @@ try {
     const deletion=page.getByRole('dialog',{name:'این گفت‌وگو حذف شود؟'});
     await row.waitFor();
     assert.equal(await page.locator('.conversation-delete').count(),0);
+    for(const name of ['پلن','شخصی‌سازی','پروفایل','تنظیمات','پشتیبانی']){
+      const dialog=page.getByRole('dialog',{name,exact:true});
+      const open=async()=>{
+        await openAccount();
+        await accountMenu.getByRole('menuitem',{name,exact:true}).click();
+        await dialog.waitFor();
+      };
+      await open();
+      const panel=await dialog.boundingBox();
+      const close=await dialog.getByRole('button',{name:'بستن',exact:true}).boundingBox();
+      assert.ok(close.x-panel.x<36,'close is aligned left in RTL');
+      assert.ok(panel.y+panel.height-close.y-close.height<36,'close is aligned at the bottom');
+      await page.mouse.click(4,4);
+      await dialog.waitFor({state:'hidden'});
+      await open();
+      await page.keyboard.press('Escape');
+      await dialog.waitFor({state:'hidden'});
+    }
     if(!mobile){
       await openAccount();
       assert.deepEqual(await accountMenu.getByRole('menuitem').allTextContents(),

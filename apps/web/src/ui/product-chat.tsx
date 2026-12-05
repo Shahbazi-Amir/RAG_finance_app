@@ -1,5 +1,5 @@
 'use client';
-import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent,type MouseEvent} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import Link from 'next/link';
 import {conversations,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
@@ -11,6 +11,8 @@ import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
+import ModalShell from './modal-shell';
+import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
@@ -20,13 +22,6 @@ import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,stat
 type ListData={items:ConversationView[];next:string|null;more:boolean};
 type ThreadData={items:MessageView[];answers:AnswerView[];liveAnswers:Record<string,StagingLiveResult>;next:string|null;more:boolean};
 type FolderMenuAnchor={folder:Folder;trigger:HTMLButtonElement};
-
-function closeOnBackdrop(event:MouseEvent<HTMLDialogElement>){
-  if(event.target!==event.currentTarget)return;
-  const {left,right,top,bottom}=event.currentTarget.getBoundingClientRect();
-  if(event.clientX<left||event.clientX>=right||event.clientY<top||event.clientY>=bottom)
-    event.currentTarget.close();
-}
 
 function FolderMenu({anchor,onClose,onAction}:{
   anchor:FolderMenuAnchor;onClose:()=>void;onAction:(action:'rename'|'delete')=>void;
@@ -93,7 +88,7 @@ type Attempt= {record:AttemptCheckpoint;viewId:string;question:string|null;phase
   retry?:boolean;
   attemptId:string|null;messageId:string|null;answer:Answer|null;confirmed:boolean;
   engine:EngineStatus|null;engineUnavailable:boolean;
-  sources:RetrievedSources|null;sourcesUnavailable:boolean;live?:StagingLiveResult};
+  sources:RetrievedSources|null;sourcesUnavailable:boolean;live?:StagingLiveResult;responseMs?:number};
 const isTerminal=(phase:Attempt['phase'])=>
   ['answer_committed','invalid_answer','failed','cancelled'].includes(phase);
 function phaseLabel(attempt:Attempt):string {
@@ -151,7 +146,7 @@ function AnswerPanel({answer}:{answer:Answer}){
     {answer.answer_text&&<p className="history-message-text">{answer.answer_text}</p>}
     {productOutcomeLabel(answer)&&<p role="status" className="history-note">{productOutcomeLabel(answer)}</p>}
     <p className="history-note" data-testid="answer-confidence">{confidenceLabel(answer)}</p>
-    {answer.claims.length>0&&<section aria-label="شواهد این پاسخ" className="product-evidence">
+    {showCitations&&answer.claims.length>0&&<section aria-label="شواهد این پاسخ" className="product-evidence">
       <h2>شواهد همین پاسخ</h2>
       {answer.claims.map(claim=><div key={claim.claim_id} className="product-claim">
         <p>{claim.text}</p>
@@ -163,7 +158,42 @@ function AnswerPanel({answer}:{answer:Answer}){
   </div>;
 }
 
-function LiveAnswer({result,onRetry}:{result:StagingLiveResult;onRetry?:()=>void}){
+function ResponseTimer({started}:{started:number}){
+  const [elapsed,setElapsed]=useState(0);
+  useEffect(()=>{
+    const update=()=>setElapsed(Date.now()-started);
+    update();
+    const timer=window.setInterval(update,100);
+    return ()=>window.clearInterval(timer);
+  },[started]);
+  return <time className="response-timer" aria-live="off" data-testid="response-timer">{responseSeconds(elapsed)}</time>;
+}
+
+function QuoteDisclosure({claims}:{claims:StagingLiveResult['claims']}){
+  const disclosure=useRef<HTMLDetailsElement>(null);
+  useEffect(()=>{
+    const outside=(event:PointerEvent)=>{
+      const box=disclosure.current;
+      if(box?.open&&event.target instanceof Node&&!box.contains(event.target))box.open=false;
+    };
+    const escape=(event:KeyboardEvent)=>{
+      const box=disclosure.current;
+      if(event.key==='Escape'&&box?.open)box.open=false;
+    };
+    document.addEventListener('pointerdown',outside,true);
+    document.addEventListener('keydown',escape);
+    return ()=>{
+      document.removeEventListener('pointerdown',outside,true);
+      document.removeEventListener('keydown',escape);
+    };
+  },[]);
+  return <details ref={disclosure}>
+    <summary>مشاهده منابع و نقل‌قول‌ها</summary>
+    {claims.map((claim,index)=><blockquote key={index}>{claim.quote}</blockquote>)}
+  </details>;
+}
+
+function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetry?:()=>void;responseMs?:number}){
   if(result.state==='CANCELLED')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(result.state==='REVIEW_REQUIRED'||result.state==='UNKNOWN')return <section
     role="status" className="history-answer live-technical-error" data-testid="live-technical-error">
@@ -176,25 +206,22 @@ function LiveAnswer({result,onRetry}:{result:StagingLiveResult;onRetry?:()=>void
       ?<p className="history-message-text">{result.reply}</p>:
       result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">{NO_ANSWER_MESSAGE}</p>:<>
       <p className="history-message-text">{result.claims.map(claim=>claim.text.trim()).join(' ')}</p>
-      <details>
-        <summary>مشاهده منابع و نقل‌قول‌ها</summary>
-        {result.claims.map((claim,index)=><blockquote key={index}>{claim.quote}</blockquote>)}
-      </details>
+      {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
+    {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"
+      data-testid="response-duration">{responseSeconds(responseMs)}</time>}
   </section>;
 }
 
 function LiveProgress({attempt,onRetry}:{attempt:Attempt;onRetry?:()=>void}){
-  if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer result={attempt.live} onRetry={onRetry}/>;
+  if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer result={attempt.live}
+    onRetry={onRetry} responseMs={attempt.responseMs}/>;
   if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(isTerminal(attempt.phase))
     return <LiveAnswer result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
-  const prompt=attempt.question?.replace(/ي/g,'ی').replace(/ك/g,'ک')
-    .replace(/[^\p{L}\p{N}\s]/gu,' ').trim().replace(/\s+/g,' ');
-  if(prompt&&/^(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) هوش مصنوعی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه)$/.test(prompt))
-    return null;
   return <p className="live-waiting" role="status"><span aria-hidden="true"/>
     در حال بررسی پرسش...
+    {showResponseTimer&&<ResponseTimer started={attempt.record.created_at}/>}
   </p>;
 }
 
@@ -561,6 +588,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         }};
       });
       function reconcile(page:Awaited<ReturnType<typeof messages>>){
+        const receivedAt=Date.now();
         setAttempts(all=>{
           if(privacyEpoch.current!==privacyAtStart||lost.current||deletedThreads.current.has(id))return all;
           let next=all;
@@ -570,7 +598,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             const result=page.liveAnswers[attempt.messageId];
             if(result?.state!=='READY'&&(result?.state!=='REVIEW_REQUIRED'||attempt.retry))continue;
             const question=page.items.find(message=>message.id===attempt.messageId)?.text;
-            next={...next,[key]:{...attempt,live:result,question:attempt.question??question??null}};
+            next={...next,[key]:{...attempt,live:result,question:attempt.question??question??null,
+              responseMs:result.state==='READY'?Math.max(0,receivedAt-attempt.record.created_at):undefined}};
           }
           return next;
         });
@@ -668,6 +697,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         }
       }
       if(lost.current||controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
+      const receivedAt=Date.now();
       setAttempts(all=>{
         if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return all;
         const previous=all[record.client_message_id];
@@ -675,6 +705,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         return {...all,[record.client_message_id]:{
           ...previous,phase:resultPhase,attemptId:status.attemptId??previous.attemptId,
           messageId:status.messageId??previous.messageId,answer:status.answer,live,
+          responseMs:live?.state==='READY'?Math.max(0,receivedAt-previous.record.created_at):undefined,
           engine:technical,engineUnavailable,
           sources,sourcesUnavailable,
           record:status.id?{...previous.record,resolved_conversation_id:status.id}:previous.record,
@@ -1105,7 +1136,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
         onClick={()=>setMobileOpen(false)}>→</button>
       <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
-        <strong>مشاور مالی</strong></div>
+        <strong>دستیار هوشمند سواد مالی</strong></div>
       <div className="history-actions">
         <button type="button" className="nav-new-chat" onClick={newConversation}
           data-testid="create-conversation" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
@@ -1177,14 +1208,16 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
               });
             }}><span className="account-avatar" aria-hidden="true">{avatar}</span>
             <span className="account-identity"><span>حساب کاربری</span>{accountName&&<bdi>{accountName}</bdi>}</span></button>
-          <dialog ref={logoutDialog} className="active-sessions" aria-labelledby="product-logout-title" dir="rtl">
+          <ModalShell ref={logoutDialog} aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post">
               <input type="hidden" name="csrf" value={logoutCsrf}/>
-              <button type="submit">بله، خروج</button>
-              <button type="button" autoFocus onClick={()=>logoutDialog.current?.close()}>انصراف</button>
+              <footer className="modal-actions">
+                <button type="submit">بله، خروج</button>
+                <button type="button" className="modal-dismiss" autoFocus onClick={()=>logoutDialog.current?.close()}>انصراف</button>
+              </footer>
             </form>
-          </dialog>
+          </ModalShell>
         </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
@@ -1214,29 +1247,28 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
-    <dialog ref={planDialog} className="active-sessions" dir="rtl" aria-labelledby="account-plan-title">
+    <ModalShell ref={planDialog} dir="rtl" aria-labelledby="account-plan-title">
       <header><h2 id="account-plan-title">پلن</h2>
-        <button type="button" onClick={()=>planDialog.current?.close()}>بستن</button>
       </header>
       <section><h3>پلن فعلی</h3><p>پایلوت</p></section>
       <section><h3>ارتقای پلن</h3><p>ارتقای پلن در دورهٔ پایلوت در دسترس نیست.</p></section>
-    </dialog>
-    <dialog ref={profileDialog} className="active-sessions" dir="rtl" aria-labelledby="account-profile-title">
+      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>planDialog.current?.close()}>بستن</button></footer>
+    </ModalShell>
+    <ModalShell ref={profileDialog} dir="rtl" aria-labelledby="account-profile-title">
       <header><h2 id="account-profile-title">پروفایل</h2>
-        <button type="button" onClick={()=>profileDialog.current?.close()}>بستن</button>
       </header>
       <p>نام کاربری <bdi>{displayName}</bdi></p>
-    </dialog>
-    <dialog ref={personalDialog} className="active-sessions" dir="rtl" aria-labelledby="account-personal-title">
+      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>profileDialog.current?.close()}>بستن</button></footer>
+    </ModalShell>
+    <ModalShell ref={personalDialog} dir="rtl" aria-labelledby="account-personal-title">
       <header><h2 id="account-personal-title">شخصی‌سازی</h2>
-        <button type="button" onClick={()=>personalDialog.current?.close()}>بستن</button>
       </header>
       <label><input type="checkbox" checked={largerText} onChange={event=>setLargerText(event.target.checked)}/> متن درشت گفت‌وگو</label>
-    </dialog>
-    <dialog ref={settingsDialog} className="active-sessions account-settings" dir="rtl"
-      aria-labelledby="account-settings-title" onClick={closeOnBackdrop}>
+      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>personalDialog.current?.close()}>بستن</button></footer>
+    </ModalShell>
+    <ModalShell ref={settingsDialog} className="account-settings" dir="rtl"
+      aria-labelledby="account-settings-title">
       <header><h2 id="account-settings-title">تنظیمات</h2>
-        <button type="button" onClick={()=>settingsDialog.current?.close()}>بستن</button>
       </header>
       <div className="settings-layout">
       <nav aria-label="بخش‌های تنظیمات">
@@ -1276,14 +1308,15 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </section>}
       </div>
       </div>
-    </dialog>
-    <dialog ref={supportDialog} className="active-sessions account-settings support-dialog" dir="rtl"
-      aria-labelledby="support-title" onClick={closeOnBackdrop}>
+      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>settingsDialog.current?.close()}>بستن</button></footer>
+    </ModalShell>
+    <ModalShell ref={supportDialog} className="account-settings support-dialog" dir="rtl"
+      aria-labelledby="support-title">
       <header><h2 id="support-title">پشتیبانی</h2>
-        <button type="button" onClick={()=>supportDialog.current?.close()}>بستن</button>
       </header>
       <SupportContent/>
-    </dialog>
+      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>supportDialog.current?.close()}>بستن</button></footer>
+    </ModalShell>
     {conversationMenu&&<div ref={menuPanel} className="conversation-context-menu" role="menu" dir="rtl"
       aria-label="گزینه‌های گفت‌وگو" style={{
         right:`clamp(8px, ${window.innerWidth-conversationMenu.x}px, 100vw - 10rem - 8px)`,
@@ -1325,8 +1358,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         deleteDialog.current?.showModal();
       }}>حذف گفت‌وگو</button>
     </div>}
-    <dialog ref={folderDialog} className="active-sessions" aria-labelledby="folder-dialog-title" dir="rtl"
-      onCancel={event=>{if(sidebarBusy)event.preventDefault();}}>
+    <ModalShell ref={folderDialog} aria-labelledby="folder-dialog-title" dir="rtl">
       <form onSubmit={event=>{event.preventDefault();void saveFolder();}}>
         <h2 id="folder-dialog-title">{folderEdit.action==='create'?'پوشهٔ جدید':
           folderEdit.action==='rename'?'تغییر نام پوشه':'حذف پوشه'}</h2>
@@ -1334,13 +1366,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           <label>نام پوشه <input autoFocus required value={folderEdit.name} maxLength={120}
             onChange={event=>setFolderEdit(old=>({...old,name:event.target.value}))}/></label>}
         {folderError&&<p role="alert">{folderError}</p>}
-        <button type="submit" disabled={sidebarBusy||(folderEdit.action!=='delete'&&!folderEdit.name.trim())}>
-          {folderEdit.action==='delete'?'حذف پوشه':'ذخیره'}</button>
-        <button type="button" disabled={sidebarBusy} onClick={()=>folderDialog.current?.close()}>انصراف</button>
+        <footer className="modal-actions">
+          <button type="submit" disabled={sidebarBusy||(folderEdit.action!=='delete'&&!folderEdit.name.trim())}>
+            {folderEdit.action==='delete'?'حذف پوشه':'ذخیره'}</button>
+          <button type="button" className="modal-dismiss" onClick={()=>folderDialog.current?.close()}>انصراف</button>
+        </footer>
       </form>
-    </dialog>
-    <dialog ref={moveDialog} className="active-sessions" aria-labelledby="move-folder-title" dir="rtl"
-      onCancel={event=>{if(sidebarBusy)event.preventDefault();}}>
+    </ModalShell>
+    <ModalShell ref={moveDialog} aria-labelledby="move-folder-title" dir="rtl">
       <form onSubmit={event=>{
         event.preventDefault();
         if(moveTarget)void changeSidebar(moveTarget,{action:'move',value:moveFolder||null});
@@ -1350,12 +1383,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           <option value="">خارج از پوشه</option>
           {folderList.map(folder=><option key={folder.id} value={folder.id}>{folder.name}</option>)}
         </select></label>
-        <button type="submit" disabled={sidebarBusy}>انتقال</button>
-        <button type="button" disabled={sidebarBusy} onClick={()=>moveDialog.current?.close()}>انصراف</button>
+        <footer className="modal-actions">
+          <button type="submit" disabled={sidebarBusy}>انتقال</button>
+          <button type="button" className="modal-dismiss" onClick={()=>moveDialog.current?.close()}>انصراف</button>
+        </footer>
       </form>
-    </dialog>
-    <dialog ref={renameDialog} className="active-sessions conversation-rename" aria-labelledby="rename-thread-title"
-      onCancel={event=>{if(sidebarBusy)event.preventDefault();}}>
+    </ModalShell>
+    <ModalShell ref={renameDialog} className="conversation-rename" aria-labelledby="rename-thread-title">
       <form onSubmit={event=>{
         event.preventDefault();
         const title=renameTitle.trim();
@@ -1364,16 +1398,19 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }}>
         <h2 id="rename-thread-title">تغییر نام گفت‌وگو</h2>
         <label>عنوان <input autoFocus value={renameTitle} onChange={event=>setRenameTitle(event.target.value)} required/></label>
-        <button type="submit" disabled={sidebarBusy||!renameTitle.trim()||[...renameTitle.trim()].length>120}>ذخیره</button>
-        <button type="button" disabled={sidebarBusy} onClick={()=>renameDialog.current?.close()}>انصراف</button>
+        <footer className="modal-actions">
+          <button type="submit" disabled={sidebarBusy||!renameTitle.trim()||[...renameTitle.trim()].length>120}>ذخیره</button>
+          <button type="button" className="modal-dismiss" onClick={()=>renameDialog.current?.close()}>انصراف</button>
+        </footer>
       </form>
-    </dialog>
-    <dialog ref={deleteDialog} className="active-sessions" aria-labelledby="delete-thread-title"
-      onCancel={e=>{if(deleting)e.preventDefault();}}>
+    </ModalShell>
+    <ModalShell ref={deleteDialog} aria-labelledby="delete-thread-title">
       <h2 id="delete-thread-title">این گفت‌وگو حذف شود؟</h2>
-      <button type="button" disabled={deleting} onClick={()=>void confirmDelete()}>حذف گفت‌وگو</button>
-      <button type="button" autoFocus disabled={deleting} onClick={()=>deleteDialog.current?.close()}>انصراف</button>
-    </dialog>
+      <footer className="modal-actions">
+        <button type="button" disabled={deleting} onClick={()=>void confirmDelete()}>حذف گفت‌وگو</button>
+        <button type="button" className="modal-dismiss" autoFocus onClick={()=>deleteDialog.current?.close()}>انصراف</button>
+      </footer>
+    </ModalShell>
     <section className="history-main" aria-labelledby="product-main">
       <header className="history-heading">
         <button className="history-mobile-toggle" type="button"
@@ -1432,7 +1469,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
               ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
               attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry}/>:
-              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry}/>:
+              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs}/>:
               attempt?<LiveProgress attempt={attempt} onRetry={retry}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
@@ -1459,7 +1496,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             </p>}
             <p>این گزارش فنی پاسخ مدل یا استناد قابل‌نمایش نیست.</p>
           </section>}
-          {!liveMode&&a.attemptId&&<RetrievedSourcesPanel
+          {showCitations&&!liveMode&&a.attemptId&&<RetrievedSourcesPanel
             receipt={a.sources} unavailable={a.sourcesUnavailable}/>}
           {a.engineUnavailable&&<p role="status" className="history-note">
             وضعیت فنی جداگانه در دسترس نیست؛ فقط وضعیت اصلی پیگیری می‌شود.

@@ -20,7 +20,7 @@ from src.phase3.rag_runtime.dispatch_claim_bridge import (
 )
 
 from src.phase3.rag_runtime.attempt_telemetry import (
-    AttemptTelemetry, REASONING_REVIEW_REASONS, generation_failure,
+    AttemptTelemetry, REASONING_REVIEW_REASONS, REVIEW_REASONS, generation_failure,
 )
 from src.phase3.rag_runtime.provider_generation import (
     ARVAN_ANSWER_MODEL, COMPLETION_TOKEN_LIMIT, NON_REASONING_REVIEW, USAGE_REVIEW_REASONS,
@@ -31,6 +31,9 @@ from src.phase3.rag_runtime.result_contract_gate import (
     exact_citation_span, has_reasoning_markup, overlay_citation_match, staging_display_text,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
+from src.phase3.rag_runtime.product_manifesto import (
+    GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY, VOICE,
+)
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
@@ -42,7 +45,7 @@ CITATION_REPAIR_GUIDANCE = (
     "نمی‌کنند، NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
 )
 WARM_TONE_GUIDANCE = (
-    "\nبه فارسی ساده، صمیمی و محترمانه بنویس. واژه‌های رایج را به عبارت‌های اداری "
+    VOICE + "واژه‌های رایج را به عبارت‌های اداری "
     "ترجیح بده و اگر اصطلاح مالی لازم است، آن را کوتاه و بر پایهٔ همان منبع توضیح بده. "
     "برای پرسش مفهومی، ابتدا تعریف مستقیم را از مرتبط‌ترین شاهد بنویس و "
     "اگر منابع پشتیبانی می‌کنند، کاربرد یا اجزای اصلی را در ادعاهای جدا توضیح بده. "
@@ -115,9 +118,6 @@ def clarification_result():
             "reply": "لطفاً بگویید دربارهٔ کدام موضوع یا پرسش می‌خواهید بیشتر بدانید."}
 
 
-OUT_OF_SCOPE_REPLY = (
-    "برای پرسش‌های سواد مالی اینجا هستم. می‌توانم دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی کمک کنم."
-)
 _NON_FINANCIAL_TOPICS = (
     r"(?:فوتبال|والیبال|بسکتبال|تنیس|ورزش|آشپزی|فیلم|سینما|موسیقی)"
 )
@@ -132,10 +132,6 @@ _GREETING = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخی
 _SMALLTALK = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
 _THANKS = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
 _SOCIAL = rf"(?:{_GREETING}|{_SMALLTALK}|{_THANKS})"
-IDENTITY_REPLY = (
-    "من دستیار هوشمند سواد مالی‌ام و بر پایهٔ منابع متقن پاسخ می‌دهم. "
-    "اگر دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی سؤالی داری، بپرس."
-)
 
 
 def conversational_reply(question):
@@ -154,6 +150,14 @@ def conversational_reply(question):
     )
     if re.fullmatch(rf"{identity}|{financial_identity}", subject):
         return IDENTITY_REPLY
+    for pattern, reply in (
+        (r"هدفت (?:چیه|چیست|چیه دقیقا)|(?:هدف|مأموریت|ماموریت) (?:تو|شما) چیست", MISSION),
+        (r"منابعت (?:چیه|چیست|کجاست)|از چه منابعی استفاده می کنی|منابع (?:تو|شما) (?:چیه|چیست)", SOURCES_REPLY),
+        (r"(?:یعنی )?(?:کل )?دانش (?:تو|شما) همین قدره|همین قدر بلدی", LIMITS_REPLY),
+        (r"(?:چطور|چگونه) می (?:تونی|توانی|تونید|توانید) (?:بهم|به من) کمک کنی(?:د)?", IDENTITY_REPLY),
+    ):
+        if re.fullmatch(pattern, subject):
+            return reply
     if _has_financial_cue(question):
         return None
     if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", subject):
@@ -177,13 +181,8 @@ def conversational_reply(question):
     if not re.fullmatch(rf"{_SOCIAL}(?: {_SOCIAL})*", words):
         return None
     if re.fullmatch(_THANKS, words):
-        lead = "خواهش می‌کنم، خوشحالم که تونستم کمک کنم."
-    elif re.search(_SMALLTALK, words):
-        lead = "سلام! من مشاور مالی‌ات هستم. ممنون که پرسیدی، خوشحالم که اینجایی."
-    else:
-        lead = "سلام! من مشاور مالی‌ات هستم. خوشحالم که اینجایی."
-    return (lead + " اگر دوست داری، دربارهٔ سواد مالی، بودجه‌بندی، مدیریت بدهی، پس‌انداز یا "
-            "سرمایه‌گذاری با هم صحبت کنیم.")
+        return "خواهش می‌کنم! اگر پرسش دیگری دربارهٔ سواد مالی داری، خوشحال می‌شوم کمک کنم."
+    return GREETING_REPLY
 
 
 def _parse_scope_route(raw_content):
@@ -562,9 +561,9 @@ class ArvanLiveDispatch:
         self._observe("start", binding.attempt_id)
         try:
             contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
-            reply = None if contextual and turns else conversational_reply(question)
+            reply = conversational_reply(question)
             if (contextual and not turns) or reply:
-                result = (clarification_result() if contextual else
+                result = (clarification_result() if reply is None else
                           {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply})
                 try:
                     if self.store is not None:
@@ -701,8 +700,10 @@ class ArvanLiveDispatch:
                                *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS, NON_REASONING_REVIEW, "REASONING_MISSING_OR_NONZERO"):
                     if reason in producer["issues"]:
                         return result, reason
-                if self.producer_issue_category is not None:
-                    for issue in producer["issues"]:
+                for issue in producer["issues"]:
+                    if isinstance(issue, str) and issue in REVIEW_REASONS:
+                        return result, issue
+                    if self.producer_issue_category is not None:
                         category = self.producer_issue_category(issue)
                         if category:
                             return result, category
@@ -746,6 +747,11 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason=reason,
                          error_kind=kind, provider_http_status=status)
             return
+        if review_reason is not None:
+            logging.getLogger(__name__).warning("ARVAN_ANSWER_REVIEW %s", json.dumps({
+                "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
+                "reason": review_reason,
+            }))
         self._finish(key, result, review_reason=review_reason)
 
     @staticmethod

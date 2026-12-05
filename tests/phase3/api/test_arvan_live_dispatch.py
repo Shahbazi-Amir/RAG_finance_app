@@ -25,7 +25,7 @@ from src.phase3.rag_runtime.staging_preflight import AttemptBinding
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
-    from arvan_gateway import (advisory_style, finalize_generation,
+    from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
                                multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
@@ -237,6 +237,23 @@ class PersianQuoteTests(unittest.TestCase):
 
 
 class ArvanGatewayTests(unittest.TestCase):
+    def test_complete_json_fence_keeps_answer_and_discards_separate_reasoning(self):
+        from src.phase3.rag_runtime.provider_generation import InvalidProviderResponse, decode_provider_completion
+        payload = '{"outcome":"NO_ANSWER","claims":[]}'
+        msg = answer_message({"content": "```json\n" + payload + "\n```", "reasoning": "private"})
+        self.assertEqual(msg, {"content": payload})
+        self.assertEqual(metadata_issues(ALIAS, msg, {}, PROFILE), [])
+        self.assertEqual(answer_message({"content": "<think>private</think>" + payload})["content"],
+                         "<think>private</think>" + payload)
+        for fn, raw, code in (
+            (decode_provider_completion, b" ", "PROVIDER_BODY_EMPTY"),
+            (decode_provider_completion, b'{"choices":[]}', "PROVIDER_CHOICES_EMPTY"),
+            (answer_message, {"content": ""}, "PROVIDER_CONTENT_EMPTY"),
+            (answer_message, {"content": "", "reasoning_content": "private"}, "PROVIDER_REASONING_ONLY"),
+        ):
+            with self.subTest(code=code), self.assertRaisesRegex(InvalidProviderResponse, f"^{code}$"):
+                fn(raw)
+
     def test_exact_alias_with_explicit_zero(self):
         usage = {"completion_tokens_details": {"reasoning_tokens": 0}}
         self.assertEqual(metadata_issues(ALIAS, {}, usage, PROFILE), [])
@@ -458,6 +475,7 @@ class ArvanScopeRoutingTests(unittest.TestCase):
             "چه مدلی هستی و چطور درآمدم را بیشتر کنم؟",
             "سلام، مشاور مالی هستی و چطور برای بدهی‌ام برنامه بریزم؟",
             "مشاوره مالی چیست؟",
+            "درباره خرید ماشین چی میدونی؟",
             "بیشتر توضیح بده درباره بودجه",
         ):
             with self.subTest(question=question):
@@ -475,6 +493,10 @@ class ArvanScopeRoutingTests(unittest.TestCase):
             ("مشاور مالی هستی؟", "بر پایهٔ منابع متقن"),
             ("تو دستیار سواد مالی هستی؟", "بر پایهٔ منابع متقن"),
             ("درود، آیا شما دستیار هوشمند سواد مالی هستید؟", "بر پایهٔ منابع متقن"),
+            ("هدفت چیه؟", "آرامش و آزادی مالی"),
+            ("یعنی کل دانش تو همین‌قدره؟؟؟", "شواهدی محدود"),
+            ("منابعت چیه؟", "منابع متقن"),
+            ("چطور می‌تونی بهم کمک کنی؟", "تصمیم‌گیری مالی"),
         ):
             with self.subTest(question=question):
                 self.assert_dispatch_route(question, Mock(), expected=reply)

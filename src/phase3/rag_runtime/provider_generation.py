@@ -18,6 +18,14 @@ TEMPORARY_PROVIDER_STATUSES = frozenset({502, 503, 504})
 USAGE_REVIEW_REASONS = ("PROVIDER_USAGE_INVALID", "PROVIDER_COMPLETION_CAP_EXCEEDED")
 REASONING_MESSAGE_FIELDS = ("reasoning_content", "reasoning", "reasoning_details")
 PROVIDER_RESPONSE_INVALID = "PROVIDER_RESPONSE_INVALID"
+PROVIDER_BODY_EMPTY = "PROVIDER_BODY_EMPTY"
+PROVIDER_CHOICES_EMPTY = "PROVIDER_CHOICES_EMPTY"
+PROVIDER_CONTENT_EMPTY = "PROVIDER_CONTENT_EMPTY"
+PROVIDER_REASONING_ONLY = "PROVIDER_REASONING_ONLY"
+PROVIDER_ENVELOPE_ISSUES = (
+    PROVIDER_RESPONSE_INVALID, PROVIDER_BODY_EMPTY, PROVIDER_CHOICES_EMPTY,
+    PROVIDER_CONTENT_EMPTY, PROVIDER_REASONING_ONLY,
+)
 
 
 class InvalidProviderResponse(ValueError):
@@ -25,11 +33,17 @@ class InvalidProviderResponse(ValueError):
 
 
 def decode_provider_completion(raw):
+    if not raw.strip():
+        raise InvalidProviderResponse(PROVIDER_BODY_EMPTY)
     try:
         doc = json.loads(raw)
         choices = doc["choices"]
+        if choices == []:
+            raise InvalidProviderResponse(PROVIDER_CHOICES_EMPTY)
         if isinstance(choices, list) and choices and isinstance(choices[0]["message"], dict):
             return doc, choices[0]
+    except InvalidProviderResponse:
+        raise
     except (ValueError, KeyError, TypeError):
         pass
     raise InvalidProviderResponse(PROVIDER_RESPONSE_INVALID)
@@ -132,8 +146,10 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             raise TimeoutError()
         try:
             result = call(min(180, remaining), repair)
-        except InvalidProviderResponse:
-            result = {"outcome": None, "claims": [], "issues": [PROVIDER_RESPONSE_INVALID]}
+        except InvalidProviderResponse as exc:
+            issue = str(exc)
+            result = {"outcome": None, "claims": [],
+                      "issues": [issue if issue in PROVIDER_ENVELOPE_ISSUES else PROVIDER_RESPONSE_INVALID]}
         except HTTPError as exc:
             status = exc.code
             if type(status) is int and 100 <= status <= 599:
