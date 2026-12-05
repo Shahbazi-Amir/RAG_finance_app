@@ -44,7 +44,12 @@ CITATION_REPAIR_GUIDANCE = (
 WARM_TONE_GUIDANCE = (
     "\nبه فارسی ساده، صمیمی و محترمانه بنویس. واژه‌های رایج را به عبارت‌های اداری "
     "ترجیح بده و اگر اصطلاح مالی لازم است، آن را کوتاه و بر پایهٔ همان منبع توضیح بده. "
+    "برای پرسش مفهومی، ابتدا تعریف مستقیم را از مرتبط‌ترین شاهد بنویس و "
+    "اگر منابع پشتیبانی می‌کنند، کاربرد یا اجزای اصلی را در ادعاهای جدا توضیح بده. "
+    "یک نکتهٔ حاشیه‌ای را به جای تعریف ننویس. اگر فقط بخشی از پرسش شاهد دارد، "
+    "همان بخش و محدودیت شواهد را روشن کن. "
     "دقت عددها و قیدهای مالی را حفظ کن. فقط نتیجهٔ مستند را در JSON بنویس. "
+    "فرایند فکر، یادداشت داخلی و تحلیل پنهان را در متن ادعا یا نقل‌قول نیاور. "
     "نقل‌قول‌ها را عیناً بیاور و در نبود شواهد کافی، قاعدهٔ NO_ANSWER را رعایت کن."
 )
 SCOPE_ROUTER_TIMEOUT_SECONDS = 5
@@ -127,19 +132,30 @@ _GREETING = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخی
 _SMALLTALK = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
 _THANKS = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
 _SOCIAL = rf"(?:{_GREETING}|{_SMALLTALK}|{_THANKS})"
+IDENTITY_REPLY = (
+    "من دستیار هوشمند سواد مالی‌ام و بر پایهٔ منابع متقن پاسخ می‌دهم. "
+    "اگر دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی سؤالی داری، بپرس."
+)
 
 
 def conversational_reply(question):
     """Keep local routing limited to complete, recognized standalone prompts."""
     clean = re.sub(r"[^\w\s]", " ", normalized_query(question))
     words = " ".join(clean.split())
-    if len(words) > 160 or _has_financial_cue(question):
+    if len(words) > 160:
         return None
     subject = re.sub(rf"^(?:{_SOCIAL} )+", "", words)
     identity = (r"(?:(?:تو |شما )?(?:کی هستی|کی هستید|کیستی|چه (?:مدل|نوع) "
                 r"هوش مصنوعی هستی|چه مدلی هستی)|اسمت چیه|اسم شما چیست|مدلت چیه|مدل هوش مصنوعی ات چیست)")
-    if re.fullmatch(identity, subject):
-        return "دستیار هوشمند مشاور سواد مالی"
+    financial_identity = (
+        r"(?:آیا )?(?:(?:تو|شما) )?(?:(?:یک|یه) )?"
+        r"(?:مشاور مالی|(?:دستیار|مشاور)(?: هوشمند)? سواد مالی|دستیار مالی) "
+        r"(?:هستی|هستید|استی)"
+    )
+    if re.fullmatch(rf"{identity}|{financial_identity}", subject):
+        return IDENTITY_REPLY
+    if _has_financial_cue(question):
+        return None
     if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", subject):
         return OUT_OF_SCOPE_REPLY
     if _TOPIC_REQUEST.fullmatch(subject) or re.fullmatch(
@@ -157,7 +173,7 @@ def conversational_reply(question):
         r"چه نوع سوالی بپرسم که جواب بدی|(?:دیگه )?در چه حوزه هایی می تونم سوال بپرسم)"
     )
     if re.fullmatch(rf"(?:{intro})(?: {intro})*|{help_request}", subject):
-        return "من دستیار سواد مالی‌ام. می‌توانم دربارهٔ بودجه‌بندی، پس‌انداز یا مدیریت بدهی کمک کنم."
+        return IDENTITY_REPLY
     if not re.fullmatch(rf"{_SOCIAL}(?: {_SOCIAL})*", words):
         return None
     if re.fullmatch(_THANKS, words):

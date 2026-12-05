@@ -277,10 +277,10 @@ def test_financial_and_follow_up_turns_remain_grounded(text):
 
 
 def test_standalone_identity_and_out_of_domain_are_local():
-    from src.phase3.rag_runtime.arvan_live_dispatch import conversational_reply
+    from src.phase3.rag_runtime.arvan_live_dispatch import IDENTITY_REPLY, conversational_reply
 
     for text in ("تو چه مدل هوش مصنوعی هستی؟", "اسمت چیه؟", "تو کی هستی؟", "مدلت چیه؟"):
-        assert conversational_reply(text) == "دستیار هوشمند مشاور سواد مالی"
+        assert conversational_reply(text) == IDENTITY_REPLY
     for text in ("طرز تهیه کیک", "درباره فوتبال برای حرف بزن", "دربارهٔ سینما توضیح بده"):
         assert "پرسش‌های سواد مالی" in conversational_reply(text)
     for text in ("برای شغل دوم چه پیشنهادی داری؟", "سلام، برای شغل دوم چه پیشنهادی داری؟",
@@ -546,6 +546,7 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
     from src.phase3.rag_runtime.arvan_live_dispatch import _parse_scope_route, WARM_TONE_GUIDANCE
 
     assert "فارسی ساده، صمیمی و محترمانه" in WARM_TONE_GUIDANCE
+    assert "تعریف مستقیم" in WARM_TONE_GUIDANCE and "فرایند فکر" in WARM_TONE_GUIDANCE
     assert "نقل‌قول‌ها را عیناً بیاور" in WARM_TONE_GUIDANCE and "NO_ANSWER" in WARM_TONE_GUIDANCE
     assert _parse_scope_route('{"route":"OUT_OF_SCOPE"}') == "OUT_OF_SCOPE"
     assert _parse_scope_route('```json\n{"route":"GREETING"}\n```') == "FINANCIAL"

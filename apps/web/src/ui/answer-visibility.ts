@@ -6,6 +6,10 @@
 import type {Answer,Source} from '../mock/transport';
 import {verifiedSourceLocatorLabel} from './source-locator.ts';
 
+export const NO_ANSWER_MESSAGE =
+  'این دستیار فقط به پرسش‌های سواد مالی و بر پایهٔ منابع متقن پاسخ می‌دهد. '+
+  'برای این پرسش در منابع فعلی پاسخ مستندی پیدا نشد؛ می‌توانید پرسش مشخص‌تری در حوزهٔ سواد مالی بپرسید.';
+
 function trustedCitationSource(source:Source):boolean{
   return verifiedSourceLocatorLabel(source)!==null;
 }
@@ -29,7 +33,7 @@ export function isVerifiedLiveAnswer(answer:Answer|null):answer is Answer {
 export function productOutcomeLabel(answer:Answer):string {
   switch(answer.outcome){
     case 'answer':return '';
-    case 'no_answer':return 'شاهد کافی برای پاسخ یافت نشد.';
+    case 'no_answer':return NO_ANSWER_MESSAGE;
     case 'partial':return 'پاسخ ناقص است.';
     case 'clarification':return 'برای پاسخ دقیق‌تر پرسش را روشن‌تر کنید.';
     case 'refusal':return 'پاسخ‌گویی به این پرسش ممکن نیست.';

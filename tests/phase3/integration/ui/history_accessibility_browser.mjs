@@ -206,7 +206,9 @@ try {
   await settleFromHistory('msg_history_no_answer','پیگیری بدون شاهد',{
     state:'READY',outcome:'NO_ANSWER',claims:[],
   });
-  await log.getByTestId('live-no-answer').waitFor();
+  const noAnswer=log.getByTestId('live-no-answer');
+  await noAnswer.waitFor();
+  assert.match(await noAnswer.textContent(),/منابع متقن.*پاسخ مستندی پیدا نشد/);
   await composer.fill('پرسش بعدی آماده است');
   assert.equal(await send.isEnabled(),true);
   assert.equal(writes,3,'History recovery issued no duplicate POST');

@@ -213,7 +213,7 @@ test('no evidence vs technical error vs partial vs unknown are separate',()=>{
   const technical=fixture('valid_answer_technical_error');
   const partial=fixture('valid_answer_partial');
   const unknown=fixture('valid_answer_unknown');
-  assert.match(productOutcomeLabel(noAnswer),/شاهد کافی/);
+  assert.match(productOutcomeLabel(noAnswer),/سواد مالی.*منابع متقن.*پاسخ مستندی پیدا نشد/);
   assert.match(productOutcomeLabel(technical),/خطای فنی/);
   assert.match(productOutcomeLabel(partial),/ناقص/);
   assert.match(productOutcomeLabel(unknown),/نامعلوم/);

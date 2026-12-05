@@ -12,7 +12,7 @@ import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
 import {OwnerFence} from './owner-fence';
-import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,productOutcomeLabel} from './answer-visibility';
+import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
 import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,statusCorrelators,newAttemptCheckpoint,
   type AttemptCheckpoint} from './attempt-checkpoints';
@@ -174,7 +174,7 @@ function LiveAnswer({result,onRetry}:{result:StagingLiveResult;onRetry?:()=>void
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
       ?<p className="history-message-text">{result.reply}</p>:
-      result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">در منابع بررسی‌شده، شواهد کافی برای پاسخ به این پرسش پیدا نشد</p>:<>
+      result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">{NO_ANSWER_MESSAGE}</p>:<>
       <p className="history-message-text">{result.claims.map(claim=>claim.text.trim()).join(' ')}</p>
       <details>
         <summary>مشاهده منابع و نقل‌قول‌ها</summary>
