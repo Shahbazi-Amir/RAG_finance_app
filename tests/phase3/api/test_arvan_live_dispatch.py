@@ -448,7 +448,7 @@ class ArvanGatewayTests(unittest.TestCase):
             "سلام! هزینه‌ها را مقایسه کنید.\n\n### مقایسه\n\n"
             "| گزینه | معیار |\n| --- | --- |\n| خرید | مالکیت ایجاد می‌کند [2] |\n"
             "| اجاره | مستلزم پرداخت اجاره‌بهاست [2] |\n"
-            "| حدس | شاهد ناموجود [1] |\n\n"
+            "\nشاهد ناموجود [1].\n\n"
             "شرایط هر گزینه را جداگانه بررسی کنید.\n\n> **نکتهٔ کلیدی:** هزینه را بررسی کنید. [2]"
         )
         content = f"```markdown\n<< answer >>\n{comparison}\n### منابع\nچیزی نامعتبر\n- c1 ｜ {quote}\n```"
@@ -494,6 +494,55 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("پرداخت کل را با قیمت نقد مقایسه کنید.", result["answer_markdown"])
         self.assertNotIn(quote, result["answer_markdown"])
 
+    def test_single_angle_source_boundary_with_no_end_answer(self):
+        quote = "دارایی‌ها را با بدهی‌ها مقایسه کنید."
+        wire = f"<<<ANSWER>>\n### روش\n\nابتدا دارایی‌ها را ثبت کنید. [1]\n<<< SOURCES >\nc1 | {quote}\n<<<END_SOURCES>"
+        outcome, claims, markdown, issues = resolve_text_answer(
+            parse_answer_content(wire), {1: ({"chunk_id": "c1"}, quote)})
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertEqual(claims[0]["citation"]["quote"], quote)
+        self.assertNotIn("<<<", markdown)
+        self.assertNotIn(quote, markdown)
+
+    def test_implicit_source_rows_after_closing_question_do_not_leak(self):
+        quote = "قیمت نقد و مجموع اقساط را با هم مقایسه کنید."
+        body = "مجموع اقساط را بررسی کنید. [1]\n\nقیمت نقد چقدر است؟"
+        parsed = parse_answer_content(f"<<<ANSWER>>>\n{body}\n| {quote}\n<<<END_SOURCES>")
+        outcome, claims, markdown, issues = resolve_text_answer(parsed, {1: ({"chunk_id": "c1"}, quote)})
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertTrue(markdown.endswith("قیمت نقد چقدر است؟"))
+        self.assertNotIn("|", markdown)
+        self.assertNotIn(quote, markdown)
+
+    def test_comparison_table_remains_a_complete_grounded_block(self):
+        quote = "خرید مالکیت ایجاد می‌کند و اجاره مستلزم پرداخت اجاره‌بهاست."
+        body = ("### مقایسه خرید و اجاره\n\nگزینه | مزایا | معایب\n--- | --- | ---\n"
+                "خرید | مالکیت [1] | پرداخت اولیه\nاجاره | انعطاف [2] | اجاره‌بها\n\n"
+                "نسخهٔ مناسب به شرایط شما بستگی دارد.\n<<<SOURCES>\nc1 | " + quote)
+        _, _, markdown, issues = resolve_text_answer(parse_answer_content(body), {1: ({"chunk_id": "c1"}, quote)})
+        self.assertEqual(issues, [])
+        self.assertIn("خرید | مالکیت", markdown)
+        self.assertIn("اجاره | انعطاف", markdown)
+        self.assertIn("### مقایسه خرید و اجاره", markdown)
+        self.assertIn("نسخهٔ مناسب به شرایط شما بستگی دارد.", markdown)
+
+    def test_note_and_closing_question_without_main_body_are_neither_ready_nor_cached(self):
+        quote = "ارزش پول با گذشت زمان تغییر می‌کند."
+        citation = {"text": quote, "citation": {"quote": quote, "chunk_id": "c1"}}
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        for body in ("### ارزش زمانی پول\n\nمبلغ را می‌گویید؟",
+                     "### ارزش زمانی پول\n\n> نکتهٔ کلیدی: ارزش پول تغییر می‌کند. [1]\n\nمبلغ را می‌گویید؟"):
+            with self.subTest(body=body):
+                self.assertEqual(resolve_text_answer(parse_answer_content(
+                    f"{body}\n<<<SOURCES>\nc1 | {quote}"), evidence)[-1], ["ANSWER_TEXT_MISSING"])
+                producer = {"outcome": "ANSWER", "answer_markdown": body, "claims": [citation], "issues": []}
+                with self.assertRaises(DispatchClaimDenied):
+                    public_result(producer)
+                with TemporaryDirectory() as folder:
+                    cache = ResponseCache(Path(folder), 60, "v22")
+                    self.assertIsNone(cache.save("ارزش زمانی پول", producer, contextual=False))
+                    self.assertIsNone(cache.read("ارزش زمانی پول", contextual=False))
+
     def test_budget_keeps_cited_block_and_cleans_punctuation(self):
         claims = [{"citation": {"quote": "برای بودجه درآمد و مخارج ماه را ثبت کنید."}}]
         markdown = (
@@ -502,7 +551,7 @@ class ArvanGatewayTests(unittest.TestCase):
             "۱. درآمد ماه را یادداشت کنید . ،\n"
             "۲. مخارج را ثبت کنید [منبع ۱] . ،\n"
             "۳. مبلغ ۹۹۹ تومان را کنار بگذارید.\n"
-            "۴. عدد فرضی [2]."
+            "\nعدد فرضی [2]."
         )
         answer = verified_answer_markdown(markdown, claims)
         self.assertTrue(answer.startswith("ثبت درآمد و مخارج"))
@@ -583,7 +632,7 @@ class ArvanGatewayTests(unittest.TestCase):
         tail = "مبلغ مسکن را می‌گویید؟"
         for omitted in (
             '```chart\nمسکن\nمسکن | ۴۱\n```',
-            "- مثالی بدون ارجاع معتبر",
+            "- مثالی بدون ارجاع معتبر [2]",
         ):
             with self.subTest(omitted=omitted):
                 markdown = f"{lead}〔1〕\n\n{omitted}\n\n{note}〔1〕\n\n{tail}"

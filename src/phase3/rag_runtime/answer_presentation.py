@@ -54,7 +54,8 @@ CHUNK_ID | نقل‌قول دقیق منبع
 «سلام! خوشحالم که...» یا احوال‌پرسی کلی آغاز نکن. بعد از دونقطهٔ انتهای جمله
 حتماً همان فهرست، مراحل یا جدول را بیاور؛ اگر چیزی زیر آن نمی‌آید، جمله را کامل کن. اگر برای بخشی از پرسش شاهد مستقیمی
 نیست، همان ابتدا نام آن بخش و محدودیت را شفاف بگو، سپس بخش مستند را کامل توضیح بده.
-برای مقایسه از زیرتیتر ### و جدول Markdown با ستون‌های کوتاه استفاده کن.
+برای مقایسه یک زیرتیتر ### و جدول Markdown کامل با سرستون، خط جداکننده و ردیف‌های مستند بنویس.
+باکس نکته مکمل توضیح اصلی است. پیش از باکس، دست‌کم یک بند توضیح مستقل از خود مفهوم بیاور.
 برای راهنمای عملی مراحل را با 1. و 2. و 3. به ترتیب اجرا بنویس.
 برای توضیح مفهومی از زیرتیتر ### و بولت کوتاه با واژه‌های کلیدی بولد استفاده کن.
 هشدار یا قاعدهٔ مهم مستند را در صورت وجود با > **نکتهٔ کلیدی:** برجسته کن.
@@ -118,7 +119,8 @@ def resolve_text_answer(parsed, evidence):
     """Resolve native source lines without the notebook's legacy claims schema."""
     if parsed["outcome"] == "NO_ANSWER":
         return "NO_ANSWER", [], None, []
-    markdown = parsed["answer_markdown"]
+    markdown, _ = split_answer_artifacts(
+        parsed["answer_markdown"], {row["chunk_id"] for row, _ in evidence.values()})
     prose = _without_charts(markdown)
     if (not 1 <= len(prose.strip()) <= MAX_ANSWER_MARKDOWN
             or not re.search(r"[\u0621-\u06cc]", prose) or has_reasoning_markup(prose)):
@@ -159,7 +161,7 @@ def resolve_text_answer(parsed, evidence):
     if not claims:
         return None, [], None, ["VERIFIED_SOURCE_MISSING"]
     body = verified_answer_markdown(markdown, claims)
-    if not body:
+    if not body or not has_main_answer(body):
         return None, claims, None, ["ANSWER_TEXT_MISSING"]
     lines = body.splitlines()
     if not any(_HEADING.match(line) or _STEP.match(line) or line.startswith(("|", ">", "- "))
@@ -174,16 +176,18 @@ _CHART_FENCE = re.compile(r"^```chart(?:\s|$)", re.I)
 
 def _chart_end(lines, start):
     """Stop an unfinished chart at the next recognizable Markdown block."""
+    paragraph = None
     for i in range(start, len(lines)):
         line = lines[i].strip()
         if line == "```":
             return i, True
         if (line.startswith(("#", ">", "```")) or _STEP.match(line)
                 or _MARKER.search(line) and "|" not in line
-                or i + 1 < len(lines) and _table_width(line, lines[i + 1])
-                or i > start and not lines[i - 1].strip() and line and "|" not in line):
-            return i, False
-    return len(lines), False
+                or i + 1 < len(lines) and _table_width(line, lines[i + 1])):
+            return paragraph if paragraph is not None else i, False
+        if paragraph is None and i > start and not lines[i - 1].strip() and line and "|" not in line:
+            paragraph = i
+    return paragraph if paragraph is not None else len(lines), False
 
 
 def _without_charts(markdown):
@@ -289,6 +293,74 @@ def _table_width(header, divider):
         _TABLE_DIVIDER.fullmatch(cell) for cell in rules) else 0
 
 
+_INTERNAL_TAG = re.compile(r"<{2,3}[^<>\r\n]{1,100}>{1,3}")
+_SOURCE_LABEL = re.compile(r"(?:chunk(?:[_:-][a-z0-9._:-]*)?|c[0-9]+|[a-f0-9]{16,})", re.I)
+
+
+def _looks_like_source(line, chunk_ids):
+    first, separator, _ = line.strip().lstrip("|").partition("|")
+    if not separator:
+        first, separator, _ = line.strip().lstrip("|").partition("｜")
+    label = first.strip().strip("`[]")
+    return bool(separator and (label in chunk_ids or _SOURCE_LABEL.fullmatch(label)))
+
+
+def _table_end(lines, start, width, chunk_ids=()):
+    end = start + 2
+    while end < len(lines):
+        line = lines[end]
+        if (len(_table_cells(line)) != width or line.lstrip().startswith(("```", ">", "#"))
+                or _looks_like_source(line, chunk_ids)):
+            break
+        end += 1
+    return end
+
+
+def split_answer_artifacts(markdown, chunk_ids=()):
+    """Separate leaked citation rows while leaving real Markdown tables intact."""
+    lines = _INTERNAL_TAG.sub("", markdown).splitlines()
+    kept, sources = [], []
+    i = 0
+    while i < len(lines):
+        line = lines[i]
+        stripped = line.strip()
+        if _CHART_FENCE.match(stripped):
+            end, closed = _chart_end(lines, i + 1)
+            if closed:
+                kept.extend(lines[i:end + 1])
+            i = end + closed
+            continue
+        width = _table_width(line, lines[i + 1]) if i + 1 < len(lines) else 0
+        if width:
+            end = _table_end(lines, i, width, chunk_ids)
+            if end > i + 2:
+                kept.extend(lines[i:end])
+            i = end
+            continue
+        if stripped.startswith(("|", "｜")) or _looks_like_source(line, chunk_ids):
+            sources.append(stripped)
+        else:
+            kept.append(line)
+        i += 1
+    return "\n".join(kept).strip(), sources
+
+
+def has_main_answer(markdown):
+    lines = _without_charts(markdown).strip().splitlines()
+    _take_closing_question(lines)
+    in_quote = False
+    for line in lines:
+        stripped = line.lstrip()
+        if not stripped:
+            in_quote = False
+        elif stripped.startswith(">"):
+            in_quote = True
+        elif (not in_quote and not stripped.startswith(("#", "```", "در منابع فعلی"))
+              and re.search(r"[\u0621-\u06cc]{2}", stripped)):
+            return True
+    return False
+
+
 def _remove_empty_headings(lines):
     """Drop a heading whose only successor is another block boundary."""
     successor = ""
@@ -327,7 +399,7 @@ def _take_closing_question(lines):
 
 
 def verified_answer_markdown(markdown, claims):
-    """Project complete cited blocks and drop explicitly invalid references."""
+    """Keep model-authored blocks intact and check numbers against verified evidence."""
     lines = markdown.strip().splitlines()
     closing_question = _take_closing_question(lines)
     quotes = {claim.get("claim_id", index): claim["citation"]["quote"]
@@ -335,42 +407,23 @@ def verified_answer_markdown(markdown, claims):
     prose = _without_charts(markdown)
     indexed = bool(_references(prose) & quotes.keys())
     output = []
-    has_grounded_text = False
     chart_seen = False
+    attested = {value for quote in quotes.values() for value in _NUMBER.findall(quote.translate(_DIGITS))}
 
-    def grounded(line, inherited=()):
-        refs = _references(line)
-        matched = refs & quotes.keys()
-        if indexed and refs and not matched:
-            return False
-        if matched:
-            inherited = matched
-        plain = re.sub(r"^(?:>\s*|[-*]\s+|\d+[.)]\s+)", "", _MARKER.sub("", line).strip())
-        plain = " ".join(plain.replace("**", "").split())
-        if not plain:
-            return False
-        if any(exact_citation_span(quote, plain)[0] >= 0 for quote in quotes.values()):
-            return True
-        if not inherited:
-            return False
+    def grounded_numbers(block):
+        plain = " ".join(_MARKER.sub("", _STEP.sub("", line.strip())) for line in block)
         numbers = set(_NUMBER.findall(plain.translate(_DIGITS)))
-        evidence = {value for ref in inherited for value in _NUMBER.findall(quotes[ref].translate(_DIGITS))}
-        return numbers <= evidence
+        return numbers <= attested
 
-    def block_refs(block):
-        return {ref for line in block for ref in _references(line) if ref in quotes}
-
-    # Unmarked prose belongs to the same grounded answer as its cited blocks.
-    # Check its numbers against the verified witnesses before keeping it.
-    answer_refs = block_refs(prose.splitlines()) or quotes.keys()
+    def grounded(block):
+        refs = _references(" ".join(block))
+        return (not indexed or not refs or bool(refs & quotes.keys())) and grounded_numbers(block)
 
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
         i += 1
-        if re.fullmatch(r"<{2,3}[^<>]+>{2,3}", stripped):
-            continue
         if _CHART_FENCE.match(stripped):
             end, closed = _chart_end(lines, i)
             if closed and not chart_seen and end - i <= 24:
@@ -386,47 +439,44 @@ def verified_answer_markdown(markdown, claims):
             if i < len(lines) and lines[i].strip() == "```":
                 i += 1
             continue
+        if not stripped or _HEADING.match(stripped):
+            output.append(line)
+            continue
         width = _table_width(line, lines[i]) if i < len(lines) else 0
         if width:
-            header = [line, lines[i]]
-            i += 1
-            start = i
-            while (i < len(lines) and len(_table_cells(lines[i])) == width
-                   and not lines[i].lstrip().startswith(("```", ">", "#"))):
-                i += 1
-            rows = lines[start:i]
-            inherited = block_refs(rows) or block_refs(output[-3:]) or quotes.keys()
-            body = [row for row in rows if grounded(row, inherited)]
-            if body:
-                output.extend([*header, *body])
-                has_grounded_text = True
+            end = _table_end(lines, i - 1, width)
+            table = lines[i - 1:end]
+            if len(table) > 2 and grounded(table[2:]):
+                output.extend(table)
+            i = end
             continue
         if _STEP.match(line):
-            start = i - 1
+            steps = [line]
             while i < len(lines):
                 if _STEP.match(lines[i]):
-                    i += 1
-                elif not lines[i].strip() and i + 1 < len(lines) and _STEP.match(lines[i + 1]):
-                    i += 1
-                else:
+                    steps.append(lines[i])
+                elif lines[i].strip() or i + 1 >= len(lines) or not _STEP.match(lines[i + 1]):
                     break
-            steps = lines[start:i]
-            inherited = block_refs(steps) or block_refs(output[-3:]) or quotes.keys()
-            retained = [step for step in steps if step.strip() and grounded(step, inherited)]
-            if retained:
-                output.extend(_STEP.sub(f"{index}. ", step) for index, step in enumerate(retained, 1))
-                has_grounded_text = True
+                i += 1
+            steps = [step for step in steps if grounded_numbers([step])]
+            if steps and grounded(steps):
+                output.extend(_STEP.sub(f"{index}. ", step) for index, step in enumerate(steps, 1))
             continue
-        if grounded(line, () if re.match(r"^[-+*]\s+", stripped) else answer_refs):
-            output.append(line)
-            has_grounded_text = True
-        elif (not stripped or re.match(r"^#{1,6}\s+[^\d]+$", stripped)
-              or i <= 3 and stripped.startswith("در منابع فعلی") and not re.search(r"\d", stripped)):
-            output.append(line)
+        paragraph = [line]
+        while i < len(lines) and lines[i].strip():
+            next_line = lines[i].lstrip()
+            if (next_line.startswith(("#", "```", "|")) or _STEP.match(next_line)
+                    or next_line.startswith(">") != stripped.startswith(">")
+                    or i + 1 < len(lines) and _table_width(lines[i], lines[i + 1])):
+                break
+            paragraph.append(lines[i])
+            i += 1
+        if grounded(paragraph):
+            output.extend(paragraph)
 
-    if not has_grounded_text:
-        return None
     cleaned = [_clean_citation_punctuation(line) for line in output]
     body = _close_dangling_introductions(_remove_empty_headings(cleaned)).strip()
     body = re.sub(r"^(?:سلام|درود)[!！.،,:؛\s]+", "", body).strip()
+    if not body:
+        return None
     return body + "\n\n" + closing_question if closing_question else body

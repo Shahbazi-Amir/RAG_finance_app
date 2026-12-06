@@ -8,7 +8,7 @@ from src.phase3.rag_runtime.provider_generation import (
     InvalidProviderResponse, PROVIDER_CONTENT_EMPTY, PROVIDER_ENVELOPE_ISSUES,
     PROVIDER_REASONING_ONLY, PROVIDER_REFUSAL, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
 )
-from src.phase3.rag_runtime.answer_presentation import resolve_text_answer
+from src.phase3.rag_runtime.answer_presentation import resolve_text_answer, split_answer_artifacts
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
 logger = logging.getLogger(__name__)
@@ -38,15 +38,27 @@ def answer_message(message, *, finish_reason=None):
 
 
 _ANSWER_TAG = re.compile(
-    r"^[ \t]*(?:<{2,3}[ \t]*(?P<tag>ANSWER|END[ _-]+ANSWER|SOURCES|END[ _-]+SOURCES)"
-    r"[ \t]*>{2,3}|(?:#{1,6}[ \t]+)?(?P<heading>SOURCES|منابع)[ \t]*[:：]?)"
-    r"[ \t]*(?:\r?\n|$)", re.I | re.M,
+    r"<{2,3}\s*(?P<tag>(?:END[ _-]+)?(?:ANSWER|SOURCES|CITATIONS(?:[ _-]+JSON)?))\s*>{1,3}"
+    r"|^[ \t]*(?:#{1,6}[ \t]+)?(?P<heading>SOURCES|منابع)[ \t]*[:：]?[ \t]*(?:\r?\n|$)",
+    re.I | re.M,
 )
+_CLOSED_CHART = re.compile(r"^[ \t]*```chart[ \t]*\r?\n(?:(?!^[ \t]*```).*\n)*^[ \t]*```[ \t]*$", re.I | re.M)
 _OUTER_FENCE = re.compile(r"```(?:markdown|md|text)?[ \t]*\r?\n(.*?)\r?\n```", re.I | re.S)
 
 
 def _tag(marker):
-    return re.sub(r"[ _-]+", "_", (marker["tag"] or "SOURCES").upper())
+    tag = re.sub(r"[ _-]+", "_", (marker["tag"] or "SOURCES").upper())
+    return re.sub(r"CITATIONS(?:_JSON)?$", "SOURCES", tag)
+
+
+def _answer_markers(text):
+    charts = iter(_CLOSED_CHART.finditer(text))
+    chart = next(charts, None)
+    for marker in _ANSWER_TAG.finditer(text):
+        while chart and chart.end() <= marker.start():
+            chart = next(charts, None)
+        if not chart or marker.start() < chart.start():
+            yield marker
 
 
 def _unfence(text):
@@ -93,7 +105,7 @@ def finish_review_required(message, finish_reason):
     if finish_reason != "length":
         return True
     text = message.get("content", "")
-    markers = list(_ANSWER_TAG.finditer(text))
+    markers = list(_answer_markers(text))
     closing = _chart_after_sources(text, markers)
     if closing is None:
         return True
@@ -102,25 +114,23 @@ def finish_review_required(message, finish_reason):
 
 
 
-def parse_answer_content(content):
+def parse_answer_content(content, chunk_ids=()):
     """Use the citations start as a boundary even when END_ANSWER is omitted."""
     if not isinstance(content, str):
         content = ""
     text = _unfence(content)
     if text.startswith(("{", "[{", "```json")):
         text = ""
-    markers = list(_ANSWER_TAG.finditer(text))
+    markers = list(_answer_markers(text))
     answer = next((marker for marker in markers if _tag(marker) == "ANSWER"), None)
     start = answer.end() if answer else 0
-    chart_boundary = _chart_after_sources(text, markers)
-    source = next((marker for marker in reversed(markers)
-                   if marker.start() >= start and _tag(marker) == "SOURCES"
-                   and (chart_boundary is None or marker.start() < chart_boundary.start())), None)
+    source = next((marker for marker in markers
+                   if marker.start() >= start and _tag(marker) == "SOURCES"), None)
     limit = source.start() if source else len(text)
-    answer_end = next((marker for marker in reversed(markers)
-                       if start <= marker.start() < limit and _tag(marker) == "END_ANSWER"
-                       and text[marker.end():limit].strip() in {"", "```"}), None)
-    markdown = _unfence(text[start:answer_end.start() if answer_end else limit])
+    answer_end = next((marker for marker in markers
+                       if start <= marker.start() < limit and _tag(marker) == "END_ANSWER"), None)
+    markdown, leaked = split_answer_artifacts(
+        _unfence(text[start:answer_end.start() if answer_end else limit]), chunk_ids)
     citations = []
     chart = ""
     if source:
@@ -128,6 +138,9 @@ def parse_answer_content(content):
                         if marker.start() >= source.end() and _tag(marker) == "END_SOURCES"), None)
         citations = _source_lines(text[source.end():closing.start() if closing else len(text)])
         chart = _trailing_chart(text, closing)
+    if not citations:
+        trailing = text[answer_end.end():limit] if answer_end else ""
+        citations = _source_lines("\n".join([*leaked, trailing]))
 
     if markdown == "NO_ANSWER" and not citations:
         return {"outcome": "NO_ANSWER", "citations": []}
@@ -241,7 +254,7 @@ def overlay_generation(source):
     end = source.index(end_anchor, start)
     source = source[:start] + (
         '    outcome, resolved, markdown, text_issues = resolve_text_answer(\n'
-        '        parse_answer_content(message.get("content")), evidence)\n'
+        '        parse_answer_content(message.get("content"), {row["chunk_id"] for row, _ in evidence.values()}), evidence)\n'
         '    issues.extend(text_issues)\n\n'
     ) + source[end:]
     replacements = {

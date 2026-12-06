@@ -16,7 +16,7 @@ from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN, has_main_answer, split_answer_artifacts,
 )
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
@@ -107,6 +107,11 @@ def user_live_result(result):
         )
     ):
         return public_terminal_result("LIVE_EXECUTION_ERROR")
+    if result["outcome"] == "ANSWER" and isinstance(result.get("answer_markdown"), str):
+        markdown, _ = split_answer_artifacts(result["answer_markdown"], {c["chunk_id"] for c in result["claims"]})
+        if not has_main_answer(markdown):
+            return public_terminal_result("LIVE_REVIEW_REQUIRED")
+        return {**result, "answer_markdown": markdown}
     return result
 
 
@@ -455,7 +460,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v21").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v22").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -932,6 +937,9 @@ def public_result(result):
         markdown = result["answer_markdown"]
         if (not isinstance(markdown, str) or not 1 <= len(markdown.strip()) <= MAX_ANSWER_MARKDOWN
                 or has_reasoning_markup(markdown)):
+            raise DispatchClaimDenied()
+        markdown, _ = split_answer_artifacts(markdown, {c["chunk_id"] for c in safe})
+        if not has_main_answer(markdown):
             raise DispatchClaimDenied()
         projected["answer_markdown"] = markdown
     return projected

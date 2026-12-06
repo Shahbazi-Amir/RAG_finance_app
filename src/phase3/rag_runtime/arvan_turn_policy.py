@@ -11,7 +11,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
-from src.phase3.rag_runtime.answer_presentation import MAX_ANSWER_CLAIMS
+from src.phase3.rag_runtime.answer_presentation import MAX_ANSWER_CLAIMS, has_main_answer, split_answer_artifacts
 from src.phase3.rag_runtime.dispatch_claim_bridge import DispatchClaimDenied
 
 _TEHRAN = ZoneInfo("Asia/Tehran")
@@ -140,6 +140,14 @@ class ResponseCache:
             safe_claims.append(checked)
         payload = {k: producer[k] for k in ("outcome", "issues", "model", "usage",
                    "semantic_support", "locator_openability", "answer_markdown") if k in producer}
+        if "answer_markdown" in payload:
+            markdown = payload["answer_markdown"]
+            if not isinstance(markdown, str):
+                return
+            markdown, _ = split_answer_artifacts(markdown, {c["citation"]["chunk_id"] for c in safe_claims})
+            if not has_main_answer(markdown):
+                return
+            payload["answer_markdown"] = markdown
         payload["claims"] = safe_claims
         now = self.clock()
         with closing(sqlite3.connect(self.path)) as conn, conn:
