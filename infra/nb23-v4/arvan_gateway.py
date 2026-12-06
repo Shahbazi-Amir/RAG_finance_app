@@ -64,6 +64,28 @@ def parse_answer_json(content):
                 raise
             return json.loads(stripped, strict=False)
 
+
+_ANSWER_ENVELOPE = re.compile(
+    r"<<<ANSWER>>>[ \t]*\r?\n(.*?)\r?\n<<<END_ANSWER>>>[ \t]*\r?\n"
+    r"\s*<<<CITATIONS_JSON>>>[ \t]*\r?\n(.*?)\r?\n<<<END_CITATIONS_JSON>>>",
+    re.S,
+)
+
+
+def parse_answer_content(content):
+    """Keep Markdown outside JSON; accept the previous envelope during transition."""
+    if not isinstance(content, str):
+        return parse_answer_json(content)
+    envelope = _ANSWER_ENVELOPE.fullmatch(content.strip())
+    if not envelope:
+        return parse_answer_json(content)
+    markdown, citation_text = (part.strip() for part in envelope.groups())
+    citation_fence = re.fullmatch(r"```(?:json)?\s*(\[.*\])\s*```", citation_text, re.S | re.I)
+    citations = json.loads(citation_fence[1] if citation_fence else citation_text, strict=False)
+    if markdown == "NO_ANSWER" and citations == []:
+        return {"outcome": "NO_ANSWER", "citations": []}
+    return {"outcome": "ANSWER", "answer_markdown": markdown, "citations": citations}
+
 def require_provider_success(status):
     # Report the status without retaining the response body, headers or URL.
     if status != 200:
@@ -167,7 +189,7 @@ def overlay_generation(source):
             'answer_system_prompt(reasoning_retry=reasoning_retry)',
         '1 <= len(claims) <= 5': '1 <= len(claims) <= MAX_ANSWER_CLAIMS',
         'parsed = json.loads(message.get("content"))':
-            'parsed = parse_answer_json(message.get("content"))',
+            'parsed = parse_answer_content(message.get("content"))',
         '    resolved = []\n': (
             '    parsed, markdown = unpack_answer(parsed) if parsed is not None else (None, None)\n'
             '    if parsed is None and not issues:\n'
@@ -187,7 +209,7 @@ def overlay_generation(source):
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
-            "    from arvan_gateway import answer_message, parse_answer_json\n"
+            "    from arvan_gateway import answer_message, parse_answer_content\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
             "    message = answer_message(choice[\"message\"], finish_reason=choice.get(\"finish_reason\"))\n"

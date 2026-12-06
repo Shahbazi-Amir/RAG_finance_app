@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
-                               multipart_rewrite_guidance, overlay_generation, parse_answer_json)
+                               multipart_rewrite_guidance, overlay_generation, parse_answer_content, parse_answer_json)
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
@@ -458,13 +458,32 @@ class ArvanGatewayTests(unittest.TestCase):
             return {"outcome": namespace["outcome"], "issues": namespace["issues"],
                     "claims": namespace["resolved"], "answer_markdown": namespace["markdown"]}
 
+        def delimited(body, citations):
+            return ("<<<ANSWER>>>\n" + body + "\n<<<END_ANSWER>>>\n"
+                    "<<<CITATIONS_JSON>>>\n" + json.dumps(citations, ensure_ascii=False)
+                    + "\n<<<END_CITATIONS_JSON>>>")
+
+        raw = delimited(markdown.replace("| اجاره |", '| "اجاره" |'), envelope["citations"])
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(raw)
+        native = public_result(produce(parse_answer_content(raw)))
+        self.assertIn('| "اجاره" | سهم مسکن ۴۰ درصد است. |', native["answer_markdown"])
+        self.assertIn("1. سهم مسکن را بررسی کنید.", native["answer_markdown"])
+        self.assertIn("> **نکتهٔ کلیدی:**", native["answer_markdown"])
+        self.assertEqual(native["claims"][0]["quote"], quote)
+        self.assertEqual(parse_answer_content(json.dumps(envelope)), envelope)
+        self.assertEqual(parse_answer_content(delimited("NO_ANSWER", [])),
+                         {"outcome": "NO_ANSWER", "citations": []})
+        with self.assertRaises(json.JSONDecodeError):
+            parse_answer_content(raw.removesuffix("<<<END_CITATIONS_JSON>>>"))
+
         producer = produce(envelope)
         self.assertEqual(producer["issues"], [])
         projected = public_result(producer)
         self.assertEqual(projected["answer_markdown"], markdown.replace("〔1〕", ""))
         self.assertEqual(projected["claims"][0]["quote"], quote)
         with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v13")
+            cache = ResponseCache(Path(folder), 60, "v15")
             self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
             self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
         bad_chart = {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')}
@@ -487,6 +506,27 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(bad_refs["answer_markdown"], quote)
         invalid_quote = {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]}
         self.assertEqual(public_result(produce(invalid_quote))["state"], "REVIEW_REQUIRED")
+
+    def test_removed_chart_or_unsupported_list_does_not_leave_dangling_colon(self):
+        claims = [{"citation": {"quote": "سهم مسکن ۴۰ درصد است."}}]
+        lead = "در حوزه امور مالی است:"
+        note = "> **نکتهٔ کلیدی:** سهم مسکن ۴۰ درصد است."
+        tail = "مبلغ مسکن را می‌گویید؟"
+        for omitted in (
+            '```chart\nمسکن\nمسکن | ۴۱\n```',
+            "- مثالی بدون ارجاع معتبر",
+        ):
+            with self.subTest(omitted=omitted):
+                markdown = f"{lead}〔1〕\n\n{omitted}\n\n{note}〔1〕\n\n{tail}"
+                result = verified_answer_markdown(markdown, claims)
+                self.assertTrue(result.startswith(lead[:-1] + "."))
+                self.assertIn(note, result)
+                self.assertTrue(result.endswith(tail))
+                self.assertNotIn(omitted, result)
+        supported = f"{lead}〔1〕\n\n1. سهم مسکن ۴۰ درصد است.〔1〕"
+        self.assertTrue(verified_answer_markdown(supported, claims).startswith(lead))
+        table = "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |"
+        self.assertTrue(verified_answer_markdown(f"{lead}〔1〕\n\n{table}", claims).startswith(lead))
 
     def test_parse_reproduces_invalid_json_with_multiline_markdown_and_legacy_chart(self):
         quote = "دارایی منهای بدهی"
