@@ -10,6 +10,7 @@ Supervisor: «مغز فاز سوم». This repo is in preparatory mode; never cl
 
 ## Git, references and safety
 
+- On `phase3/completion`, after completing an approved task and passing its required checks, commit the related changes and run `git push origin phase3/completion` without a separate instruction. Follow any task-specific restriction on commits or pushes and the mission checkpoint requirements below. Never commit or push to `main` or use force-push. A live deployment requires explicit user authorization for that deployment.
 - Inspect branch, HEAD, status and existing work first. Foundation's historical AGENT-FOUNDATION-01 work was restricted to `prep/foundation`; subsequent Foundation-owned tasks may write **only** on the specifically authorized mission branch (for AGENT-CONTRACTS-01: `prep/product-contracts-v1`); never write main or parent `AI-Agent-projects`, force-push, rewrite history or merge Draft PR.
 - `RAG_finance` is strictly read-only. Manual Mac transfer was canceled by the user. Eight existing pinned reference copies are registered in `references/phase2/source_manifest.json`; do not change their bytes, re-copy them, or silently switch versions. A future update requires an explicit new source decision.
 - Never introduce Secrets, PII, large notebook artifacts, model weights, cached data or indexes. No model API, purchase, paid operations, deploy, live migration or download.
