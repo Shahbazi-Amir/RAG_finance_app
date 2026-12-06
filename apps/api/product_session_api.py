@@ -1124,7 +1124,8 @@ def session_arvan_live_result(request: Request):
             raise history.NotFound()
         result = service.read(_invited_binding_from_status(ctx, doc), doc["message_id"],
                               terminal_code=doc["terminal_code"])
-        if doc["status"] == "attempt_pending" and result["state"] in {"UNKNOWN", "REVIEW_REQUIRED"}:
+        if (doc["status"] == "attempt_pending" and result["state"] in {"UNKNOWN", "REVIEW_REQUIRED"}
+                and result.get("failure") != "TIMEOUT"):
             # Between T2 committing and the dispatcher publishing its state,
             # a lookup miss or an in-memory error may precede the durable
             # terminal status that allows the user to retry.

@@ -19,7 +19,7 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, answer_markdown, presentation_fields,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, unpack_answer, verified_answer_markdown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
-                               multipart_rewrite_guidance, overlay_generation, retain_verified_claims)
+                               multipart_rewrite_guidance, overlay_generation)
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
@@ -138,7 +138,7 @@ class ProviderGenerationTests(unittest.TestCase):
             result = generate_with_bounded_retry(call, (), lambda _: None,
                                                  clock=lambda: 0, pause=pause)
         self.assertEqual(result, answer)
-        self.assertEqual(call.call_args_list, [call_args(65, False), call_args(30, False)])
+        self.assertEqual(call.call_args_list, [call_args(55, False), call_args(20, False)])
         pause.assert_called_once_with(0.5)
         self.assertNotIn("private provider detail", "\n".join(logs.output))
         retry, = [json.loads(record.getMessage().split(" ", 1)[1])
@@ -153,7 +153,7 @@ class ProviderGenerationTests(unittest.TestCase):
                 "src.phase3.rag_runtime.provider_generation") as logs:
             with self.assertRaises(HTTPError):
                 generate_with_bounded_retry(call, (), lambda _: None,
-                                            clock=Mock(side_effect=[0, 0, 90]), pause=pause)
+                                            clock=Mock(side_effect=[0, 0, 70]), pause=pause)
         self.assertEqual(call.call_count, 1)
         self.assertNotIn("ARVAN_PROVIDER_RETRY", "\n".join(logs.output))
 
@@ -177,7 +177,7 @@ class ProviderGenerationTests(unittest.TestCase):
         event = json.loads(message.split(" ", 1)[1])
         self.assertEqual(event["reason"], "CONTRACT_REPAIR")
         self.assertEqual(event["issue_codes"], ["QUOTE_NOT_IN_REFERENCED_CHUNK"])
-        self.assertEqual(call.call_args_list, [call_args(65, False), call_args(30, True)])
+        self.assertEqual(call.call_args_list, [call_args(55, False), call_args(20, True)])
 
 
 class PersianQuoteTests(unittest.TestCase):
@@ -428,7 +428,7 @@ class ArvanGatewayTests(unittest.TestCase):
             overlay_generation(source.decode().replace("RETURNED_MODEL_REVIEW", "CHANGED"))
 
 
-    def test_pinned_quote_gate_preserves_structured_answer_and_cache(self):
+    def test_pinned_gate_preserves_direct_markdown_and_checks_each_quote(self):
         file = ROOT / "artifacts/nb23-v4-bundle/engine.py"
         if not file.is_file():
             self.skipTest("local pinned upstream artifact absent")
@@ -436,124 +436,66 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(hashlib.sha256(source).hexdigest(), ENGINE_SHA)
         code = overlay_citation_match(overlay_generation(source.decode()))
         self.assertIn('"content": answer_system_prompt(reasoning_retry=reasoning_retry)', code)
-        self.assertNotIn('"content": system["content"]', code)
-        self.assertIn("همهٔ قطعه‌های بازیابی‌شده", ANSWER_SYSTEM_PROMPT)
-        validation = dedent(code[code.index("    resolved = []"):code.index("    status = (")])
-        evidence = {i: ({"chunk_id": f"c{i}"}, f"متن شاهد شمارهٔ {i}.") for i in range(1, 11)}
-        claims = [
-            {"text": f"توضیح **مستند** {i}.", "source": i, "quote": text,
-             "heading": f"عنوان {(i - 1) // 2 + 1}"}
-            for i, (_, text) in evidence.items()
-        ]
-        claims[0].update(intro="تعریف کوتاه.", layout="concept", missing_topic="موضوع دوم")
-        claims[-1]["closing"] = "جمع‌بندی و سه عدد مرتبط را بفرست."
-        namespace = {"parsed": {"outcome": "ANSWER", "claims": claims}, "issues": [],
-                     "evidence": evidence, "exact_citation_span": exact_citation_span,
-                     "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "presentation_fields": presentation_fields}
-        exec(validation, namespace)
-        producer = {**{k: namespace[k] for k in ("outcome", "issues")},
-                    "claims": namespace["resolved"]}
-        projected = public_result(producer)
-        self.assertEqual(len(projected["claims"]), 10)
-        self.assertEqual(projected["claims"][-1]["quote"], evidence[10][1])
-        markdown = projected["answer_markdown"]
-        self.assertEqual(markdown.count("\n- "), 5)
-        self.assertTrue(markdown.startswith(
-            "تعریف کوتاه.\n\nدر منابع فعلی توضیح مستقیمی دربارهٔ «موضوع دوم» نیامده است.\n\n- **عنوان 1**"))
-        self.assertIn("**مستند** 2.", markdown)
-        self.assertTrue(markdown.endswith("\n\nجمع‌بندی و سه عدد مرتبط را بفرست."))
-        with TemporaryDirectory() as folder:
-            previous = ResponseCache(Path(folder), 60, "previous")
-            self.assertTrue(previous.save("سواد مالی چیه؟", producer, contextual=False))
-            cache = ResponseCache(Path(folder), 60, "current")
-            self.assertIsNone(cache.read("سواد مالی چیه؟", contextual=False))
-            self.assertTrue(cache.save("سواد مالی چیه؟", producer, contextual=False))
-            self.assertEqual(public_result(cache.read("سواد مالی چیه", contextual=False)), projected)
+        validation = dedent(code[code.index("    parsed, markdown = unpack_answer"):code.index("    status = (")])
+        quote = "سهم مسکن ۴۰ درصد است."
+        markdown = (
+            "هزینه‌ها را بررسی کنید.〔1〕\n\n### مقایسه\n\n"
+            "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |\n\n"
+            "1. سهم مسکن را بررسی کنید.〔1〕\n\n> **نکتهٔ کلیدی:** سهم مسکن ۴۰ درصد است.〔1〕\n\n"
+            '```chart\n{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}\n```\n\n'
+            "هزینهٔ ماهانهٔ مسکن را می‌گویید؟"
+        )
+        envelope = {"outcome": "ANSWER", "answer_markdown": markdown,
+                    "citations": [{"source": 1, "quote": quote}]}
 
-        claims[0]["quote"] = evidence[2][1]
-        exec(validation, namespace)
-        self.assertIn("CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK", namespace["issues"])
-        self.assertEqual(public_result({"issues": namespace["issues"]})["state"], "REVIEW_REQUIRED")
-
-
-    def test_layouts_preserve_grounded_sections_and_report_missing_coverage(self):
-        claims = [
-            {"text": "هزینهٔ آغاز | از منبع اول", "heading": "هزینهٔ آغاز",
-             "intro": "انتخاب به شرایط بستگی دارد.", "missing_topic": "مالیات",
-             "option": "خرید"},
-            {"text": "هزینهٔ ماهانه از منبع دوم", "heading": "هزینهٔ ماهانه",
-             "option": "اجاره", "closing": "مبلغ پس‌انداز و اجاره را بفرستید."},
-        ]
-        for layout, body in (
-            ("concept", "- **هزینهٔ آغاز** —"),
-            ("steps", "1. **هزینهٔ آغاز** —"),
-            ("comparison", "### مقایسه\n\n| معیار | خرید | اجاره |"),
-        ):
-            with self.subTest(layout=layout):
-                claims[0]["layout"] = layout
-                markdown = answer_markdown(claims)
-                self.assertTrue(markdown.startswith(
-                    "انتخاب به شرایط بستگی دارد.\n\nدر منابع فعلی توضیح مستقیمی دربارهٔ «مالیات» نیامده است.\n\n"
-                    + body))
-                self.assertTrue(markdown.endswith("\n\nمبلغ پس‌انداز و اجاره را بفرستید."))
-                if layout == "steps":
-                    self.assertIn("\n2. **هزینهٔ ماهانه**", markdown)
-                if layout == "comparison":
-                    self.assertIn("| هزینهٔ آغاز | هزینهٔ آغاز \\| از منبع اول | — |", markdown)
-                    self.assertIn("| هزینهٔ ماهانه | — | هزینهٔ ماهانه از منبع دوم |", markdown)
-        fallback = answer_markdown([{"text": "یک نکتهٔ مستند", "layout": []}])
-        self.assertEqual(fallback, "- **نکتهٔ 1** — یک نکتهٔ مستند")
-        self.assertEqual(answer_markdown([claims[0], claims[0], claims[1]]).count("از منبع اول"), 1)
-
-
-    def test_net_worth_keeps_formula_with_a_checked_quote_after_repair(self):
-        from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
-
-        file = ROOT / "artifacts/nb23-v4-bundle/engine.py"
-        if not file.is_file():
-            self.skipTest("local pinned upstream artifact absent")
-        source = file.read_bytes()
-        self.assertEqual(hashlib.sha256(source).hexdigest(), ENGINE_SHA)
-        code = overlay_citation_match(overlay_generation(source.decode()))
-        validation = dedent(code[code.index("    resolved = []"):code.index("    status = (")])
-        question = "چطور می‌تونم ارزش خالص دارایی‌هام رو حساب کنم تا بدونم واقعاً چقدر ثروت دارم؟"
-        self.assertFalse(is_follow_up(question))
-        quote = "ثروت خالص برابر است با دارایی منهای بدهی."
-        raw = {"outcome": "ANSWER", "claims": [
-            {"text": "جمع بدهی‌ها را از جمع دارایی‌ها کم کنید.", "source": 1, "quote": quote,
-             "heading": "محاسبه", "layout": "steps", "intro": quote,
-             "closing": "مجموع دارایی و مجموع بدهی‌تان را می‌گویید؟"},
-            {"text": "این متن شاهد معتبر ندارد.", "source": 1, "quote": "شاهد ناموجود"},
-        ]}
-        calls = []
-
-        def call(_, repair):
-            calls.append(repair)
-            content = raw if repair else "\ufeff```json " + json.dumps(raw, ensure_ascii=False) + "```"
-            decoded = answer_message({"content": content})
+        def produce(payload):
             namespace = {
-                "parsed": json.loads(decoded["content"]), "issues": [],
-                "evidence": {1: ({"chunk_id": "net-worth-fixture"}, quote)},
-                "exact_citation_span": exact_citation_span,
-                "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "presentation_fields": presentation_fields,
+                "parsed": payload, "issues": [], "evidence": {1: ({"chunk_id": "c1"}, quote)},
+                "exact_citation_span": exact_citation_span, "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS,
+                "unpack_answer": unpack_answer, "verified_answer_markdown": verified_answer_markdown,
             }
             exec(validation, namespace)
             return {"outcome": namespace["outcome"], "issues": namespace["issues"],
-                    "claims": namespace["resolved"], "usage": {}}
+                    "claims": namespace["resolved"], "answer_markdown": namespace["markdown"]}
 
-        producer = generate_with_bounded_retry(call, (), producer_issue_category)
-        self.assertEqual(calls, [False, True])
-        self.assertEqual(public_result(producer)["state"], "REVIEW_REQUIRED")
-        projected = public_result(retain_verified_claims(producer))
-        self.assertEqual(projected["state"], "READY")
-        self.assertEqual([claim["quote"] for claim in projected["claims"]], [quote])
-        self.assertEqual(projected["answer_markdown"],
-                         quote + "\n\n1. **محاسبه** — جمع بدهی‌ها را از جمع دارایی‌ها کم کنید."
-                         + "\n\nمجموع دارایی و مجموع بدهی‌تان را می‌گویید؟")
-        empty = {**producer, "claims": []}
-        self.assertIs(retain_verified_claims(empty), empty)
-        blocked = {**producer, "issues": [*producer["issues"], "RETURNED_MODEL_REVIEW"]}
-        self.assertIs(retain_verified_claims(blocked), blocked)
+        producer = produce(envelope)
+        self.assertEqual(producer["issues"], [])
+        projected = public_result(producer)
+        self.assertEqual(projected["answer_markdown"], markdown.replace("〔1〕", ""))
+        self.assertEqual(projected["claims"][0]["quote"], quote)
+        with TemporaryDirectory() as folder:
+            cache = ResponseCache(Path(folder), 60, "v13")
+            self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
+            self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
+        for invalid in (
+            {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')},
+            {**envelope, "answer_markdown": markdown.replace("〔1〕", "〔2〕")},
+            {**envelope, "answer_markdown": markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)},
+            {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]},
+        ):
+            self.assertEqual(public_result(produce(invalid))["state"], "REVIEW_REQUIRED")
+
+    def test_abstention_does_not_retry_and_late_abstention_times_out(self):
+        from src.phase3.rag_runtime.provider_generation import (
+            InvalidProviderResponse, PROVIDER_REFUSAL, generate_with_bounded_retry,
+        )
+        abstention = {"outcome": "NO_ANSWER", "claims": [], "issues": []}
+        call = Mock(return_value=abstention)
+        self.assertIs(generate_with_bounded_retry(call, (), producer_issue_category,
+                                                  clock=lambda: 0), abstention)
+        call.assert_called_once_with(55, False)
+        call.reset_mock()
+        with self.assertRaises(TimeoutError):
+            generate_with_bounded_retry(call, (), producer_issue_category,
+                                        clock=Mock(side_effect=[0, 0, 76]))
+        call.assert_called_once_with(55, False)
+
+        refusal = Mock(side_effect=InvalidProviderResponse(PROVIDER_REFUSAL))
+        result = generate_with_bounded_retry(refusal, (), producer_issue_category, clock=lambda: 0)
+        self.assertEqual(result["issues"], [PROVIDER_REFUSAL])
+        refusal.assert_called_once_with(55, False)
+        with self.assertRaisesRegex(InvalidProviderResponse, PROVIDER_REFUSAL):
+            answer_message({"content": ""}, finish_reason="content_filter")
 
 
 class ArvanScopeRoutingTests(unittest.TestCase):

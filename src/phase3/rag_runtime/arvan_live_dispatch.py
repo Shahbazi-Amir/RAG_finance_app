@@ -16,7 +16,7 @@ from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, answer_markdown, presentation_fields,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN, unpack_answer, verified_answer_markdown,
 )
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
@@ -299,14 +299,17 @@ class LiveAnswerStore:
             )""")
             conn.commit()
 
-    def save(self, binding, message, result, producer):
+    def save(self, binding, message, result, producer, *, deadline=None):
         metadata = {key: producer[key] for key in
                     ("model", "usage", "semantic_support", "locator_openability")
                     if key in producer}
         metadata.update({key: producer[key] for key in
                          ("cache_hit", "contextualized", "failure_code", "evidence_checked")
                          if key in producer})
-        with closing(sqlite3.connect(self.path)) as conn, conn:
+        remaining = 5 if deadline is None else min(5, deadline - monotonic())
+        if remaining <= 0:
+            raise TimeoutError()
+        with closing(sqlite3.connect(self.path, timeout=remaining)) as conn, conn:
             saved = conn.execute("""INSERT INTO answers VALUES (?, ?, ?, ?, ?, ?)
                 ON CONFLICT(owner,conversation,message) DO UPDATE SET
                     attempt=excluded.attempt,result=excluded.result,metadata=excluded.metadata
@@ -315,6 +318,8 @@ class LiveAnswerStore:
                          (binding.owner_user_id, binding.resolved_conversation_id,
                           message, binding.attempt_id, json.dumps(result),
                           json.dumps(metadata)))
+            if deadline is not None and monotonic() >= deadline:
+                raise TimeoutError()
             if saved.rowcount != 1:
                 raise sqlite3.IntegrityError("live result already finalized")
 
@@ -397,7 +402,7 @@ class ArvanLiveDispatch:
         sys.path.insert(0, str(infra))
         try:
             from arvan_gateway import (
-                metadata_issues, overlay_generation, producer_issue_category, retain_verified_claims, thread_guidance,
+                metadata_issues, overlay_generation, producer_issue_category, thread_guidance,
             )
             from worker import ENGINE_SHA
         finally:
@@ -415,7 +420,8 @@ class ArvanLiveDispatch:
         namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": answer_metadata_issues,
                      "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
                      "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
-                     "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "presentation_fields": presentation_fields,
+                     "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "unpack_answer": unpack_answer,
+                     "verified_answer_markdown": verified_answer_markdown,
                      "exact_citation_span": exact_citation_span,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
                      "provider_usage_issue": provider_usage_issue}
@@ -429,10 +435,9 @@ class ArvanLiveDispatch:
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
                         provider_timeout=timeout, reasoning_retry=retry)
-            result = generate_with_bounded_retry(
+            return generate_with_bounded_retry(
                 call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
                 producer_issue_category)
-            return retain_verified_claims(result)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -452,7 +457,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v12").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v13").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -517,16 +522,9 @@ class ArvanLiveDispatch:
                 raise TimeoutError()
             return entry[0]
 
-    def _before_save(self, key):
-        # Claim publication before writing, so a timed-out attempt cannot save
-        # a late answer over the terminal status. SQLite has its own busy timeout.
-        with self.lock:
-            entry = self.attempt_deadlines.get(key)
-            if entry is None or entry[0] <= monotonic():
-                return False
-            self.attempt_deadlines.pop(key)
-            entry[1].cancel()
-            return True
+    def _save_ready(self, key, binding, message_id, result, metadata):
+        with self._measure(binding, "save_ms"):
+            self.store.save(binding, message_id, result, metadata, deadline=self._deadline(key))
 
     def _submit(self, executor, target, key, binding, *args):
         try:
@@ -594,13 +592,11 @@ class ArvanLiveDispatch:
                           {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply})
                 try:
                     if self.store is not None:
-                        if not self._before_save(key):
-                            return
-                        with self._measure(binding, "save_ms"):
-                            self.store.save(binding, message_id, result, {
-                                "cache_hit": False, "contextualized": False})
-                except sqlite3.Error:
-                    self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                        self._save_ready(key, binding, message_id, result, {
+                            "cache_hit": False, "contextualized": False})
+                except (sqlite3.Error, TimeoutError) as exc:
+                    self._finish(key, self._result("UNKNOWN"),
+                                 reason="LIVE_TIMEOUT" if isinstance(exc, TimeoutError) else "LIVE_SAVE_ERROR")
                 else:
                     self._finish(key, result)
             elif turns and contextual:
@@ -655,14 +651,12 @@ class ArvanLiveDispatch:
                 "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
             }))
             if cached is not None:
-                if not self._before_save(key):
-                    return
                 try:
-                    with self._measure(binding, "save_ms"):
-                        self.store.save(binding, message_id, result, {
-                            **cached, "cache_hit": True, "contextualized": False})
-                except sqlite3.Error:
-                    self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                    self._save_ready(key, binding, message_id, result, {
+                        **cached, "cache_hit": True, "contextualized": False})
+                except (sqlite3.Error, TimeoutError) as exc:
+                    self._finish(key, self._result("UNKNOWN"),
+                                 reason="LIVE_TIMEOUT" if isinstance(exc, TimeoutError) else "LIVE_SAVE_ERROR")
                 else:
                     self._finish(key, result)
                 return
@@ -690,16 +684,14 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
         if route == "OUT_OF_SCOPE":
-            if not self._before_save(key):
-                return
             result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [],
                       "reply": OUT_OF_SCOPE_REPLY}
             try:
-                with self._measure(binding, "save_ms"):
-                    self.store.save(binding, message_id, result, {
-                        "cache_hit": False, "contextualized": False})
-            except sqlite3.Error:
-                self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+                self._save_ready(key, binding, message_id, result, {
+                    "cache_hit": False, "contextualized": False})
+            except (sqlite3.Error, TimeoutError) as exc:
+                self._finish(key, self._result("UNKNOWN"),
+                             reason="LIVE_TIMEOUT" if isinstance(exc, TimeoutError) else "LIVE_SAVE_ERROR")
             else:
                 self._finish(key, result)
             return
@@ -760,21 +752,10 @@ class ArvanLiveDispatch:
                 return
             result, review_reason = self._project(binding, producer)
             if self.store and result["state"] == "READY":
-                if not self._before_save(key):
-                    return
-                with self._measure(binding, "save_ms"):
-                    self.store.save(binding, message_id, result, {
-                        **producer, "cache_hit": False, "contextualized": bool(turns),
-                        "evidence_checked": True})
-                if self.cache and share and result["outcome"] == "ANSWER":
-                    try:
-                        if self.cache.save(source["question"], producer, contextual=False):
-                            logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
-                                "event": "cache_write", "intent": "STANDALONE",
-                                "trace_id": binding.attempt_trace_id,
-                            }))
-                    except sqlite3.Error:
-                        pass  # a cache write cannot hide an already durable answer
+                self._save_ready(key, binding, message_id, result, {
+                    **producer, "cache_hit": False, "contextualized": bool(turns),
+                    "evidence_checked": True})
+
         except sqlite3.Error:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
             return
@@ -791,6 +772,15 @@ class ArvanLiveDispatch:
                 "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
                 "reason": review_reason,
             }))
+        if self.store and self.cache and share and result["outcome"] == "ANSWER":
+            try:
+                if self.cache.save(source["question"], producer, contextual=False):
+                    logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
+                        "event": "cache_write", "intent": "STANDALONE",
+                        "trace_id": binding.attempt_trace_id,
+                    }))
+            except sqlite3.Error:
+                pass  # The answer is already durable.
         self._finish(key, result, review_reason=review_reason)
 
     @staticmethod
@@ -824,6 +814,9 @@ class ArvanLiveDispatch:
             entry = self.attempt_deadlines.pop(key, None)
             if entry:
                 entry[1].cancel()
+                if monotonic() >= entry[0]:
+                    reason, result = "LIVE_TIMEOUT", public_terminal_result("LIVE_TIMEOUT")
+                    review_reason = error_kind = provider_http_status = None
             completion = self.completions.pop(key, None)
             if key in self.cancelled:
                 self.cancelled.remove(key)
@@ -860,6 +853,10 @@ class ArvanLiveDispatch:
                 self.store.read(owner, conversation, messages).items()}
 
     def read(self, binding, message_id=None, *, terminal_code=None):
+        with self.lock:
+            expires, current = self.results.get(binding.digest(), (0, None))
+            if expires and expires > monotonic() and current.get("failure") == "TIMEOUT":
+                return current
         if self.store and message_id:
             try:
                 saved = self.store.read(binding.owner_user_id, binding.resolved_conversation_id,
@@ -933,9 +930,10 @@ def public_result(result):
             raise DispatchClaimDenied()
         safe.append({"text": text, "quote": quote, "chunk_id": chunk})
     projected = {"state": "READY", "outcome": outcome, "claims": safe}
-    if all(claim.get("structured_answer") is True for claim in claims):
-        projected["answer_markdown"] = answer_markdown([
-            {**presentation_fields(claim), "text": checked["text"]}
-            for claim, checked in zip(claims, safe)
-        ])
+    if "answer_markdown" in result:
+        markdown = result["answer_markdown"]
+        if (not isinstance(markdown, str) or not 1 <= len(markdown.strip()) <= MAX_ANSWER_MARKDOWN
+                or has_reasoning_markup(markdown)):
+            raise DispatchClaimDenied()
+        projected["answer_markdown"] = markdown
     return projected

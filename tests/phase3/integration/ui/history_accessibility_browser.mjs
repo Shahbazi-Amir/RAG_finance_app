@@ -228,10 +228,39 @@ try {
     await page.waitForFunction(()=>JSON.parse(
       sessionStorage.getItem('rag-finance-attempt-correlation-v1')??'[]').length===0);
   };
+  const markdown=[
+    'پاسخ مستند تاریخچه','', '### مقایسه', '',
+    '| گزینه | معیار |','| --- | --- |','| خرید | مبلغ اولیه |','',
+    '1. **گام اول**','2. **گام دوم**','',
+    '> **نکتهٔ کلیدی:** متن نکته','',
+    '```chart','{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}','```','',
+    '```chart','{"title":"RAW_INVALID_CHART_JSON","unit":"%","items":[{"label":"مسکن","value":-1}]}','```','',
+    'عدد ماهانه را می‌گویید؟',
+  ].join('\n');
   await settleFromHistory('msg_history_ready','پرسش آماده در تاریخچه',{
-    state:'READY',outcome:'ANSWER',claims:[{text:'پاسخ مستند تاریخچه',quote:'شاهد پاسخ',chunk_id:'chunk_1'}],
+    state:'READY',outcome:'ANSWER',answer_markdown:markdown,
+    claims:[{text:'پاسخ مستند تاریخچه',quote:'شاهد پاسخ',chunk_id:'chunk_1'}],
   });
-  await log.getByText('پاسخ مستند تاریخچه',{exact:true}).waitFor();
+  const rich=log.locator('.answer-markdown').filter({hasText:'پاسخ مستند تاریخچه'});
+  await rich.getByText('پاسخ مستند تاریخچه',{exact:true}).waitFor();
+  assert.equal(await rich.locator('h3').textContent(),'مقایسه');
+  assert.equal(await rich.locator('th').count(),2);
+  assert.deepEqual(await rich.locator('ol li').allTextContents(),['گام اول','گام دوم']);
+  assert.match(await rich.locator('blockquote').textContent(),/نکتهٔ کلیدی/);
+  assert.equal(await rich.locator('figcaption').textContent(),'سهم مسکن');
+  assert.match(await rich.locator('.answer-chart-value').textContent(),/۴۰/);
+  assert.equal(await rich.getByText(/RAW_INVALID_CHART_JSON/).count(),0);
+  assert.equal(await rich.locator('p').last().textContent(),'عدد ماهانه را می‌گویید؟');
+  for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+    await page.setViewportSize(viewport);
+    assert.ok(await rich.evaluate(el=>{
+      const table=el.querySelector('.answer-markdown-table').getBoundingClientRect();
+      const quote=el.querySelector('.answer-markdown-note').getBoundingClientRect();
+      const chart=el.querySelector('.answer-markdown-chart').getBoundingClientRect();
+      return table.bottom<=quote.top&&quote.bottom<=chart.top&&
+        document.documentElement.scrollWidth<=innerWidth+2;
+    }));
+  }
   const quoteDisclosure=log.getByText('مشاهده منابع و نقل‌قول‌ها',{exact:true});
   if(responseFeatures){
     await log.getByTestId('response-duration').waitFor();

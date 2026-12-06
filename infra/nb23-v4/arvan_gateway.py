@@ -6,7 +6,7 @@ import re
 
 from src.phase3.rag_runtime.provider_generation import (
     InvalidProviderResponse, PROVIDER_CONTENT_EMPTY, PROVIDER_ENVELOPE_ISSUES,
-    PROVIDER_REASONING_ONLY, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
+    PROVIDER_REASONING_ONLY, PROVIDER_REFUSAL, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
 )
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
@@ -21,8 +21,10 @@ def isolate_reasoning_content(message):
     return without_reasoning_fields(message)
 
 
-def answer_message(message):
+def answer_message(message, *, finish_reason=None):
     """Unwrap only a complete JSON fence and let the producer validate the result."""
+    if finish_reason == "content_filter" or message.get("refusal"):
+        raise InvalidProviderResponse(PROVIDER_REFUSAL)
     clean = isolate_reasoning_content(message)
     content = clean.get("content")
     if content is None or isinstance(content, str) and not content.strip():
@@ -111,17 +113,6 @@ def producer_issue_category(issue):
 
 
 
-def retain_verified_claims(result):
-    """Keep the final attempt's resolved claims if only individual quotes failed."""
-    issues = result.get("issues")
-    if result.get("outcome") != "ANSWER" or not result.get("claims") or not issues:
-        return result
-    if all(isinstance(issue, str) and re.fullmatch(
-            r"CLAIM_[0-9]+:(?:QUOTE_MISSING|QUOTE_NOT_IN_REFERENCED_CHUNK|SOURCE_OUT_OF_RANGE)", issue
-    ) for issue in issues):
-        return finalize_generation({**result, "issues": []}, result["usage"])
-    return result
-
 def generate_with_reasoning_retry(generate, reasoning_codes):
     """Retry one correctable producer rejection with the same evidence and gates."""
     from time import monotonic
@@ -151,19 +142,29 @@ def overlay_generation(source):
         'system["content"] + "\\n\\n" + rule':
             'answer_system_prompt(reasoning_retry=reasoning_retry)',
         '1 <= len(claims) <= 5': '1 <= len(claims) <= MAX_ANSWER_CLAIMS',
-        'set(claim) != {"text", "source", "quote"}':
-            'not {"text", "source", "quote"} <= claim.keys()',
-        '                    "text": text,\n': (
-            '                    "text": text,\n'
-            '                    **presentation_fields(claim),\n'
-            '                    "structured_answer": True,\n'
+        '    resolved = []\n': (
+            '    parsed, markdown = unpack_answer(parsed) if parsed is not None else (None, None)\n'
+            '    if parsed is None and not issues:\n'
+            '        issues.append("OUTPUT_SCHEMA_INVALID")\n'
+            '    resolved = []\n'
+        ),
+        '    status = (\n': (
+            '    if outcome == "ANSWER" and not issues:\n'
+            '        markdown = verified_answer_markdown(markdown, resolved)\n'
+            '        if markdown is None:\n'
+            '            issues.append("OUTPUT_SCHEMA_INVALID")\n'
+            '    status = (\n'
+        ),
+        '        "claims": resolved,\n': (
+            '        "claims": resolved,\n'
+            '        **({"answer_markdown": markdown} if outcome == "ANSWER" and not issues else {}),\n'
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
             "    from arvan_gateway import answer_message\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
-            "    message = answer_message(choice[\"message\"])\n"
+            "    message = answer_message(choice[\"message\"], finish_reason=choice.get(\"finish_reason\"))\n"
         ),
         "raise RuntimeError(f\"C016_OUTCOME_UNKNOWN_HELD:{type(exc).__name__}\") from None": "raise",
         '    need(transport["http"] == 200, f"C016_GATEWAY_HTTP_ERROR | {raw_path}")': (

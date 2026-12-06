@@ -595,8 +595,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           if(privacyEpoch.current!==privacyAtStart||lost.current||deletedThreads.current.has(id))return all;
           let next=all;
           for(const [key,attempt] of Object.entries(all)){
-            if(attempt.viewId!==id||!attempt.messageId||attempt.live?.state==='READY'||
-               attempt.phase==='cancelled'||cancelled.current.has(key))continue;
+            if(attempt.viewId!==id||!attempt.messageId||(attempt.live&&attempt.live.state!=='PENDING'&&attempt.live.failure==='TIMEOUT')||
+               attempt.live?.state==='READY'||attempt.phase==='cancelled'||cancelled.current.has(key))continue;
             const result=page.liveAnswers[attempt.messageId];
             if(result?.state!=='READY'&&(result?.state!=='REVIEW_REQUIRED'||attempt.retry))continue;
             const question=page.items.find(message=>message.id===attempt.messageId)?.text;
@@ -710,7 +710,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       setAttempts(all=>{
         if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return all;
         const previous=all[record.client_message_id];
-        if(!previous||isTerminal(previous.phase)||previous.live?.state==='READY')return all;
+        if(!previous||isTerminal(previous.phase)||
+           (previous.live&&previous.live.state!=='PENDING'))return all;
         return {...all,[record.client_message_id]:{
           ...previous,phase:resultPhase,attemptId:status.attemptId??previous.attemptId,
           messageId:status.messageId??previous.messageId,answer:status.answer,live,
@@ -819,21 +820,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[refreshHistory]);
   useEffect(()=>{
     const poll=()=>{
-      if(lost.current||listState!=='ready'||document.visibilityState==='hidden')return;
+      if(lost.current)return;
       for(const attempt of Object.values(attemptsRef.current)){
         if(isTerminal(attempt.phase)||(liveMode&&attempt.live&&attempt.live.state!=='PENDING'))continue;
-        if(liveMode&&Date.now()-attempt.record.created_at>=20*60*1000){
-          setAttempts(all=>{
-            const current=all[attempt.record.client_message_id];
-            if(!current||isTerminal(current.phase)||current.live?.state==='READY')return all;
-            return {...all,[attempt.record.client_message_id]:{...current,
-              live:{state:'UNKNOWN',outcome:null,claims:[],failure:'TIMEOUT'}}};
-          });
-          continue;
-        }
-        void probe(attempt.record);
+        if(listState==='ready'&&document.visibilityState!=='hidden')void probe(attempt.record);
       }
     };
+    poll();
     const timer=window.setInterval(poll,liveMode?2000:4500);
     if(liveMode){
       window.addEventListener('focus',poll);
@@ -845,6 +838,27 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       document.removeEventListener('visibilitychange',poll);
     };
   },[probe,listState,liveMode]);
+  useEffect(()=>{
+    if(!liveMode)return;
+    const pending=Object.values(attempts).filter(attempt=>
+      !isTerminal(attempt.phase)&&(!attempt.live||attempt.live.state==='PENDING'));
+    if(!pending.length)return;
+    const deadline=Math.min(...pending.map(attempt=>attempt.record.created_at))+150_000;
+    const timer=window.setTimeout(()=>{
+      const now=Date.now();
+      setAttempts(all=>{
+        let next=all;
+        for(const [id,current] of Object.entries(all)){
+          if(isTerminal(current.phase)||(current.live&&current.live.state!=='PENDING')||
+             now-current.record.created_at<150_000)continue;
+          next={...next,[id]:{...current,
+            live:{state:'UNKNOWN',outcome:null,claims:[],failure:'TIMEOUT'}}};
+        }
+        return next;
+      });
+    },Math.max(1,deadline-Date.now()));
+    return ()=>window.clearTimeout(timer);
+  },[attempts,liveMode]);
   function newConversation(){
     if(lost.current||listState!=='ready'||!canSend)return;
     const id='draft:'+crypto.randomUUID();

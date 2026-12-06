@@ -324,3 +324,22 @@
 .answer-markdown-table{overflow-x:auto}
 .answer-markdown-table table{border-collapse:collapse;text-align:right}
 .answer-markdown-table :is(th,td){border:1px solid currentColor;padding:.25rem .65rem;text-align:right}
+
+
+.answer-markdown h3{margin-block:1.15rem .45rem;font-size:1.075em;line-height:1.55;color:#183252}
+.answer-markdown-table{max-inline-size:100%;border:1px solid #d8e4ef;border-radius:10px}
+.answer-markdown-table table{min-inline-size:100%;border-spacing:0}
+.answer-markdown-table :is(th,td){border:0;border-block-end:1px solid #d8e4ef;padding:.55rem .8rem}
+.answer-markdown-table thead th{background:#edf4fb;color:#183252;font-weight:700}
+.answer-markdown-table tbody tr:last-child td{border-block-end:0}
+.answer-markdown ol li::marker{font-weight:700;color:#1f5274}
+.answer-markdown .answer-markdown-note{border:0;border-inline-start:3px solid #28748a;
+  border-radius:9px;background:#eef7f9;color:#183b49;padding:.65rem .85rem;white-space:pre-wrap}
+.answer-markdown-chart{max-inline-size:100%;border:1px solid #d8e4ef;border-radius:12px;
+  background:#f7fbff;padding:.75rem .9rem}
+.answer-markdown-chart figcaption{font-weight:700;color:#183252}
+.answer-markdown .answer-markdown-chart ul{list-style:none;padding:0;margin:.55rem 0 0}
+.answer-markdown-chart li{display:grid;grid-template-columns:minmax(0,1fr) max-content;gap:.22rem .75rem}
+.answer-chart-value{font-variant-numeric:tabular-nums}
+.answer-chart-track{grid-column:1/-1;background:#e1edf6;border-radius:999px;overflow:hidden}
+.answer-chart-track > span{display:block;block-size:.48rem;background:#26758c;border-radius:inherit}

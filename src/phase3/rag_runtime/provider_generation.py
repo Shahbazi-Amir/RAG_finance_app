@@ -8,9 +8,9 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 
 COMPLETION_TOKEN_LIMIT = 4096
-GENERATION_BUDGET_SECONDS = 95
-FIRST_CALL_TIMEOUT_SECONDS = 65
-RETRY_TIMEOUT_SECONDS = 30
+GENERATION_BUDGET_SECONDS = 75
+FIRST_CALL_TIMEOUT_SECONDS = 55
+RETRY_TIMEOUT_SECONDS = 20
 ARVAN_ANSWER_MODEL = "Gemini-2.5-Flash-lite"
 _REQUEST_CONTEXT = ContextVar("provider_request_context", default=None)
 _LOG = logging.getLogger(__name__)
@@ -25,6 +25,7 @@ PROVIDER_BODY_EMPTY = "PROVIDER_BODY_EMPTY"
 PROVIDER_CHOICES_EMPTY = "PROVIDER_CHOICES_EMPTY"
 PROVIDER_CONTENT_EMPTY = "PROVIDER_CONTENT_EMPTY"
 PROVIDER_REASONING_ONLY = "PROVIDER_REASONING_ONLY"
+PROVIDER_REFUSAL = "PROVIDER_REFUSAL"
 PROVIDER_ENVELOPE_ISSUES = (
     PROVIDER_RESPONSE_INVALID, PROVIDER_BODY_EMPTY, PROVIDER_CHOICES_EMPTY,
     PROVIDER_CONTENT_EMPTY, PROVIDER_REASONING_ONLY,
@@ -155,6 +156,10 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
                               remaining), repair)
         except InvalidProviderResponse as exc:
             issue = str(exc)
+            if issue == PROVIDER_REFUSAL:
+                if clock() >= deadline:
+                    raise TimeoutError() from None
+                return {"outcome": None, "claims": [], "issues": [PROVIDER_REFUSAL]}
             result = {"outcome": None, "claims": [],
                       "issues": [issue if issue in PROVIDER_ENVELOPE_ISSUES else PROVIDER_RESPONSE_INVALID]}
         except HTTPError as exc:
@@ -169,8 +174,11 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
                                 reason="HTTPError", provider_http_status=status)
             pause(delay)
             continue
+        remaining = deadline - clock()
+        if remaining <= 0:
+            raise TimeoutError()
         issues = result.get("issues")
-        if (attempt == 1 or deadline - clock() < 15
+        if (attempt == 1 or remaining < 15
                 or not isinstance(issues, list) or not issues):
             return result
         reasons = []
