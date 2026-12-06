@@ -1,6 +1,8 @@
 import type {ReactNode} from 'react';
 
 const headingPattern = /^ {0,3}([#]{1,6})[ \t]+(.+)$/;
+const tableDivider = /^:?-+:?$/;
+const blockBoundary = /^ {0,3}(?:>|```)/;
 const listPattern = /^ {0,3}(?:(\d{1,9})[.)]|[-+*])[ \t]+(.+)$/;
 
 function inline(text: string) {
@@ -113,14 +115,15 @@ export function AnswerMarkdown({text}: {text: string}) {
       const header = tableCells(line);
       const separator = tableCells(lines[index + 1] ?? '');
       if (header.length > 1 && separator.length === header.length &&
-          separator.every(cell => /^:?-{3,}:?$/.test(cell))) {
+          separator.every(cell => tableDivider.test(cell))) {
         flushParagraph();
         const rows = [];
         index += 2;
-        while (index < lines.length && !headingPattern.test(lines[index]) && !listPattern.test(lines[index])) {
+        while (index < lines.length && !headingPattern.test(lines[index]) &&
+               !listPattern.test(lines[index]) && !blockBoundary.test(lines[index])) {
           const cells = tableCells(lines[index]);
-          if (cells.length !== header.length) break;
-          rows.push(<tr key={index}>{cells.map((cell, column) => <td key={column}>{inline(cell)}</td>)}</tr>);
+          if (cells.length < 2 || cells.length > header.length) break;
+          rows.push(<tr key={index}>{header.map((_, column) => <td key={column}>{inline(cells[column] ?? '')}</td>)}</tr>);
           index++;
         }
         blocks.push(<div key={blocks.length} className="answer-markdown-table"><table>

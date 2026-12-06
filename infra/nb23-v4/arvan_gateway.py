@@ -66,7 +66,7 @@ def parse_answer_json(content):
 
 
 _ANSWER_TAG = re.compile(
-    r"^[ \t]*<<<[ \t]*(ANSWER|END_ANSWER|CITATIONS_JSON|END_CITATIONS_JSON)"
+    r"^[ \t]*<<<[ \t]*(ANSWER|END_ANSWER|SOURCES|END_SOURCES|CITATIONS_JSON|END_CITATIONS_JSON)"
     r"[ \t]*>>>[ \t]*(?:\r?\n|$)", re.I | re.M,
 )
 _OUTER_FENCE = re.compile(r"```(?:json|markdown|md|text)?[ \t]*\r?\n(.*?)\r?\n```", re.I | re.S)
@@ -82,6 +82,19 @@ def _unfence(text):
     return fence[1].strip() if fence else stripped
 
 
+def _source_lines(text):
+    """Preserve ordinals so a malformed line cannot shift another citation."""
+    citations = []
+    for line in _unfence(text).splitlines():
+        if not line.strip():
+            continue
+        chunk, separator, quote = line.partition("|")
+        chunk = re.sub(r"^\s*(?:[-*]\s+|\d+[.)]\s+)", "", chunk).strip().strip("`")
+        citations.append({"chunk_id": chunk, "quote": quote.strip()}
+                         if separator and chunk and quote.strip() else None)
+    return citations
+
+
 def parse_answer_content(content):
     """Use the citations start as a boundary even when END_ANSWER is omitted."""
     if not isinstance(content, str):
@@ -89,24 +102,30 @@ def parse_answer_content(content):
     text = _unfence(content)
     markers = list(_ANSWER_TAG.finditer(text))
     kinds = [m[1].upper() for m in markers]
-    expected = ["ANSWER", "CITATIONS_JSON"]
+    section = "SOURCES" if "SOURCES" in kinds else "CITATIONS_JSON"
+    closing = "END_" + section
+    expected = ["ANSWER", section]
     if "END_ANSWER" in kinds:
         expected.insert(1, "END_ANSWER")
-    if "END_CITATIONS_JSON" in kinds:
-        expected.append("END_CITATIONS_JSON")
+    if closing in kinds:
+        expected.append(closing)
     if kinds != expected or text[:markers[0].start()].strip():
         return parse_answer_json(text)
 
-    citations_start = markers[kinds.index("CITATIONS_JSON")]
-    citations_end = markers[-1].start() if kinds[-1] == "END_CITATIONS_JSON" else len(text)
+    citations_start = markers[kinds.index(section)]
+    citations_end = markers[-1].start() if kinds[-1] == closing else len(text)
     if citations_end != len(text) and text[markers[-1].end():].strip():
         return parse_answer_json(text)
     if "END_ANSWER" in kinds and text[markers[1].end():citations_start.start()].strip():
         return parse_answer_json(text)
     markdown = _unfence(text[markers[0].end():markers[1].start()])
-    citations = json.loads(_unfence(text[citations_start.end():citations_end]), strict=False)
-    if isinstance(citations, dict) and set(citations) == {"citations"}:
-        citations = citations["citations"]
+    source_text = text[citations_start.end():citations_end]
+    if section == "SOURCES":
+        citations = _source_lines(source_text)
+    else:
+        citations = json.loads(_unfence(source_text), strict=False)
+        if isinstance(citations, dict) and set(citations) == {"citations"}:
+            citations = citations["citations"]
     if markdown == "NO_ANSWER" and citations == []:
         return {"outcome": "NO_ANSWER", "citations": []}
     return {"outcome": "ANSWER", "answer_markdown": markdown, "citations": citations}
@@ -224,7 +243,7 @@ def overlay_generation(source):
         'parsed = json.loads(message.get("content"))':
             'parsed = parse_answer_content(message.get("content"))',
         '    resolved = []\n': (
-            '    parsed, markdown = unpack_answer(parsed) if parsed is not None else (None, None)\n'
+            '    parsed, markdown = unpack_answer(parsed, evidence) if parsed is not None else (None, None)\n'
             '    if parsed is None and not issues:\n'
             '        issues.append("OUTPUT_SCHEMA_INVALID")\n'
             '    resolved = []\n'

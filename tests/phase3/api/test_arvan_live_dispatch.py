@@ -494,7 +494,7 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(projected["answer_markdown"], markdown.replace("〔1〕", ""))
         self.assertEqual(projected["claims"][0]["quote"], quote)
         with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v17")
+            cache = ResponseCache(Path(folder), 60, "v18")
             self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
             self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
         bad_chart = {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')}
@@ -519,11 +519,33 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertTrue(fallback["quote_fallback"])
         self.assertEqual(public_result(fallback)["answer_markdown"], quote)
         with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v17")
+            cache = ResponseCache(Path(folder), 60, "v18")
             self.assertIsNone(cache.save("پرسش نمونه", fallback, contextual=False))
             self.assertIsNone(cache.read("پرسش نمونه", contextual=False))
         invalid_quote = {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]}
         self.assertEqual(public_result(produce(invalid_quote))["state"], "REVIEW_REQUIRED")
+
+        plain_table = (
+            "### مقایسه خرید و اجاره\n\n"
+            "گزینه | توضیح\n:-- | ---: |\n"
+            "خرید | تعهدهای آن را بررسی کنید.\n"
+            "| اجاره | هزینه‌ها را مقایسه کنید. |\n\n"
+            "### بخش خالی\n\n> نکتهٔ مستند. [1]"
+        )
+        sources_wire = ("<<<ANSWER>>>\n" + plain_table + "\n<<<END_ANSWER>>>\n<<<SOURCES>>>\n"
+                        "سطر خراب\nc1 | " + quote + "\n<<<END_SOURCES>>>")
+        parsed = parse_answer_content(sources_wire)
+        self.assertIsNone(parsed["citations"][0])
+        parsed["answer_markdown"] = parsed["answer_markdown"].replace("[1]", "[2]")
+        checked_table = public_result(produce(parsed))
+        self.assertEqual(len(checked_table["claims"]), 1)
+        self.assertIn("### مقایسه خرید و اجاره", checked_table["answer_markdown"])
+        self.assertIn("خرید | تعهدهای", checked_table["answer_markdown"])
+        self.assertIn("| اجاره | هزینه‌ها", checked_table["answer_markdown"])
+        self.assertNotIn("### بخش خالی", checked_table["answer_markdown"])
+        self.assertEqual(parse_answer_content(
+            "<<<ANSWER>>>\nNO_ANSWER\n<<<END_ANSWER>>>\n<<<SOURCES>>>\n<<<END_SOURCES>>>"
+        ), {"outcome": "NO_ANSWER", "citations": []})
 
         purchase = "خرید مالکیت ایجاد می‌کند."
         comparison = (

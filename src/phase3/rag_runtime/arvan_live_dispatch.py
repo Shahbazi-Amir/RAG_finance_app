@@ -46,7 +46,7 @@ CITATION_REPAIR_GUIDANCE = (
     "در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
     "یا یک گام عملی مستند را توضیح بده و کمبود شاهد برای مثال را روشن بگو. "
     "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
-    "نمی‌کنند، NO_ANSWER و آرایهٔ خالی را در بخش‌های مربوط بگذار. جداکننده‌های قرارداد را عیناً بنویس."
+    "نمی‌کنند، NO_ANSWER را در ANSWER بگذار و SOURCES را خالی بگذار. جداکننده‌ها را عیناً بنویس. خط‌های SOURCES به شکل شناسهٔ قطعه | نقل‌قول هستند."
 )
 SCOPE_ROUTER_TIMEOUT_SECONDS = 5
 SCOPE_ROUTER_SYSTEM_PROMPT = (
@@ -457,7 +457,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v17").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v18").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

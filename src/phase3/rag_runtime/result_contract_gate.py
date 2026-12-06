@@ -286,7 +286,7 @@ def rebind_quote(evidence, selected, quote):
     ]
     if len(matches) == 1:
         return matches[0]
-    return selected, evidence[selected][0], -1, quote
+    return selected, evidence[selected][0] if selected in evidence else None, -1, quote
 
 def overlay_citation_match(source):
     anchor = "                offset = source_text.find(quote)\n"

@@ -230,7 +230,7 @@ try {
   };
   const markdown=[
     'پاسخ مستند تاریخچه','', '### مقایسه', '',
-    '| گزینه | معیار |','| --- | --- |','| خرید | مبلغ اولیه |','',
+    'گزینه | معیار','--- | --- |','خرید | مبلغ اولیه','| اجاره | مبلغ ماهانه |','',
     '1. **گام اول**','2. **گام دوم**','',
     '> **نکتهٔ کلیدی:** متن نکته','',
     '```chart','{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}','```','',
@@ -245,6 +245,8 @@ try {
   await rich.getByText('پاسخ مستند تاریخچه',{exact:true}).waitFor();
   assert.equal(await rich.locator('h3').textContent(),'مقایسه');
   assert.equal(await rich.locator('th').count(),2);
+  assert.deepEqual(await rich.locator('tbody td').allTextContents(),
+    ['خرید','مبلغ اولیه','اجاره','مبلغ ماهانه']);
   assert.deepEqual(await rich.locator('ol li').allTextContents(),['گام اول','گام دوم']);
   assert.match(await rich.locator('blockquote').textContent(),/نکتهٔ کلیدی/);
   assert.equal(await rich.locator('figcaption').textContent(),'سهم مسکن');
