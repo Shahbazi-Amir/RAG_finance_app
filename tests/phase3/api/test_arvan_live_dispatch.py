@@ -32,7 +32,7 @@ sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
-                               multipart_rewrite_guidance, overlay_generation)
+                               multipart_rewrite_guidance, overlay_generation, parse_answer_json)
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
@@ -467,13 +467,47 @@ class ArvanGatewayTests(unittest.TestCase):
             cache = ResponseCache(Path(folder), 60, "v13")
             self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
             self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
-        for invalid in (
-            {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')},
-            {**envelope, "answer_markdown": markdown.replace("〔1〕", "〔2〕")},
-            {**envelope, "answer_markdown": markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)},
-            {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]},
-        ):
-            self.assertEqual(public_result(produce(invalid))["state"], "REVIEW_REQUIRED")
+        bad_chart = {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')}
+        cleaned = public_result(produce(bad_chart))
+        self.assertEqual(cleaned["state"], "READY")
+        self.assertNotIn("```chart", cleaned["answer_markdown"])
+        self.assertIn("### مقایسه", cleaned["answer_markdown"])
+        self.assertIn("هزینهٔ ماهانهٔ مسکن را می‌گویید؟", cleaned["answer_markdown"])
+
+        plain_chart = markdown.replace(
+            '{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}',
+            "سهم مسکن\nمسکن | ۴۰",
+        )
+        self.assertIn('"value":40.0', produce({**envelope, "answer_markdown": plain_chart})["answer_markdown"])
+        bad_intro = markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)
+        verified_body = public_result(produce({**envelope, "answer_markdown": bad_intro}))
+        self.assertNotIn("هزینه‌ها را بررسی کنید.", verified_body["answer_markdown"])
+        self.assertIn("### مقایسه", verified_body["answer_markdown"])
+        bad_refs = public_result(produce({**envelope, "answer_markdown": markdown.replace("〔1〕", "〔2〕")}))
+        self.assertEqual(bad_refs["answer_markdown"], quote)
+        invalid_quote = {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]}
+        self.assertEqual(public_result(produce(invalid_quote))["state"], "REVIEW_REQUIRED")
+
+    def test_parse_reproduces_invalid_json_with_multiline_markdown_and_legacy_chart(self):
+        quote = "دارایی منهای بدهی"
+        body = "مقدمهٔ مستقیم.〔1〕\n\n### روش\n\n1. دارایی منهای بدهی.〔1〕"
+        envelope = {"outcome": "ANSWER", "answer_markdown": body,
+                    "citations": [{"source": 1, "quote": quote}]}
+        damaged = json.dumps(envelope, ensure_ascii=False).replace(r"\n", "\n")
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(damaged)
+        fenced = answer_message({"content": "```json\n" + damaged + "\n```"})
+        self.assertEqual(parse_answer_json(fenced["content"]), envelope)
+        unsafe_chart = '```chart\n{"title":"broken chart","items":[]}\n```'
+        damaged = damaged.replace("### روش", unsafe_chart + "\n\n### روش")
+        with self.assertRaises(json.JSONDecodeError):
+            json.loads(damaged, strict=False)
+        recovered = parse_answer_json(damaged)
+        self.assertNotIn("broken chart", recovered["answer_markdown"])
+        self.assertIn("1. دارایی منهای بدهی.", recovered["answer_markdown"])
+        self.assertEqual(recovered["citations"], envelope["citations"])
+        with self.assertRaises(json.JSONDecodeError):
+            parse_answer_json(damaged[:-1])
 
     def test_abstention_does_not_retry_and_late_abstention_times_out(self):
         from src.phase3.rag_runtime.provider_generation import (

@@ -40,6 +40,30 @@ def answer_message(message, *, finish_reason=None):
     return clean
 
 
+
+# A complete optional legacy chart can contain unescaped inner JSON quotes.
+# Match only a chart on Markdown line boundaries, including serialized newlines.
+_LEGACY_CHART = re.compile(
+    r'```chart(?:\r?\n|\\[rn])+[ \t]*\{.*?(?:\r?\n|\\[rn])+```(?=(?:\r?\n|\\[rn]|"))',
+    re.S,
+)
+
+
+def parse_answer_json(content):
+    """Allow raw control characters in JSON strings without relaxing the schema."""
+    try:
+        return json.loads(content)
+    except json.JSONDecodeError:
+        # strict=False allows literal newlines and tabs inside string values.
+        # It still rejects truncation, extra prose and unescaped inner quotes.
+        try:
+            return json.loads(content, strict=False)
+        except json.JSONDecodeError:
+            stripped, count = _LEGACY_CHART.subn("", content)
+            if not count:
+                raise
+            return json.loads(stripped, strict=False)
+
 def require_provider_success(status):
     # Report the status without retaining the response body, headers or URL.
     if status != 200:
@@ -142,6 +166,8 @@ def overlay_generation(source):
         'system["content"] + "\\n\\n" + rule':
             'answer_system_prompt(reasoning_retry=reasoning_retry)',
         '1 <= len(claims) <= 5': '1 <= len(claims) <= MAX_ANSWER_CLAIMS',
+        'parsed = json.loads(message.get("content"))':
+            'parsed = parse_answer_json(message.get("content"))',
         '    resolved = []\n': (
             '    parsed, markdown = unpack_answer(parsed) if parsed is not None else (None, None)\n'
             '    if parsed is None and not issues:\n'
@@ -161,7 +187,7 @@ def overlay_generation(source):
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
-            "    from arvan_gateway import answer_message\n"
+            "    from arvan_gateway import answer_message, parse_answer_json\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
             "    message = answer_message(choice[\"message\"], finish_reason=choice.get(\"finish_reason\"))\n"
