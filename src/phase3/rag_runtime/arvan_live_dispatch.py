@@ -31,7 +31,7 @@ from src.phase3.rag_runtime.provider_generation import (
     overlay_provider_usage, provider_request_context, provider_usage_issue,
 )
 from src.phase3.rag_runtime.result_contract_gate import (
-    exact_citation_span, has_reasoning_markup, overlay_citation_match, staging_display_text,
+    exact_citation_span, has_reasoning_markup, overlay_citation_match, rebind_quote, staging_display_text,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 from src.phase3.rag_runtime.product_manifesto import (
@@ -422,7 +422,7 @@ class ArvanLiveDispatch:
                      "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
                      "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "unpack_answer": unpack_answer,
                      "verified_answer_markdown": verified_answer_markdown,
-                     "exact_citation_span": exact_citation_span,
+                     "exact_citation_span": exact_citation_span, "rebind_quote": rebind_quote,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
                      "provider_usage_issue": provider_usage_issue}
         generation_source = overlay_provider_usage(overlay_citation_match(overlay_generation(source.decode())))
@@ -457,7 +457,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v15").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v16").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

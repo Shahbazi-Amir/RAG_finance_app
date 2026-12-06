@@ -267,6 +267,20 @@ def exact_citation_span(source_text, quote):
     return -1, quote
 
 
+
+def rebind_quote(evidence, selected, quote):
+    """Recover a wrong source number only when one other chunk has the exact span."""
+    matches = [
+        (number, row, start, exact)
+        for number, (row, source_text) in evidence.items()
+        if number != selected
+        for start, exact in (exact_citation_span(source_text, quote),)
+        if start >= 0
+    ]
+    if len(matches) == 1:
+        return matches[0]
+    return selected, evidence[selected][0], -1, quote
+
 def overlay_citation_match(source):
     anchor = "                offset = source_text.find(quote)\n"
     if source.count(anchor) != 1:

@@ -65,26 +65,59 @@ def parse_answer_json(content):
             return json.loads(stripped, strict=False)
 
 
-_ANSWER_ENVELOPE = re.compile(
-    r"<<<ANSWER>>>[ \t]*\r?\n(.*?)\r?\n<<<END_ANSWER>>>[ \t]*\r?\n"
-    r"\s*<<<CITATIONS_JSON>>>[ \t]*\r?\n(.*?)\r?\n<<<END_CITATIONS_JSON>>>",
-    re.S,
+_ANSWER_TAG = re.compile(
+    r"^[ \t]*<<<[ \t]*(ANSWER|END_ANSWER|CITATIONS_JSON|END_CITATIONS_JSON)"
+    r"[ \t]*>>>[ \t]*(?:\r?\n|$)", re.I | re.M,
+)
+_OUTER_FENCE = re.compile(r"```(?:json|markdown|md|text)?[ \t]*\r?\n(.*?)\r?\n```", re.I | re.S)
+_PARTIAL_CITATION_ISSUE = re.compile(
+    r"CLAIM_[0-9]+:(?:CITATION_FIELDS_MISSING_OR_INVALID|SOURCE_OUT_OF_RANGE|"
+    r"TEXT_MISSING|QUOTE_MISSING|QUOTE_NOT_IN_REFERENCED_CHUNK)"
 )
 
 
+def _unfence(text):
+    stripped = text.strip()
+    fence = _OUTER_FENCE.fullmatch(stripped)
+    return fence[1].strip() if fence else stripped
+
+
 def parse_answer_content(content):
-    """Keep Markdown outside JSON; accept the previous envelope during transition."""
+    """Use the citations start as a boundary even when END_ANSWER is omitted."""
     if not isinstance(content, str):
         return parse_answer_json(content)
-    envelope = _ANSWER_ENVELOPE.fullmatch(content.strip())
-    if not envelope:
-        return parse_answer_json(content)
-    markdown, citation_text = (part.strip() for part in envelope.groups())
-    citation_fence = re.fullmatch(r"```(?:json)?\s*(\[.*\])\s*```", citation_text, re.S | re.I)
-    citations = json.loads(citation_fence[1] if citation_fence else citation_text, strict=False)
+    text = _unfence(content)
+    markers = list(_ANSWER_TAG.finditer(text))
+    kinds = [m[1].upper() for m in markers]
+    expected = ["ANSWER", "CITATIONS_JSON"]
+    if "END_ANSWER" in kinds:
+        expected.insert(1, "END_ANSWER")
+    if "END_CITATIONS_JSON" in kinds:
+        expected.append("END_CITATIONS_JSON")
+    if kinds != expected or text[:markers[0].start()].strip():
+        return parse_answer_json(text)
+
+    citations_start = markers[kinds.index("CITATIONS_JSON")]
+    citations_end = markers[-1].start() if kinds[-1] == "END_CITATIONS_JSON" else len(text)
+    if citations_end != len(text) and text[markers[-1].end():].strip():
+        return parse_answer_json(text)
+    if "END_ANSWER" in kinds and text[markers[1].end():citations_start.start()].strip():
+        return parse_answer_json(text)
+    markdown = _unfence(text[markers[0].end():markers[1].start()])
+    citations = json.loads(_unfence(text[citations_start.end():citations_end]), strict=False)
+    if isinstance(citations, dict) and set(citations) == {"citations"}:
+        citations = citations["citations"]
     if markdown == "NO_ANSWER" and citations == []:
         return {"outcome": "NO_ANSWER", "citations": []}
     return {"outcome": "ANSWER", "answer_markdown": markdown, "citations": citations}
+
+
+def retain_cited_sections(issues, resolved):
+    """Only per-citation failures may be recovered, and only with real witnesses."""
+    if resolved and issues and all(_PARTIAL_CITATION_ISSUE.fullmatch(issue) for issue in issues):
+        logger.info("ARVAN_PARTIAL_CITATIONS accepted=%d rejected=%d", len(resolved), len(issues))
+        issues.clear()
+
 
 def require_provider_success(status):
     # Report the status without retaining the response body, headers or URL.
@@ -196,7 +229,14 @@ def overlay_generation(source):
             '        issues.append("OUTPUT_SCHEMA_INVALID")\n'
             '    resolved = []\n'
         ),
+        '                if offset < 0:\n': (
+            '                if offset < 0:\n'
+            '                    number, row, offset, quote = rebind_quote(evidence, number, quote)\n'
+            '                if offset < 0:\n'
+        ),
         '    status = (\n': (
+            '    if outcome == "ANSWER":\n'
+            '        retain_cited_sections(issues, resolved)\n'
             '    if outcome == "ANSWER" and not issues:\n'
             '        markdown = verified_answer_markdown(markdown, resolved)\n'
             '        if markdown is None:\n'
@@ -209,7 +249,7 @@ def overlay_generation(source):
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
-            "    from arvan_gateway import answer_message, parse_answer_content\n"
+            "    from arvan_gateway import answer_message, parse_answer_content, retain_cited_sections\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
             "    message = answer_message(choice[\"message\"], finish_reason=choice.get(\"finish_reason\"))\n"

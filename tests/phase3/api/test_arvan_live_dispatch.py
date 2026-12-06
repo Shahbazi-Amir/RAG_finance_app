@@ -22,7 +22,7 @@ from src.phase3.rag_runtime.answer_presentation import (
     ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, unpack_answer, verified_answer_markdown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache
-from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
+from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match, rebind_quote
 from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit, DispatchClaimDenied
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
 from src.phase3.rag_runtime.staging_preflight import AttemptBinding
@@ -32,7 +32,8 @@ sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
-                               multipart_rewrite_guidance, overlay_generation, parse_answer_content, parse_answer_json)
+                               multipart_rewrite_guidance, overlay_generation, parse_answer_content, parse_answer_json,
+                               retain_cited_sections)
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
@@ -448,10 +449,12 @@ class ArvanGatewayTests(unittest.TestCase):
         envelope = {"outcome": "ANSWER", "answer_markdown": markdown,
                     "citations": [{"source": 1, "quote": quote}]}
 
-        def produce(payload):
+        def produce(payload, evidence=None, issues=()):
             namespace = {
-                "parsed": payload, "issues": [], "evidence": {1: ({"chunk_id": "c1"}, quote)},
-                "exact_citation_span": exact_citation_span, "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS,
+                "parsed": payload, "issues": list(issues),
+                "evidence": evidence or {1: ({"chunk_id": "c1"}, quote)},
+                "exact_citation_span": exact_citation_span, "rebind_quote": rebind_quote,
+                "retain_cited_sections": retain_cited_sections, "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS,
                 "unpack_answer": unpack_answer, "verified_answer_markdown": verified_answer_markdown,
             }
             exec(validation, namespace)
@@ -474,8 +477,14 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(parse_answer_content(json.dumps(envelope)), envelope)
         self.assertEqual(parse_answer_content(delimited("NO_ANSWER", [])),
                          {"outcome": "NO_ANSWER", "citations": []})
+        loose = raw.replace("<<<ANSWER>>>", "  <<< answer >>>  ").replace("<<<END_ANSWER>>>\n", "")
+        loose = loose.replace("<<<CITATIONS_JSON>>>", "<<< CITATIONS_JSON >>>")
+        self.assertEqual(parse_answer_content("```markdown\n" + loose.strip() + "\n```"),
+                         parse_answer_content(raw))
+        self.assertEqual(parse_answer_content(raw.removesuffix("<<<END_CITATIONS_JSON>>>")),
+                         parse_answer_content(raw))
         with self.assertRaises(json.JSONDecodeError):
-            parse_answer_content(raw.removesuffix("<<<END_CITATIONS_JSON>>>"))
+            parse_answer_content(raw.replace("<<<CITATIONS_JSON>>>", ""))
 
         producer = produce(envelope)
         self.assertEqual(producer["issues"], [])
@@ -483,7 +492,7 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(projected["answer_markdown"], markdown.replace("〔1〕", ""))
         self.assertEqual(projected["claims"][0]["quote"], quote)
         with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v15")
+            cache = ResponseCache(Path(folder), 60, "v16")
             self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
             self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
         bad_chart = {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')}
@@ -506,6 +515,30 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(bad_refs["answer_markdown"], quote)
         invalid_quote = {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]}
         self.assertEqual(public_result(produce(invalid_quote))["state"], "REVIEW_REQUIRED")
+
+        purchase = "خرید مالکیت ایجاد می‌کند."
+        comparison = (
+            "### مقایسه\n\n| گزینه | نکته |\n| --- | --- |\n"
+            f"| خرید | {purchase}〔1〕 |\n"
+            f"| اجاره | {quote}〔3〕 |\n"
+            "| حدس | شاهد ناموجود〔2〕 |"
+        )
+        sources = {1: ({"chunk_id": "c1"}, quote), 2: ({"chunk_id": "c2"}, purchase)}
+        request = {"outcome": "ANSWER", "answer_markdown": comparison, "citations": [
+            {"source": 1, "quote": purchase}, {"source": 1, "quote": "شاهد ناموجود"},
+            {"source": 1, "quote": quote},
+        ]}
+        partial = public_result(produce(request, sources))
+        self.assertEqual(partial["state"], "READY")
+        self.assertEqual([claim["chunk_id"] for claim in partial["claims"]], ["c2", "c1"])
+        self.assertIn("| اجاره |", partial["answer_markdown"])
+        self.assertNotIn("شاهد ناموجود", partial["answer_markdown"])
+        ambiguous = {**sources, 3: ({"chunk_id": "c3"}, purchase)}
+        partial = public_result(produce(request, ambiguous))
+        self.assertNotIn("| خرید |", partial["answer_markdown"])
+        self.assertEqual(len(partial["claims"]), 1)
+        rejected = public_result(produce(request, sources, ["RETURNED_MODEL_REVIEW"]))
+        self.assertEqual(rejected["state"], "REVIEW_REQUIRED")
 
     def test_removed_chart_or_unsupported_list_does_not_leave_dangling_colon(self):
         claims = [{"citation": {"quote": "سهم مسکن ۴۰ درصد است."}}]

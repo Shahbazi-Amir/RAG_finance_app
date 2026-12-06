@@ -37,7 +37,9 @@ ANSWER_SYSTEM_PROMPT = r"""
 دارای ادعای جدول، نشانگر ارجاع 〔1〕، 〔2〕 و مانند آن بگذار. این اعداد شمارهٔ
 مدخل citations از ۱ هستند، نه شمارهٔ قطعه. برای هر مدخل حداکثر یک قطعه، با شمارهٔ
 صحیح source از ۱ تا ۱۰، و نقل‌قول پیوسته و عیناً کپی‌شدهٔ همان قطعه بیاور.
-نقل‌قول‌ها را تغییر نده. برای هر پاراگراف یا ردیف مستند یک نشانگر کافی است. حداکثر ۱۰ استناد.
+نقل‌قول‌ها را تغییر نده. برای هر پاراگراف یا ردیف مستند یک نشانگر کافی است. برای مقایسه، نقل‌قول کوتاه و
+دقیق هر گزینه را اول انتخاب کن و فقط همان نکات قابل استناد را وارد جدول کن.
+اگر برای یکی از گزینه‌ها شاهد کافی نیست، آن خانه را خالی بگذار. حداکثر ۱۰ استناد.
 تیترهای کوتاه موضوعی و سطر عنوان و جداکنندهٔ جدول به نشانگر نیاز ندارند.
 جملهٔ اعلام کمبود شاهد می‌تواند خطی با آغاز «در منابع فعلی» و بدون نشانگر باشد.
 
@@ -147,6 +149,7 @@ def verified_answer_markdown(markdown, claims):
     """Project cited prose and optional presentation independently."""
     lines = markdown.strip().splitlines()
     quotes = [" ".join(claim["citation"]["quote"].split()) for claim in claims]
+    valid_refs = {claim.get("claim_id", index) for index, claim in enumerate(claims, 1)}
     output = []
     has_grounded_text = False
     chart_seen = False
@@ -154,7 +157,7 @@ def verified_answer_markdown(markdown, claims):
     def grounded(line):
         refs = {int(x) for x in _MARKER.findall(line)}
         if refs:
-            return all(1 <= i <= len(quotes) for i in refs)
+            return refs <= valid_refs
         plain = re.sub(r"^(?:>\s*|[-*]\s+|\d+\.\s+)", "", line.strip())
         plain = " ".join(plain.replace("**", "").split())
         return bool(plain) and any(plain in quote for quote in quotes)
