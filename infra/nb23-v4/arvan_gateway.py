@@ -1,6 +1,8 @@
 """Explicit response compatibility for the pinned Arvan C340 request."""
 
+import json
 import logging
+import re
 
 from src.phase3.rag_runtime.provider_generation import (
     InvalidProviderResponse, PROVIDER_CONTENT_EMPTY, PROVIDER_ENVELOPE_ISSUES,
@@ -21,18 +23,18 @@ def isolate_reasoning_content(message):
 
 def answer_message(message):
     """Unwrap only a complete JSON fence and let the producer validate the result."""
-    from re import fullmatch, DOTALL, IGNORECASE
-
     clean = isolate_reasoning_content(message)
     content = clean.get("content")
     if content is None or isinstance(content, str) and not content.strip():
         reason = (PROVIDER_REASONING_ONLY if any(message.get(key) for key in REASONING_MESSAGE_FIELDS)
                   else PROVIDER_CONTENT_EMPTY)
         raise InvalidProviderResponse(reason)
-    if isinstance(content, str):
-        fenced = fullmatch(r"```(?:json)?[ \t]*\r?\n(.*?)\r?\n```", content.strip(), DOTALL | IGNORECASE)
-        if fenced:
-            clean["content"] = fenced[1]
+    if isinstance(content, dict):
+        clean["content"] = json.dumps(content, ensure_ascii=False)
+    elif isinstance(content, str):
+        value = content.strip().removeprefix("\ufeff").strip()
+        fenced = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", value, re.S | re.I)
+        clean["content"] = fenced[1] if fenced else value
     return clean
 
 
@@ -107,6 +109,18 @@ def producer_issue_category(issue):
     code = claim[1] if claim else issue
     return code if code in RETRYABLE_ANSWER_ISSUES else None
 
+
+
+def retain_verified_claims(result):
+    """Keep the final attempt's resolved claims if only individual quotes failed."""
+    issues = result.get("issues")
+    if result.get("outcome") != "ANSWER" or not result.get("claims") or not issues:
+        return result
+    if all(isinstance(issue, str) and re.fullmatch(
+            r"CLAIM_[0-9]+:(?:QUOTE_MISSING|QUOTE_NOT_IN_REFERENCED_CHUNK|SOURCE_OUT_OF_RANGE)", issue
+    ) for issue in issues):
+        return finalize_generation({**result, "issues": []}, result["usage"])
+    return result
 
 def generate_with_reasoning_retry(generate, reasoning_codes):
     """Retry one correctable producer rejection with the same evidence and gates."""

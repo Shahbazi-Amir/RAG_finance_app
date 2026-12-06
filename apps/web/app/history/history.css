@@ -143,7 +143,7 @@
 .history-sidebar-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
 .history-sidebar-scroll .history-list{overflow:visible}
 .product-shell .history-sidebar-bottom{flex:none;margin-top:0;padding-top:12px}
-.product-shell .history-message-pane{width:100%;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+.product-shell .history-message-pane{width:100%;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .product-shell .history-messages{width:100%;max-width:56rem;min-height:100%;margin-inline:auto;
   padding:20px clamp(16px,4vw,32px);overflow-anchor:none}
 .product-shell .history-compose{position:static;flex:none;border-top:1px solid #e2e8f0;
@@ -156,7 +156,9 @@
 .history-desktop-toggle,.history-mobile-toggle{flex:none;min-width:36px;min-height:36px;
   border:1px solid #bfdbfe;border-radius:10px;background:#fff;color:#1d4ed8}
 .history-mobile-toggle{display:none}
-.product-shell .history-feedback{width:100%;max-width:56rem;margin-inline:auto;padding-inline:16px}
+.product-shell .history-feedback{flex:none;width:100%;max-width:56rem;margin-inline:auto;padding-inline:16px}
+.history-read-warning{display:flex;align-items:center;flex-wrap:wrap;gap:.45rem;
+  margin:.45rem 0;padding:.4rem .65rem;background:#fff;border:1px solid #dbeafe;border-radius:8px}
 .product-shell .history-feedback :empty{display:none}
 .composer-meta{display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:4px}
 .composer-meta:has(.composer-account:not(.is-sidebar-collapsed)):not(:has(p)){padding-bottom:0}

@@ -20,6 +20,7 @@ const browser = await playwright[engine].launch({
 });
 const context = await browser.newContext({viewport: {width: 1280, height: 800}});
 let availability = 'ready';
+let threadOffline = false;
 let writes = 0;
 let finishSend;
 let acceptedSend = null;
@@ -73,10 +74,15 @@ try {
     } else {
       const id = path.split('/').at(-2);
       assert.ok(ids.includes(id));
+      if(threadOffline&&id===ids[1])return route.fulfill({status:503});
       const doc = fixture('valid_history_messages_page');
       doc.conversation_id = id;
       doc.items = [{...fixture('valid_user_message'), conversation_id: id,
         text: 'پیام ' + titles[ids.indexOf(id)] + ' ABC-123'}];
+      if(id===ids[1]){
+        for(let index=0;index<10;index++)doc.items.push({...doc.items[0],
+          message_id:'msg_scroll_fixture_'+index,text:('متن آزمایشی برای بررسی اسکرول. ').repeat(18)});
+      }
       doc.answers = [];
       doc.staging_live_answers = {[doc.items[0].message_id]:{
         state:id===ids[0]?'REVIEW_REQUIRED':'UNKNOWN',outcome:null,claims:[]
@@ -157,6 +163,26 @@ try {
   assert.equal(await page.locator('.history-error[role=alert]').count(), 0, 'clear the failed History refresh alert after recovery');
   console.log(engine + ' History: outage keeps messages and GET-only recovery clears the warning');
 
+  const warning=page.getByTestId('history-owner-revalidation-required');
+  threadOffline=true;
+  await first.click();
+  await second.click();
+  await warning.waitFor();
+  for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
+    await page.setViewportSize(viewport);
+    const pane=page.locator('.history-message-pane');
+    await pane.evaluate(el=>{el.scrollTop=0;});
+    for(const edge of [0,1]){
+      const box=await warning.boundingBox();
+      const clip=await pane.boundingBox();
+      assert.ok(box.y+box.height<=clip.y+1,'warning and scrolling pane must not overlap');
+      await pane.evaluate((el,end)=>{el.scrollTop=end?el.scrollHeight:0;},edge===0);
+    }
+    assert.ok(await pane.evaluate(el=>el.scrollHeight>el.clientHeight));
+  }
+  threadOffline=false;
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
+  await warning.waitFor({state:'hidden'});
   await page.setViewportSize({width:390,height:844});
   const trigger = page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'});
   await trigger.click();

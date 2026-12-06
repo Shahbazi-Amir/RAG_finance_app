@@ -498,6 +498,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         initialSelection.current=false;
         if(visible.length)setSelected(current=>current==='draft:new'?visible[0].id:current);
       }
+      return true;
     }catch(e){
       if(lost.current||listEpoch.current!==epoch||invalidate(e))return;
       // An invalid owner-bearing page cannot safely coexist with a prior
@@ -613,7 +614,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       while(pendingMessage&&!candidate.items.some(message=>message.id===pendingMessage)&&
             candidate.next&&!seen.has(candidate.next)){
         seen.add(candidate.next);
-        candidate=await messages(id,30,candidate.next);
+        try{
+          candidate=await messages(id,30,candidate.next);
+        }catch(e){
+          if(e instanceof HistoryFailure&&['invalid','unauthorized'].includes(e.reason))throw e;
+          // The visible page loaded. A background search for a pending
+          // message can be retried by polling without a pane-level warning.
+          return;
+        }
         if(lost.current||privacyEpoch.current!==privacyAtStart||
            threadEpochs.current[id]!==epoch||!matchOwner(candidate.owner))return;
         reconcile(candidate);
@@ -791,11 +799,15 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     });
     return ()=>{active=false;};
   },[selected,loadThread,listState]);
+  const refreshHistory=useCallback(async (forceThread=false)=>{
+    if(await loadList()&&(forceThread||threadWarning===selected))
+      await loadThread(selected);
+  },[loadList,loadThread,selected,threadWarning]);
   useEffect(()=>{
     // A read-only identity heartbeat detects a revoked session or account
     // rotation even when no Attempt is pending. It never dispatches C018.
     const refresh=()=>{if(!lost.current&&document.visibilityState==='visible')
-      void loadList();};
+      void refreshHistory();};
     const timer=window.setInterval(refresh,15000);
     window.addEventListener('focus',refresh);
     document.addEventListener('visibilitychange',refresh);
@@ -804,7 +816,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       window.removeEventListener('focus',refresh);
       document.removeEventListener('visibilitychange',refresh);
     };
-  },[loadList]);
+  },[refreshHistory]);
   useEffect(()=>{
     const poll=()=>{
       if(lost.current||listState!=='ready'||document.visibilityState==='hidden')return;
@@ -1022,7 +1034,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           viewId:receipt.id,messageId:receipt.messageId,confirmed:true}}:all;});
       retainCheckpoint(s,{...record,resolved_conversation_id:receipt.id});
       setSelected(old=>old===selected?receipt.id:old);
-      void loadList();void loadThread(receipt.id);
+      setListWarning(false);
+      setThreadWarning(current=>current===receipt.id?null:current);
+      void loadList().then(ready=>{if(ready)void loadThread(receipt.id);});
       void probe(record); // GET only
     }catch(e){
       if(controller.signal.aborted||invalidate(e)||lost.current)return;
@@ -1442,9 +1456,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </p>}
       {error&&<p className="history-error" role="alert">{error}</p>}
       {(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
-        data-testid="history-owner-revalidation-required" className="history-note">
+        data-testid="history-owner-revalidation-required" className="history-note history-read-warning">
         بازخوانی گفت‌وگو موقتاً انجام نشد.{' '}
-        <button type="button" onClick={()=>{void loadList();void loadThread(selected);}}>تلاش مجدد</button>
+        <button type="button" onClick={()=>void refreshHistory(true)}>تلاش مجدد</button>
       </p>}
       </div>
       <div ref={messageLog} className="history-message-pane" onScroll={e=>{

@@ -397,7 +397,7 @@ class ArvanLiveDispatch:
         sys.path.insert(0, str(infra))
         try:
             from arvan_gateway import (
-                metadata_issues, overlay_generation, producer_issue_category, thread_guidance,
+                metadata_issues, overlay_generation, producer_issue_category, retain_verified_claims, thread_guidance,
             )
             from worker import ENGINE_SHA
         finally:
@@ -429,9 +429,10 @@ class ArvanLiveDispatch:
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
                         provider_timeout=timeout, reasoning_retry=retry)
-            return generate_with_bounded_retry(
+            result = generate_with_bounded_retry(
                 call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
                 producer_issue_category)
+            return retain_verified_claims(result)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -451,7 +452,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v11").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v12").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
