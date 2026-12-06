@@ -19,7 +19,7 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, presentation_fields,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, answer_markdown, presentation_fields,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
@@ -445,7 +445,7 @@ class ArvanGatewayTests(unittest.TestCase):
              "heading": f"عنوان {(i - 1) // 2 + 1}"}
             for i, (_, text) in evidence.items()
         ]
-        claims[0]["intro"] = "تعریف کوتاه."
+        claims[0].update(intro="تعریف کوتاه.", layout="concept", missing_topic="موضوع دوم")
         claims[-1]["closing"] = "جمع‌بندی و سه عدد مرتبط را بفرست."
         namespace = {"parsed": {"outcome": "ANSWER", "claims": claims}, "issues": [],
                      "evidence": evidence, "exact_citation_span": exact_citation_span,
@@ -458,7 +458,8 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(projected["claims"][-1]["quote"], evidence[10][1])
         markdown = projected["answer_markdown"]
         self.assertEqual(markdown.count("\n- "), 5)
-        self.assertTrue(markdown.startswith("تعریف کوتاه.\n\n- **عنوان 1**"))
+        self.assertTrue(markdown.startswith(
+            "تعریف کوتاه. در منابع فعلی توضیح مستقیمی دربارهٔ «موضوع دوم» نیامده است.\n\n- **عنوان 1**"))
         self.assertIn("**مستند** 2.", markdown)
         self.assertTrue(markdown.endswith("\n\nجمع‌بندی و سه عدد مرتبط را بفرست."))
         with TemporaryDirectory() as folder:
@@ -473,6 +474,36 @@ class ArvanGatewayTests(unittest.TestCase):
         exec(validation, namespace)
         self.assertIn("CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK", namespace["issues"])
         self.assertEqual(public_result({"issues": namespace["issues"]})["state"], "REVIEW_REQUIRED")
+
+
+    def test_layouts_preserve_grounded_sections_and_report_missing_coverage(self):
+        claims = [
+            {"text": "هزینهٔ آغاز | از منبع اول", "heading": "هزینهٔ آغاز",
+             "intro": "انتخاب به شرایط بستگی دارد.", "missing_topic": "مالیات",
+             "option": "خرید"},
+            {"text": "هزینهٔ ماهانه از منبع دوم", "heading": "هزینهٔ ماهانه",
+             "option": "اجاره", "closing": "مبلغ پس‌انداز و اجاره را بفرستید."},
+        ]
+        for layout, body in (
+            ("concept", "- **هزینهٔ آغاز** —"),
+            ("steps", "1. **هزینهٔ آغاز** —"),
+            ("comparison", "### مقایسه\n\n| معیار | خرید | اجاره |"),
+        ):
+            with self.subTest(layout=layout):
+                claims[0]["layout"] = layout
+                markdown = answer_markdown(claims)
+                self.assertTrue(markdown.startswith(
+                    "انتخاب به شرایط بستگی دارد. در منابع فعلی توضیح مستقیمی دربارهٔ «مالیات» نیامده است.\n\n"
+                    + body))
+                self.assertTrue(markdown.endswith("\n\nمبلغ پس‌انداز و اجاره را بفرستید."))
+                if layout == "steps":
+                    self.assertIn("\n2. **هزینهٔ ماهانه**", markdown)
+                if layout == "comparison":
+                    self.assertIn("| هزینهٔ آغاز | هزینهٔ آغاز \\| از منبع اول | — |", markdown)
+                    self.assertIn("| هزینهٔ ماهانه | — | هزینهٔ ماهانه از منبع دوم |", markdown)
+        fallback = answer_markdown([{"text": "یک نکتهٔ مستند", "layout": []}])
+        self.assertEqual(len(fallback.split("\n\n")), 3)
+        self.assertEqual(answer_markdown([claims[0], claims[0], claims[1]]).count("از منبع اول"), 1)
 
 
 class ArvanScopeRoutingTests(unittest.TestCase):

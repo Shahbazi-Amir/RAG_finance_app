@@ -316,6 +316,7 @@
 .answer-markdown .answer-markdown-paragraph{line-height:inherit;margin-block-end:.9rem}
 .answer-markdown .answer-markdown-paragraph:last-child{margin-block-end:0}
 .answer-markdown :is(ul,ol){padding-inline-start:1.6em}
+.answer-markdown ol{list-style-type:persian}
 .answer-markdown li + li{margin-block-start:.55em}
 .answer-markdown li > strong:first-child{font-weight:700}
 .answer-markdown-table{overflow-x:auto}
