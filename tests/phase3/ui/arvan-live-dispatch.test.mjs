@@ -53,6 +53,20 @@ test('live result is a GET and checks the persisted attempt and trace',async t=>
   await assert.rejects(recoverLiveResult(record,attempt,'c'.repeat(32)),/invalid/);
 });
 
+test('new live answers retain formatted prose and each citation independently',async t=>{
+  const attempt='a'.repeat(32),trace='b'.repeat(32);
+  const record={requested_conversation_id:null,client_message_id:'client',idempotency_key:'key12345'};
+  const claims=Array.from({length:10},(_,i)=>({text:'توضیح',quote:'نقل‌قول',chunk_id:`chunk-${i}`}));
+  const answer_markdown='شروع\n\n- **عنوان** — توضیح\n\nجمع‌بندی';
+  const envelope={kind:'arvan_staging_live_result',contract_version:'staging.arvan_live_result.v1',
+    attempt_id:attempt,attempt_trace_id:trace,state:'READY',outcome:'ANSWER',claims,answer_markdown};
+  const fetch=t.mock.method(globalThis,'fetch',async()=>Response.json(envelope));
+  assert.deepEqual(await recoverLiveResult(record,attempt,trace),
+    {state:'READY',outcome:'ANSWER',claims,answer_markdown});
+  fetch.mock.mockImplementation(async()=>Response.json({...envelope,answer_markdown:{text:'invalid'}}));
+  await assert.rejects(recoverLiveResult(record,attempt,trace),/invalid/);
+});
+
 test('the live result accepts conversational text without grounded claims',async t=>{
   const attempt='a'.repeat(32),trace='b'.repeat(32);
   const record={requested_conversation_id:null,client_message_id:'client',idempotency_key:'key12345'};

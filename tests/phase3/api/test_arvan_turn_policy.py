@@ -475,6 +475,7 @@ def test_generation_classifies_provider_transport_failure(tmp_path, wrapped_reas
 
     service = ArvanLiveDispatch(tmp_path / "unused", Mock(side_effect=URLError(wrapped_reason)))
     service._finish = Mock()
+    service._deadline = Mock(return_value=float("inf"))
     binding = Mock(attempt_id="attempt")
     try:
         service._generate("key", binding, None, {}, (), False)
@@ -545,11 +546,13 @@ def test_generation_error_telemetry_stores_only_error_class_and_status(tmp_path)
 
 def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
     from threading import Event
-    from src.phase3.rag_runtime.arvan_live_dispatch import _parse_scope_route, WARM_TONE_GUIDANCE
+    from src.phase3.rag_runtime.answer_presentation import ANSWER_SYSTEM_PROMPT
+    from src.phase3.rag_runtime.arvan_live_dispatch import _parse_scope_route
 
-    assert "فارسی ساده، صمیمی و محترمانه" in WARM_TONE_GUIDANCE
-    assert "تعریف مستقیم" in WARM_TONE_GUIDANCE and "فرایند فکر" in WARM_TONE_GUIDANCE
-    assert "نقل‌قول‌ها را عیناً بیاور" in WARM_TONE_GUIDANCE and "NO_ANSWER" in WARM_TONE_GUIDANCE
+    prompt = " ".join(ANSWER_SYSTEM_PROMPT.split())
+    assert "فارسی ساده، صمیمی و محترمانه" in prompt
+    assert "تعریف مستقیم" in prompt and "فرایند فکر" in prompt
+    assert "عیناً از بدنهٔ منبع" in prompt and "NO_ANSWER" in prompt
     assert _parse_scope_route('{"route":"OUT_OF_SCOPE"}') == "OUT_OF_SCOPE"
     assert _parse_scope_route('```json\n{"route":"GREETING"}\n```') == "FINANCIAL"
     assert _parse_scope_route('{"route":"GREETING","route":"IDENTITY"}') == "FINANCIAL"

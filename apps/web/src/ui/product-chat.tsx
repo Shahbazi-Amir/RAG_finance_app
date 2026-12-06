@@ -206,7 +206,7 @@ function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetr
     {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
       ?<AnswerMarkdown text={result.reply ?? ''}/>:
       result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">{NO_ANSWER_MESSAGE}</p>:<>
-      <AnswerMarkdown text={result.claims.map(claim=>claim.text.trim()).join('\n')}/>
+      <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')}/>
       {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
     {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"

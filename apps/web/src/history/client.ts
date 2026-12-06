@@ -373,6 +373,7 @@ export type StagingLiveResult=Readonly<{
   state:'PENDING'|'READY'|'UNKNOWN'|'REVIEW_REQUIRED'|'CANCELLED';
   outcome:'ANSWER'|'NO_ANSWER'|'CLARIFICATION'|'CONVERSATIONAL'|null;
   reply?:string;
+  answer_markdown?:string;
   failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR'|'NO_USABLE_RESPONSE';
   claims:ReadonlyArray<Readonly<{text:string;quote:string;chunk_id:string}>>;
 }>;
@@ -399,8 +400,11 @@ function liveResult(value:unknown):StagingLiveResult{
        claims.length===0&&typeof o.reply==='string'&&
        o.reply.trim().length>0&&o.reply.length<=800)return {state,outcome,claims:[],reply:o.reply};
     if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[]};
-    if(outcome!=='ANSWER'||claims.length<1||claims.length>5)return invalid();
-    return {state,outcome,claims:claims.map(claim=>{
+    if(outcome!=='ANSWER'||claims.length<1||claims.length>10)return invalid();
+    const markdown=o.answer_markdown;
+    if(markdown!==undefined&&(typeof markdown!=='string'||!markdown.trim()||
+       [...markdown].length>23000))return invalid();
+    return {state,outcome,...(markdown===undefined?{}:{answer_markdown:markdown}),claims:claims.map(claim=>{
       if(!claim||typeof claim!=='object'||Array.isArray(claim))return invalid();
       const bounded=(key:string,max:number)=>{
         const value=claim[key];

@@ -15,6 +15,9 @@ from tempfile import TemporaryDirectory
 from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 
+from src.phase3.rag_runtime.answer_presentation import (
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, answer_markdown, presentation_fields,
+)
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
 )
@@ -32,36 +35,18 @@ from src.phase3.rag_runtime.result_contract_gate import (
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 from src.phase3.rag_runtime.product_manifesto import (
-    GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY, VOICE,
+    GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY,
 )
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
     "\nاصلاح را از متن قطعه‌های بازیابی‌شده شروع کن. ابتدا یک جملهٔ کوتاه و پیوسته "
     "را عیناً کپی کن و شمارهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
-    "همان نقل‌قول پشتیبانی می‌کند. در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
+    "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. "
+    "در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
     "یا یک گام عملی مستند را توضیح بده و کمبود شاهد برای مثال را روشن بگو. "
     "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
     "نمی‌کنند، NO_ANSWER با فهرست خالی ادعاها برگردان. فقط JSON مطابق قرارداد تولید کن."
-)
-WARM_TONE_GUIDANCE = (
-    VOICE + "واژه‌های رایج را به عبارت‌های اداری "
-    "ترجیح بده و اگر اصطلاح مالی لازم است، آن را کوتاه و بر پایهٔ همان منبع توضیح بده. "
-    "برای پرسش مفهومی، ابتدا تعریف مستقیم را از مرتبط‌ترین شاهد بنویس و "
-    "اگر منابع پشتیبانی می‌کنند، کاربرد یا اجزای اصلی را در ادعاهای جدا توضیح بده. "
-    "یک نکتهٔ حاشیه‌ای را به جای تعریف ننویس. اگر فقط بخشی از پرسش شاهد دارد، "
-    "همان بخش و محدودیت شواهد را روشن کن. "
-    "برای مخاطب بزرگسال با زبان روزمره و جمله‌های کوتاه بنویس. "
-    "در پاسخ چندبخشی از تیتر شماره‌دار Markdown مثل `### 1. تعریف` و بولت‌های کوتاه استفاده کن. "
-    "اگر مقایسه با جدول روشن‌تر است، جدول Markdown با سطر عنوان و جداکننده بساز؛ "
-    "عددها و قیدهای مالی را دقیق نگه دار. هر بخش یا جدول را در یک text نگه دار. "
-    "برای پرسش مسئله‌محور، پس از پاسخ مستند، در پایان آخرین text یک پرسش کوتاه "
-    "برای ۳ تا ۴ عدد کلیدیِ مرتبط که کاربر هنوز نداده است بپرس؛ مقدار یا نتیجه‌ای را حدس نزن. "
-    "این پرسش ادعای جداگانه نیست و نقل‌قول جداگانه نمی‌خواهد. "
-    "تمام ادعاها باید فقط از [CONTEXT] و نقل‌قول همان قطعه پشتیبانی شوند. "
-    "Markdown فقط در text مجاز است؛ ساختار JSON و فیلدهای quote و chunk_id را حفظ کن. "
-    "فرایند فکر، یادداشت داخلی و تحلیل پنهان را در متن ادعا یا نقل‌قول نیاور. "
-    "نقل‌قول‌ها را عیناً بیاور و در نبود شواهد کافی، قاعدهٔ NO_ANSWER را رعایت کن."
 )
 SCOPE_ROUTER_TIMEOUT_SECONDS = 5
 SCOPE_ROUTER_SYSTEM_PROMPT = (
@@ -83,8 +68,9 @@ SCOPE_ROUTER_SYSTEM_PROMPT = (
 MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
 TTL_SECONDS = 900
-QUEUE_WAIT_SECONDS = 180
-WORKER_RESPONSE_TIMEOUT_SECONDS = 240
+LIVE_ATTEMPT_TIMEOUT_SECONDS = 150
+QUEUE_WAIT_SECONDS = 128
+WORKER_RESPONSE_TIMEOUT_SECONDS = 55
 BUSY_RETRY_SECONDS = 5
 
 
@@ -113,9 +99,11 @@ def user_live_result(result):
     if result["state"] == "REVIEW_REQUIRED":
         return public_terminal_result("LIVE_REVIEW_REQUIRED")
     # History may contain projections saved under an older marker policy.
-    if result["outcome"] == "ANSWER" and any(
-        has_reasoning_markup(value)
-        for claim in result["claims"] for value in (claim["text"], claim["quote"])
+    if result["outcome"] == "ANSWER" and (
+        has_reasoning_markup(result.get("answer_markdown")) or any(
+            has_reasoning_markup(value)
+            for claim in result["claims"] for value in (claim["text"], claim["quote"])
+        )
     ):
         return public_terminal_result("LIVE_EXECUTION_ERROR")
     return result
@@ -367,6 +355,7 @@ class ArvanLiveDispatch:
         self.scope_router = scope_router
         self.telemetry = None
         self.attempt_ids = {}
+        self.attempt_deadlines = {}
         self.cache = None
         self.quota = None
         self.slots = BoundedSemaphore(4)
@@ -407,19 +396,17 @@ class ArvanLiveDispatch:
         infra = Path(__file__).resolve().parents[3] / "infra/nb23-v4"
         sys.path.insert(0, str(infra))
         try:
-            from arvan_gateway import (advisory_style,
-                                       metadata_issues, overlay_generation, producer_issue_category, thread_guidance)
+            from arvan_gateway import (
+                metadata_issues, overlay_generation, producer_issue_category, thread_guidance,
+            )
             from worker import ENGINE_SHA
         finally:
             sys.path.remove(str(infra))
         source = engine_file.read_bytes()
         if hashlib.sha256(source).hexdigest() != ENGINE_SHA:
             raise DispatchClaimDenied()
-        def citation_advisory(*, reasoning_retry=False):
-            instructions = advisory_style(reasoning_retry=reasoning_retry) + WARM_TONE_GUIDANCE
-            if reasoning_retry:
-                instructions += CITATION_REPAIR_GUIDANCE
-            return instructions
+        def answer_system_prompt(*, reasoning_retry=False):
+            return ANSWER_SYSTEM_PROMPT + (CITATION_REPAIR_GUIDANCE if reasoning_retry else "")
 
         def answer_metadata_issues(doc, message, usage, profile):
             return [issue for issue in metadata_issues(doc, message, usage, profile)
@@ -427,7 +414,8 @@ class ArvanLiveDispatch:
 
         namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": answer_metadata_issues,
                      "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
-                     "thread_guidance": thread_guidance, "advisory_style": citation_advisory,
+                     "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
+                     "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "presentation_fields": presentation_fields,
                      "exact_citation_span": exact_citation_span,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
                      "provider_usage_issue": provider_usage_issue}
@@ -440,7 +428,7 @@ class ArvanLiveDispatch:
                     return namespace["generate"](
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
-                        provider_timeout=min(timeout, 45) if retry else timeout, reasoning_retry=retry)
+                        provider_timeout=timeout, reasoning_retry=retry)
             return generate_with_bounded_retry(
                 call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
                 producer_issue_category)
@@ -463,7 +451,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v9").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v10").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -521,10 +509,38 @@ class ArvanLiveDispatch:
         with self.lock:
             return key in self.cancelled
 
+    def _deadline(self, key):
+        with self.lock:
+            entry = self.attempt_deadlines.get(key)
+            if entry is None or entry[0] <= monotonic():
+                raise TimeoutError()
+            return entry[0]
+
+    def _before_save(self, key):
+        # Claim publication before writing, so a timed-out attempt cannot save
+        # a late answer over the terminal status. SQLite has its own busy timeout.
+        with self.lock:
+            entry = self.attempt_deadlines.get(key)
+            if entry is None or entry[0] <= monotonic():
+                return False
+            self.attempt_deadlines.pop(key)
+            entry[1].cancel()
+            return True
+
     def _submit(self, executor, target, key, binding, *args):
+        try:
+            self._deadline(key)
+        except TimeoutError:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
+            return
         queued = monotonic()
 
         def run():
+            try:
+                self._deadline(key)
+            except TimeoutError:
+                self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
+                return
             elapsed = monotonic() - queued
             self._observe("timing", binding.attempt_id, "queue_ms", elapsed)
             if self._is_cancelled(key):
@@ -555,14 +571,20 @@ class ArvanLiveDispatch:
                 or binding.attempt_trace_id != permit.binding.trace_id):
             raise DispatchClaimDenied()
         key = binding.digest()
+        watchdog = Timer(LIVE_ATTEMPT_TIMEOUT_SECONDS, self._finish,
+                         (key, self._result("UNKNOWN")),
+                         {"reason": "LIVE_TIMEOUT", "deadline_expired": True})
+        watchdog.daemon = True
         with self.lock:
             if self.closed or key in self.results:
                 raise DispatchClaimDenied()
             self.results[key] = (None, self._result("PENDING"))
             self.attempt_ids[key] = (binding.attempt_id, binding.owner_user_id)
+            self.attempt_deadlines[key] = (monotonic() + LIVE_ATTEMPT_TIMEOUT_SECONDS, watchdog)
             if on_complete is not None:
                 self.completions[key] = on_complete
         self._observe("start", binding.attempt_id)
+        watchdog.start()
         try:
             contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
             reply = conversational_reply(question)
@@ -571,6 +593,8 @@ class ArvanLiveDispatch:
                           {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [], "reply": reply})
                 try:
                     if self.store is not None:
+                        if not self._before_save(key):
+                            return
                         with self._measure(binding, "save_ms"):
                             self.store.save(binding, message_id, result, {
                                 "cache_hit": False, "contextualized": False})
@@ -630,6 +654,8 @@ class ArvanLiveDispatch:
                 "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
             }))
             if cached is not None:
+                if not self._before_save(key):
+                    return
                 try:
                     with self._measure(binding, "save_ms"):
                         self.store.save(binding, message_id, result, {
@@ -663,6 +689,8 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
         if route == "OUT_OF_SCOPE":
+            if not self._before_save(key):
+                return
             result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [],
                       "reply": OUT_OF_SCOPE_REPLY}
             try:
@@ -683,8 +711,11 @@ class ArvanLiveDispatch:
         attempt_id = binding.attempt_id
         try:
             with self._measure(binding, "retrieval_ms"):
-                reply = self._exchange(
-                    {"attempt_id": attempt_id, "question": question}, WORKER_RESPONSE_TIMEOUT_SECONDS)
+                remaining = self._deadline(key) - monotonic()
+                if remaining <= 0:
+                    raise TimeoutError()
+                reply = self._exchange({"attempt_id": attempt_id, "question": question},
+                                       min(remaining, WORKER_RESPONSE_TIMEOUT_SECONDS))
             if (reply["attempt_id"] != attempt_id
                     or reply["source"]["question"] != question.strip()):
                 raise DispatchClaimDenied()
@@ -719,7 +750,8 @@ class ArvanLiveDispatch:
         review_reason = None
         try:
             with (self._measure(binding, "generation_ms"),
-                  provider_request_context(binding.attempt_request_id, binding.attempt_trace_id)):
+                  provider_request_context(binding.attempt_request_id, binding.attempt_trace_id,
+                                           deadline=self._deadline(key))):
                 producer = (self.generate(source, binding.attempt_id, turns) if turns
                             else self.generate(source, binding.attempt_id))
             if self._is_cancelled(key):
@@ -727,6 +759,8 @@ class ArvanLiveDispatch:
                 return
             result, review_reason = self._project(binding, producer)
             if self.store and result["state"] == "READY":
+                if not self._before_save(key):
+                    return
                 with self._measure(binding, "save_ms"):
                     self.store.save(binding, message_id, result, {
                         **producer, "cache_hit": False, "contextualized": bool(turns),
@@ -779,10 +813,16 @@ class ArvanLiveDispatch:
             self._schedule_expiry(now)
 
     def _finish(self, key, result, *, reason="LIVE_EXECUTION_ERROR", release=True,
-                review_reason=None, error_kind=None, provider_http_status=None):
+                review_reason=None, error_kind=None, provider_http_status=None,
+                deadline_expired=False):
         if result["state"] == "UNKNOWN":
             result = public_terminal_result(reason)
         with self.lock:
+            if key not in self.attempt_ids or (deadline_expired and key not in self.attempt_deadlines):
+                return
+            entry = self.attempt_deadlines.pop(key, None)
+            if entry:
+                entry[1].cancel()
             completion = self.completions.pop(key, None)
             if key in self.cancelled:
                 self.cancelled.remove(key)
@@ -841,6 +881,9 @@ class ArvanLiveDispatch:
         with self.lock:
             self.closed = True
             self.results.clear()
+            for _, watchdog in self.attempt_deadlines.values():
+                watchdog.cancel()
+            self.attempt_deadlines.clear()
             if self.expiry is not None:
                 self.expiry.cancel()
         self.generation.shutdown(wait=False, cancel_futures=True)
@@ -871,7 +914,7 @@ def public_result(result):
         raise DispatchClaimDenied()
     if outcome == "NO_ANSWER" and not claims:
         return {"state": "READY", "outcome": outcome, "claims": []}
-    if outcome != "ANSWER" or not 1 <= len(claims) <= 5:
+    if outcome != "ANSWER" or not 1 <= len(claims) <= MAX_ANSWER_CLAIMS:
         raise DispatchClaimDenied()
     safe = []
     for claim in claims:
@@ -888,4 +931,10 @@ def public_result(result):
         if not isinstance(chunk, str) or not chunk.strip() or len(chunk) > 256:
             raise DispatchClaimDenied()
         safe.append({"text": text, "quote": quote, "chunk_id": chunk})
-    return {"state": "READY", "outcome": outcome, "claims": safe}
+    projected = {"state": "READY", "outcome": outcome, "claims": safe}
+    if all(claim.get("structured_answer") is True for claim in claims):
+        projected["answer_markdown"] = answer_markdown([
+            {**presentation_fields(claim), "text": checked["text"]}
+            for claim, checked in zip(claims, safe)
+        ])
+    return projected

@@ -11,6 +11,7 @@ import time
 import unicodedata
 from zoneinfo import ZoneInfo
 
+from src.phase3.rag_runtime.answer_presentation import MAX_ANSWER_CLAIMS, presentation_fields
 from src.phase3.rag_runtime.dispatch_claim_bridge import DispatchClaimDenied
 
 _TEHRAN = ZoneInfo("Asia/Tehran")
@@ -122,7 +123,7 @@ class ResponseCache:
         if contextual or producer.get("outcome") != "ANSWER" or producer.get("issues") != []:
             return
         claims = producer.get("claims")
-        if not isinstance(claims, list) or not 1 <= len(claims) <= 5:
+        if not isinstance(claims, list) or not 1 <= len(claims) <= MAX_ANSWER_CLAIMS:
             return
         safe_claims = []
         for claim in claims:
@@ -132,9 +133,12 @@ class ResponseCache:
                 for value in (claim.get("text"), citation.get("quote"), citation.get("chunk_id"))
             ):
                 return
-            safe_claims.append({"text": claim["text"], "citation": {
+            checked = {"text": claim["text"], "citation": {
                 "quote": citation["quote"], "chunk_id": citation["chunk_id"],
-            }})
+            }}
+            if claim.get("structured_answer") is True:
+                checked.update(presentation_fields(claim), structured_answer=True)
+            safe_claims.append(checked)
         payload = {k: producer[k] for k in ("outcome", "issues", "model", "usage",
                    "semantic_support", "locator_openability") if k in producer}
         payload["claims"] = safe_claims

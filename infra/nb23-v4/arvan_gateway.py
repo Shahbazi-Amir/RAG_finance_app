@@ -135,7 +135,15 @@ def overlay_generation(source):
         'wrapper[1] + question + wrapper[3] + context + wrapper[5]':
             'wrapper[1] + question + wrapper[3] + context + (thread_guidance(turns) if turns else "") + wrapper[5]',
         'system["content"] + "\\n\\n" + rule':
-            'system["content"] + "\\n\\n" + rule + advisory_style(reasoning_retry=reasoning_retry)',
+            'answer_system_prompt(reasoning_retry=reasoning_retry)',
+        '1 <= len(claims) <= 5': '1 <= len(claims) <= MAX_ANSWER_CLAIMS',
+        'set(claim) != {"text", "source", "quote"}':
+            'not {"text", "source", "quote"} <= claim.keys()',
+        '                    "text": text,\n': (
+            '                    "text": text,\n'
+            '                    **presentation_fields(claim),\n'
+            '                    "structured_answer": True,\n'
+        ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
             "    from arvan_gateway import answer_message\n"
@@ -227,7 +235,7 @@ def contextualizer(diagnostic_root, settings):
         req = request.Request(endpoint, data=json.dumps({**profile, "messages": messages}).encode(),
                               headers={"Authorization": "apikey " + secret,
                                        "Content-Type": "application/json"}, method="POST")
-        with opener.open(req, timeout=180) as response:
+        with opener.open(req, timeout=20) as response:
             raw = response.read(65537)
         if len(raw) > 65536:
             raise ValueError("REWRITE_SIZE")

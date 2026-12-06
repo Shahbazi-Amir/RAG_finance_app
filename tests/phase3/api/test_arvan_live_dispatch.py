@@ -5,10 +5,11 @@ import inspect
 import json
 from pathlib import Path
 import sys
+from textwrap import dedent
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call as call_args, patch
 from urllib.error import HTTPError
 from uuid import uuid4
 
@@ -17,6 +18,10 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     PROVIDER_RESPONSE_ISSUES, _parse_scope_route,
     is_follow_up, public_result, user_live_result,
 )
+from src.phase3.rag_runtime.answer_presentation import (
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, presentation_fields,
+)
+from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match
 from src.phase3.rag_runtime.dispatch_claim_bridge import CommittedDispatchPermit, DispatchClaimDenied
 from src.phase3.rag_runtime.staging_invited_result_fixture import InvitedBinding
@@ -133,7 +138,7 @@ class ProviderGenerationTests(unittest.TestCase):
             result = generate_with_bounded_retry(call, (), lambda _: None,
                                                  clock=lambda: 0, pause=pause)
         self.assertEqual(result, answer)
-        self.assertEqual(call.call_count, 2)
+        self.assertEqual(call.call_args_list, [call_args(65, False), call_args(30, False)])
         pause.assert_called_once_with(0.5)
         self.assertNotIn("private provider detail", "\n".join(logs.output))
         retry, = [json.loads(record.getMessage().split(" ", 1)[1])
@@ -148,7 +153,7 @@ class ProviderGenerationTests(unittest.TestCase):
                 "src.phase3.rag_runtime.provider_generation") as logs:
             with self.assertRaises(HTTPError):
                 generate_with_bounded_retry(call, (), lambda _: None,
-                                            clock=Mock(side_effect=[0, 0, 230]), pause=pause)
+                                            clock=Mock(side_effect=[0, 0, 90]), pause=pause)
         self.assertEqual(call.call_count, 1)
         self.assertNotIn("ARVAN_PROVIDER_RETRY", "\n".join(logs.output))
 
@@ -172,6 +177,7 @@ class ProviderGenerationTests(unittest.TestCase):
         event = json.loads(message.split(" ", 1)[1])
         self.assertEqual(event["reason"], "CONTRACT_REPAIR")
         self.assertEqual(event["issue_codes"], ["QUOTE_NOT_IN_REFERENCED_CHUNK"])
+        self.assertEqual(call.call_args_list, [call_args(65, False), call_args(30, True)])
 
 
 class PersianQuoteTests(unittest.TestCase):
@@ -422,6 +428,53 @@ class ArvanGatewayTests(unittest.TestCase):
             overlay_generation(source.decode().replace("RETURNED_MODEL_REVIEW", "CHANGED"))
 
 
+    def test_pinned_quote_gate_preserves_structured_answer_and_cache(self):
+        file = ROOT / "artifacts/nb23-v4-bundle/engine.py"
+        if not file.is_file():
+            self.skipTest("local pinned upstream artifact absent")
+        source = file.read_bytes()
+        self.assertEqual(hashlib.sha256(source).hexdigest(), ENGINE_SHA)
+        code = overlay_citation_match(overlay_generation(source.decode()))
+        self.assertIn('"content": answer_system_prompt(reasoning_retry=reasoning_retry)', code)
+        self.assertNotIn('"content": system["content"]', code)
+        self.assertIn("همهٔ قطعه‌های بازیابی‌شده", ANSWER_SYSTEM_PROMPT)
+        validation = dedent(code[code.index("    resolved = []"):code.index("    status = (")])
+        evidence = {i: ({"chunk_id": f"c{i}"}, f"متن شاهد شمارهٔ {i}.") for i in range(1, 11)}
+        claims = [
+            {"text": f"توضیح **مستند** {i}.", "source": i, "quote": text,
+             "heading": f"عنوان {(i - 1) // 2 + 1}"}
+            for i, (_, text) in evidence.items()
+        ]
+        claims[0]["intro"] = "تعریف کوتاه."
+        claims[-1]["closing"] = "جمع‌بندی و سه عدد مرتبط را بفرست."
+        namespace = {"parsed": {"outcome": "ANSWER", "claims": claims}, "issues": [],
+                     "evidence": evidence, "exact_citation_span": exact_citation_span,
+                     "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "presentation_fields": presentation_fields}
+        exec(validation, namespace)
+        producer = {**{k: namespace[k] for k in ("outcome", "issues")},
+                    "claims": namespace["resolved"]}
+        projected = public_result(producer)
+        self.assertEqual(len(projected["claims"]), 10)
+        self.assertEqual(projected["claims"][-1]["quote"], evidence[10][1])
+        markdown = projected["answer_markdown"]
+        self.assertEqual(markdown.count("\n- "), 5)
+        self.assertTrue(markdown.startswith("تعریف کوتاه.\n\n- **عنوان 1**"))
+        self.assertIn("**مستند** 2.", markdown)
+        self.assertTrue(markdown.endswith("\n\nجمع‌بندی و سه عدد مرتبط را بفرست."))
+        with TemporaryDirectory() as folder:
+            previous = ResponseCache(Path(folder), 60, "previous")
+            self.assertTrue(previous.save("سواد مالی چیه؟", producer, contextual=False))
+            cache = ResponseCache(Path(folder), 60, "current")
+            self.assertIsNone(cache.read("سواد مالی چیه؟", contextual=False))
+            self.assertTrue(cache.save("سواد مالی چیه؟", producer, contextual=False))
+            self.assertEqual(public_result(cache.read("سواد مالی چیه", contextual=False)), projected)
+
+        claims[0]["quote"] = evidence[2][1]
+        exec(validation, namespace)
+        self.assertIn("CLAIM_1:QUOTE_NOT_IN_REFERENCED_CHUNK", namespace["issues"])
+        self.assertEqual(public_result({"issues": namespace["issues"]})["state"], "REVIEW_REQUIRED")
+
+
 class ArvanScopeRoutingTests(unittest.TestCase):
     def assert_dispatch_route(self, question, router, *, expected, uses_router=False):
         binding = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
@@ -569,7 +622,7 @@ class ArvanQueueTests(unittest.TestCase):
             (b'{"choices":[]}', 2, "LIVE_REVIEW_REQUIRED", no_response),
             (invalid, 2, "LIVE_REVIEW_REQUIRED", no_response),
             (TimeoutError(), 1, "LIVE_TIMEOUT", timeout),
-            (HTTPError("", 503, "", None, None), 3, "LIVE_PROVIDER_ERROR", unavailable),
+            (HTTPError("", 503, "", None, None), 2, "LIVE_PROVIDER_ERROR", unavailable),
         ):
             with self.subTest(value=value), TemporaryDirectory() as folder:
                 calls = []
@@ -627,7 +680,7 @@ class ArvanQueueTests(unittest.TestCase):
         ]
 
         def retrieve(req, timeout):
-            self.assertEqual(timeout, 240)
+            self.assertEqual(timeout, 55)
             self.assertTrue(release.wait(5))
             reached.append(req["attempt_id"])
             return {"attempt_id": req["attempt_id"], "source": {"question": req["question"]}}
@@ -652,6 +705,49 @@ class ArvanQueueTests(unittest.TestCase):
         finally:
             release.set()
             service.close()
+
+    def test_attempt_deadline_returns_once_and_discards_late_generated_answer(self):
+        entered, release, completed = Event(), Event(), Event()
+        completions = []
+        binding = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
+                                 "client", "key12345", "a" * 32, "b" * 32, "c" * 32)
+        permit = CommittedDispatchPermit("owner", AttemptBinding(
+            binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+
+        def generate(*_):
+            entered.set()
+            release.wait(5)
+            return {"outcome": "ANSWER", "issues": [], "claims": [
+                {"text": "پاسخ دیرهنگام", "citation": {"chunk_id": "c1", "quote": "شاهد"}},
+            ]}
+
+        def complete(result, reason):
+            completions.append((result, reason))
+            completed.set()
+
+        with TemporaryDirectory() as folder:
+            store = LiveAnswerStore(Path(folder))
+            service = ArvanLiveDispatch(Path("/unused"), generate, store)
+            try:
+                self.assertTrue(service.reserve_slot("owner"))
+                with patch("src.phase3.rag_runtime.arvan_live_dispatch.LIVE_ATTEMPT_TIMEOUT_SECONDS", 0.3), \
+                     patch.object(service, "_exchange", side_effect=lambda req, _: {
+                         "attempt_id": req["attempt_id"], "source": {"question": req["question"]},
+                     }):
+                    service.enqueue(permit, binding, "پرسش مالی", "message", on_complete=complete)
+                    self.assertTrue(entered.wait(2))
+                    self.assertTrue(completed.wait(2))
+                    release.set()
+                    service.generation.shutdown()
+                result = service.read(binding, "message")
+                self.assertEqual(result["failure"], "TIMEOUT")
+                self.assertEqual(completions, [(result, "LIVE_TIMEOUT")])
+                self.assertEqual(store.read("owner", "conversation", ("message",)), {})
+                self.assertTrue(service.reserve_slot("owner"))
+                service.release_slot("owner")
+            finally:
+                release.set()
+                service.close()
 
     def test_queue_and_ingress_allow_measured_four_user_wait(self):
         from src.phase3.rag_runtime.arvan_live_dispatch import QUEUE_WAIT_SECONDS

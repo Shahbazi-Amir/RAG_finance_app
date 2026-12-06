@@ -8,6 +8,9 @@ from time import monotonic, sleep
 from urllib.error import HTTPError
 
 COMPLETION_TOKEN_LIMIT = 4096
+GENERATION_BUDGET_SECONDS = 95
+FIRST_CALL_TIMEOUT_SECONDS = 65
+RETRY_TIMEOUT_SECONDS = 30
 ARVAN_ANSWER_MODEL = "Gemini-2.5-Flash-lite"
 _REQUEST_CONTEXT = ContextVar("provider_request_context", default=None)
 _LOG = logging.getLogger(__name__)
@@ -55,8 +58,8 @@ def without_reasoning_fields(message):
 
 
 @contextmanager
-def provider_request_context(request_id, trace_id):
-    token = _REQUEST_CONTEXT.set((request_id, trace_id, monotonic()))
+def provider_request_context(request_id, trace_id, *, deadline=None):
+    token = _REQUEST_CONTEXT.set((request_id, trace_id, monotonic(), deadline))
     try:
         yield
     finally:
@@ -137,15 +140,19 @@ def overlay_provider_usage(source):
 
 def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
                                 clock=monotonic, pause=sleep):
-    """Allow two transient retries and at most one contract retry in three calls."""
-    deadline = clock() + 240
+    """Share one retry between a transient transport error and a repair."""
+    deadline = clock() + GENERATION_BUDGET_SECONDS
+    context = _REQUEST_CONTEXT.get()
+    if context and context[3] is not None:
+        deadline = min(deadline, context[3])
     repair = False
-    for attempt in range(3):
+    for attempt in range(2):
         remaining = deadline - clock()
         if remaining <= 0:
             raise TimeoutError()
         try:
-            result = call(min(180, remaining), repair)
+            result = call(min(RETRY_TIMEOUT_SECONDS if attempt else FIRST_CALL_TIMEOUT_SECONDS,
+                              remaining), repair)
         except InvalidProviderResponse as exc:
             issue = str(exc)
             result = {"outcome": None, "claims": [],
@@ -154,8 +161,8 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             status = exc.code
             if type(status) is int and 100 <= status <= 599:
                 _log_provider_event(provider_http_status=status)
-            delay = 0.5 * 2**attempt
-            if (exc.code not in TEMPORARY_PROVIDER_STATUSES or attempt == 2
+            delay = 0.5
+            if (exc.code not in TEMPORARY_PROVIDER_STATUSES or attempt == 1
                     or deadline - clock() < delay + 15):
                 raise
             _log_provider_event(event="ARVAN_PROVIDER_RETRY", attempt=attempt + 1,
@@ -163,7 +170,7 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             pause(delay)
             continue
         issues = result.get("issues")
-        if (attempt == 2 or repair or deadline - clock() < 15
+        if (attempt == 1 or deadline - clock() < 15
                 or not isinstance(issues, list) or not issues):
             return result
         reasons = []

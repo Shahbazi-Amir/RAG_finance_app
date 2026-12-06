@@ -23,7 +23,7 @@ export function AnswerMarkdown({text}: {text: string}) {
 
   function flushParagraph() {
     if (!paragraph.length) return;
-    blocks.push(<p key={blocks.length} className="history-message-text">{inline(paragraph.join('\n'))}</p>);
+    blocks.push(<p key={blocks.length} className="history-message-text answer-markdown-paragraph">{inline(paragraph.join('\n'))}</p>);
     paragraph = [];
   }
 
