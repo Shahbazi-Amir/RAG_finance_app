@@ -233,7 +233,7 @@ try {
     'گزینه | معیار','--- | --- |','خرید | مبلغ اولیه','| اجاره | مبلغ ماهانه |','',
     '1. **گام اول**','2. **گام دوم**','',
     '> **نکتهٔ کلیدی:** متن نکته','',
-    '```chart','{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}','```','',
+    '```chart','{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40},{"label":"پس‌انداز","value":30},{"label":"سرمایه‌گذاری","value":20},{"label":"هدیه","value":10}]}','```','',
     '```chart','{"title":"RAW_INVALID_CHART_JSON","unit":"%","items":[{"label":"مسکن","value":-1}]}','```','',
     'عدد ماهانه را می‌گویید؟',
   ].join('\n');
@@ -250,7 +250,8 @@ try {
   assert.deepEqual(await rich.locator('ol li').allTextContents(),['گام اول','گام دوم']);
   assert.match(await rich.locator('blockquote').textContent(),/نکتهٔ کلیدی/);
   assert.equal(await rich.locator('figcaption').textContent(),'سهم مسکن');
-  assert.match(await rich.locator('.answer-chart-value').textContent(),/۴۰/);
+  const values=await rich.locator('.answer-chart-value').allTextContents();
+  assert.deepEqual(values.map(value=>value.match(/[۰-۹]+/u)?.[0]),['۴۰','۳۰','۲۰','۱۰']);
   assert.equal(await rich.getByText(/RAW_INVALID_CHART_JSON/).count(),0);
   assert.equal(await rich.locator('p').last().textContent(),'عدد ماهانه را می‌گویید؟');
   for(const viewport of [{width:1280,height:800},{width:390,height:844}]){
@@ -259,7 +260,9 @@ try {
       const table=el.querySelector('.answer-markdown-table').getBoundingClientRect();
       const quote=el.querySelector('.answer-markdown-note').getBoundingClientRect();
       const chart=el.querySelector('.answer-markdown-chart').getBoundingClientRect();
-      return table.bottom<=quote.top&&quote.bottom<=chart.top&&
+      const column=[...el.querySelectorAll('th:first-child,td:first-child')].map(cell=>getComputedStyle(cell));
+      return column.every(style=>style.minWidth==='96px'&&style.whiteSpace==='nowrap'&&style.wordBreak==='normal')&&
+        table.bottom<=quote.top&&quote.bottom<=chart.top&&
         document.documentElement.scrollWidth<=innerWidth+2;
     }));
   }

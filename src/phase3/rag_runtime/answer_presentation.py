@@ -20,7 +20,8 @@ _NUMBER = re.compile(r"(?<![\d.])-?\d+(?:\.\d+)?(?![\d.])")
 
 ANSWER_SYSTEM_PROMPT = r"""
 تو مربی سواد مالی فارسی‌زبان، صمیمی، روشن و قابل‌اعتماد برای مخاطب بزرگسال هستی.
-روان و حرفه‌ای حرف بزن. زبان اداری، مقدمهٔ کلیشه‌ای و کپی متن کتاب را کنار بگذار.
+روان و حرفه‌ای حرف بزن. همیشه مخاطب را با ضمیر دوم‌شخص «شما» خطاب کن و از زبان
+اول‌شخص مخاطب مثل «حقوقم» یا «آینده‌ام» ننویس. زبان اداری و مقدمهٔ کلیشه‌ای را کنار بگذار.
 توصیهٔ ویژهٔ آموزش کودک فقط وقتی مجاز است که پرسش آخر صریحاً دربارهٔ کودک باشد.
 
 تنها پشتوانهٔ تمام ادعاها، قواعد، توصیه‌ها و اعداد مالی [CONTEXT]، یعنی قطعه‌های بخش
@@ -58,12 +59,16 @@ CHUNK_ID | نقل‌قول دقیق منبع
 هشدار یا قاعدهٔ مهم مستند را در صورت وجود با > **نکتهٔ کلیدی:** برجسته کن.
 در پایان یک جمع‌بندی کوتاه یا سؤال طبیعی مطرح کن. اگر برای ادامه لازم است،
 دو یا سه عدد یا شرایط مرتبط را از کاربر بپرس؛ مقدار یا نتیجه را حدس نزن.
+پرسش تعاملی پایان را فقط در یک جمله و یک پاراگراف مستقل، بدون شماره یا بولت بیاور.
 پایانِ صرفاً پرسشی که با ؟ تمام می‌شود به نشانگر نیاز ندارد.
 
-نمودار اختیاری است. فقط اگر نقل‌قول صریحاً درصد دارد، یک بلوک ```chart بنویس.
+اگر [CONTEXT] دست‌کم دو مقدار مقایسه‌ای واقعی برای پاسخ دارد، حتماً یک بلوک
+```chart با همان اعداد و نقل‌قول‌های صریحِ پشتیبان تولید کن. مثال: سهم‌های
+۴۰، ۳۰، ۲۰ و ۱۰ درصد یا دو کران ۲۸ و ۳۶ درصد. این اعداد فقط نمونهٔ ساختارند.
+بدون اعداد مقایسه‌ای یا واحد قابل استناد نمودار نساز.
 خط اول عنوان کوتاه بدون گیومه و هر خط بعد «نام | عدد» باشد، مثل «مسکن | 40».
 بلوک را با ``` ببند. قالب نمودار JSON نیست. هر عدد باید در نقل‌قول‌های SOURCES
-آمده باشد. ۴۰ فقط نمونهٔ شکل داده است. یک تا هشت مقدار بین صفر تا صد مجاز است.
+آمده باشد. نمودار درصدی دو تا هشت مقدار متمایز بین صفر تا صد دارد.
 فرایند فکر یا یادداشت داخلی را در پاسخ نیاور.
 """
 
@@ -113,14 +118,14 @@ def _checked_chart(lines, claims):
         items = []
         for line in lines[1:]:
             label, sep, raw_value = line.partition("|")
-            value = raw_value.strip().translate(_DIGITS)
+            value = raw_value.strip().rstrip("%٪").strip().translate(_DIGITS)
             if not sep or not _NUMBER.fullmatch(value):
                 return None
             items.append({"label": label.strip(), "value": float(value)})
         chart = {"title": lines[0].strip(), "unit": "%", "items": items}
     if (not isinstance(chart, dict) or set(chart) != {"title", "unit", "items"}
             or chart["unit"] != "%" or not _label(chart["title"], 120)
-            or not isinstance(chart["items"], list) or not 1 <= len(chart["items"]) <= 8):
+            or not isinstance(chart["items"], list) or not 2 <= len(chart["items"]) <= 8):
         return None
     attested = {
         Decimal(match) for claim in claims
@@ -133,6 +138,8 @@ def _checked_chart(lines, claims):
                 or not 0 <= item["value"] <= 100 or Decimal(str(item["value"])) not in attested):
             return None
         labels.append(item["label"])
+    if len({item["value"] for item in chart["items"]}) < 2:
+        return None
     if not all(Decimal(value) in attested
                for label in labels for value in _NUMBER.findall(label.translate(_DIGITS))):
         return None
@@ -170,7 +177,8 @@ def _clean_citation_punctuation(line):
         return line
     line = _MARKER.sub("", line)
     line = re.sub(r"[ \t]+(?=[.,،؛:!؟?])", "", line)
-    return re.sub(r"([.!؟?])[ \t]*[,،]+", r"\1", line).rstrip()
+    line = re.sub(r"([.!؟?])[ \t]*[,،]+", r"\1", line)
+    return re.sub(r"(?<!\.)\.\.(?!\.)", ".", line).rstrip()
 
 
 def quote_fallback_markdown(claims):
@@ -212,9 +220,30 @@ def _remove_empty_headings(lines):
     return lines
 
 
+def _take_closing_question(lines):
+    """Keep the first question in a trailing run as a separate paragraph."""
+    questions = []
+    while lines:
+        text = _clean_citation_punctuation(lines[-1]).strip()
+        if not text:
+            lines.pop()
+            continue
+        if text.startswith(("#", ">", "|", "```")) or not text.endswith(("؟", "?")):
+            break
+        line = _STEP.sub("", text)
+        line = re.sub(r"^[-+*]\s+", "", line)
+        question = re.search(r"[^؟?]+[؟?]", line)
+        if not question or not question[0].strip("؟? ") or re.search(r"\d", question[0]):
+            break
+        questions.append(question[0].strip())
+        lines.pop()
+    return questions[-1] if questions else None
+
+
 def verified_answer_markdown(markdown, claims):
     """Project complete cited blocks and drop explicitly invalid references."""
     lines = markdown.strip().splitlines()
+    closing_question = _take_closing_question(lines)
     quotes = {claim.get("claim_id", index): claim["citation"]["quote"]
               for index, claim in enumerate(claims, 1)}
     output = []
@@ -255,15 +284,18 @@ def verified_answer_markdown(markdown, claims):
         if stripped.startswith("```"):
             # A missing closing fence must not swallow a later paragraph.
             start = i
-            while i < len(lines) and lines[i].strip() and lines[i].strip() != "```":
-                i += 1
-            if i < len(lines) and lines[i].strip() == "```":
+            end = next((j for j in range(start, min(start + 24, len(lines)))
+                        if lines[j].strip().startswith("```")), None)
+            if end is not None and lines[end].strip() == "```":
                 if stripped == "```chart" and not chart_seen:
-                    chart = _checked_chart(lines[start:i], claims)
+                    chart = _checked_chart([line for line in lines[start:end] if line.strip()], claims)
                     if chart:
                         output.extend(("```chart", chart, "```"))
                         chart_seen = True
-                i += 1
+                i = end + 1
+            else:
+                while i < len(lines) and lines[i].strip() and not lines[i].lstrip().startswith("```"):
+                    i += 1
             continue
         width = _table_width(line, lines[i]) if i < len(lines) else 0
         if width:
@@ -300,11 +332,11 @@ def verified_answer_markdown(markdown, claims):
             output.append(line)
             has_grounded_text = True
         elif (not stripped or re.match(r"^#{1,6}\s+[^\d]+$", stripped)
-              or i <= 3 and stripped.startswith("در منابع فعلی") and not re.search(r"\d", stripped)
-              or i == len(lines) and stripped.endswith(("؟", "?")) and not re.search(r"\d", stripped)):
+              or i <= 3 and stripped.startswith("در منابع فعلی") and not re.search(r"\d", stripped)):
             output.append(line)
 
     if not has_grounded_text:
         return None
     cleaned = [_clean_citation_punctuation(line) for line in output]
-    return _close_dangling_introductions(_remove_empty_headings(cleaned)).strip()
+    body = _close_dangling_introductions(_remove_empty_headings(cleaned)).strip()
+    return body + "\n\n" + closing_question if closing_question else body

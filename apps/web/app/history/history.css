@@ -330,6 +330,7 @@
 .answer-markdown-table{max-inline-size:100%;border:1px solid #d8e4ef;border-radius:10px}
 .answer-markdown-table table{min-inline-size:100%;border-spacing:0}
 .answer-markdown-table :is(th,td){border:0;border-block-end:1px solid #d8e4ef;padding:.55rem .8rem}
+.answer-markdown-table :is(th,td):first-child{min-width:96px;white-space:nowrap;word-break:normal}
 .answer-markdown-table thead th{background:#edf4fb;color:#183252;font-weight:700}
 .answer-markdown-table tbody tr:last-child td{border-block-end:0}
 .answer-markdown ol li::marker{font-weight:700;color:#1f5274}

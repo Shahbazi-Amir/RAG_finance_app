@@ -3,6 +3,7 @@ from dataclasses import replace
 import hashlib
 import inspect
 import json
+import re
 from pathlib import Path
 import sys
 from textwrap import dedent
@@ -438,12 +439,12 @@ class ArvanGatewayTests(unittest.TestCase):
         code = overlay_citation_match(overlay_generation(source.decode()))
         self.assertIn('"content": answer_system_prompt(reasoning_retry=reasoning_retry)', code)
         validation = dedent(code[code.index("    parsed, markdown = unpack_answer"):code.index("    status = (")])
-        quote = "سهم مسکن ۴۰ درصد است."
+        quote = "سهم مسکن ۴۰ درصد است. سهم پس‌انداز ۳۰ درصد است."
         markdown = (
             "هزینه‌ها را بررسی کنید.〔1〕\n\n### مقایسه\n\n"
             "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |\n\n"
             "1. سهم مسکن را بررسی کنید.〔1〕\n\n> **نکتهٔ کلیدی:** سهم مسکن ۴۰ درصد است.〔1〕\n\n"
-            '```chart\n{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}\n```\n\n'
+            '```chart\n{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40},{"label":"پس‌انداز","value":30}]}\n```\n\n'
             "هزینهٔ ماهانهٔ مسکن را می‌گویید؟"
         )
         envelope = {"outcome": "ANSWER", "answer_markdown": markdown,
@@ -504,9 +505,8 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("### مقایسه", cleaned["answer_markdown"])
         self.assertIn("هزینهٔ ماهانهٔ مسکن را می‌گویید؟", cleaned["answer_markdown"])
 
-        plain_chart = markdown.replace(
-            '{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40}]}',
-            "سهم مسکن\nمسکن | ۴۰",
+        plain_chart = re.sub(
+            r'(?<=```chart\n)[^\n]+', lambda _: "سهم مسکن\nمسکن | ۴۰٪\nپس‌انداز | ۳۰%", markdown,
         )
         self.assertIn('"value":40.0', produce({**envelope, "answer_markdown": plain_chart})["answer_markdown"])
         bad_intro = markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)
@@ -599,6 +599,23 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(quote, exact[:-1])
         self.assertEqual(chunk[offset:offset+len(quote)], quote)
         self.assertEqual(exact_citation_span(chunk, "با نرخ ۱۲۵ درصد")[0], -1)
+
+    def test_income_chart_and_single_plain_closing_question(self):
+        claims = [{"citation": {"quote": "۴۰ درصد خرج، ۳۰ درصد پس‌انداز، ۲۰ درصد سرمایه‌گذاری و ۱۰ درصد هدیه."}}]
+        markdown = (
+            "درآمدتان را تقسیم کنید..〔1〕 مکث...〔1〕\n\n"
+            "```chart\nتقسیم درآمد\nخرج | ۴۰٪\nپس‌انداز | ۳۰\n"
+            "سرمایه‌گذاری | ۲۰\nهدیه | ۱۰\n```\n\n"
+            "۱. درآمد ماهانه‌تان چقدر است؟ هزینهٔ ثابت چطور؟\n"
+            "- هزینهٔ ضروری را هم می‌گویید؟"
+        )
+        result = verified_answer_markdown(markdown, claims)
+        self.assertIn("تقسیم کنید. مکث...", result)
+        self.assertTrue(result.endswith("\n\nدرآمد ماهانه‌تان چقدر است؟"))
+        self.assertNotIn("هزینهٔ", result)
+        payload = json.loads(result.split("```chart\n")[1].split("\n```")[0])
+        self.assertEqual([item["value"] for item in payload["items"]], [40, 30, 20, 10])
+        self.assertNotIn("```chart", verified_answer_markdown(markdown.replace("هدیه | ۱۰", "هدیه | ۱۱"), claims))
 
     def test_removed_chart_or_unsupported_list_does_not_leave_dangling_colon(self):
         claims = [{"citation": {"quote": "سهم مسکن ۴۰ درصد است."}}]
