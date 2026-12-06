@@ -3,11 +3,16 @@ import json
 import re
 from decimal import Decimal
 
-from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
+from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, has_reasoning_markup
 
 MAX_ANSWER_CLAIMS = 10
 MAX_ANSWER_MARKDOWN = 12_000
-_MARKER = re.compile(r"〔(\d{1,2})〕")
+_INDEX = r"\d{1,2}(?:\s*[,،]\s*\d{1,2})*"
+_MARKER = re.compile(
+    rf"〔\s*({_INDEX})\s*〕|\[\s*(?:منبع\s+)?({_INDEX})\s*\](?!\()|"
+    rf"\(\s*منبع(?:\s+شمارهٔ?)?\s+({_INDEX})\s*\)|【\s*({_INDEX})\s*】"
+)
+_STEP = re.compile(r"^\s*\d{1,3}[.)]\s+")
 _SEPARATOR = re.compile(r"\|?(?:\s*:?-{3,}:?\s*\|)+\s*(?::?-{3,}:?)?")
 _DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩٫", "01234567890123456789.")
 _NUMBER = re.compile(r"(?<![\d.])-?\d+(?:\.\d+)?(?![\d.])")
@@ -27,14 +32,15 @@ ANSWER_SYSTEM_PROMPT = r"""
 تنها بخش نقل‌قول‌ها یک آرایهٔ کوتاه JSON است. بیرون چهار جداکننده چیزی ننویس:
 
 <<<ANSWER>>>
-متن Markdown مستند با ارجاع 〔1〕
+متن Markdown مستند با ارجاع [1]
 <<<END_ANSWER>>>
 <<<CITATIONS_JSON>>>
 [{"source":1,"quote":"نقل‌قول دقیق منبع"}]
 <<<END_CITATIONS_JSON>>>
 
 در انتهای هر بند توضیح یا هشدار و داخل هر خانهٔ
-دارای ادعای جدول، نشانگر ارجاع 〔1〕، 〔2〕 و مانند آن بگذار. این اعداد شمارهٔ
+دارای ادعای جدول، نشانگر ارجاع [1]، [2] و مانند آن بگذار. برای مقدمه و تک‌تک
+مراحل شماره‌دار نیز ارجاع همان بخش را بنویس. این اعداد شمارهٔ
 مدخل citations از ۱ هستند، نه شمارهٔ قطعه. برای هر مدخل حداکثر یک قطعه، با شمارهٔ
 صحیح source از ۱ تا ۱۰، و نقل‌قول پیوسته و عیناً کپی‌شدهٔ همان قطعه بیاور.
 نقل‌قول‌ها را تغییر نده. برای هر پاراگراف یا ردیف مستند یک نشانگر کافی است. برای مقایسه، نقل‌قول کوتاه و
@@ -145,22 +151,64 @@ def _close_dangling_introductions(lines):
     return "\n".join(lines)
 
 
+def _references(line):
+    return {int(n) for match in _MARKER.finditer(line)
+            for group in match.groups() if group for n in re.findall(r"\d+", group)}
+
+
+def _clean_citation_punctuation(line):
+    if line.lstrip().startswith("{"):
+        return line
+    line = _MARKER.sub("", line)
+    line = re.sub(r"[ \t]+(?=[.,،؛:!؟?])", "", line)
+    return re.sub(r"([.!؟?])[ \t]*[,،]+", r"\1", line).rstrip()
+
+
+def quote_fallback_markdown(claims):
+    """Use only the checked source spans when model prose cannot be grounded."""
+    fallback = []
+    size = 0
+    for quote in dict.fromkeys(" ".join(c["citation"]["quote"].split()) for c in claims):
+        if size + len(quote) <= MAX_ANSWER_MARKDOWN:
+            fallback.append(quote)
+            size += len(quote) + 2
+    return "\n\n".join(fallback)
+
+
 def verified_answer_markdown(markdown, claims):
-    """Project cited prose and optional presentation independently."""
+    """Project complete cited blocks and drop explicitly invalid references."""
     lines = markdown.strip().splitlines()
-    quotes = [" ".join(claim["citation"]["quote"].split()) for claim in claims]
-    valid_refs = {claim.get("claim_id", index) for index, claim in enumerate(claims, 1)}
+    quotes = {claim.get("claim_id", index): claim["citation"]["quote"]
+              for index, claim in enumerate(claims, 1)}
     output = []
     has_grounded_text = False
     chart_seen = False
 
-    def grounded(line):
-        refs = {int(x) for x in _MARKER.findall(line)}
+    def grounded(line, inherited=()):
+        refs = _references(line)
         if refs:
-            return refs <= valid_refs
-        plain = re.sub(r"^(?:>\s*|[-*]\s+|\d+\.\s+)", "", line.strip())
+            return refs <= quotes.keys()
+        plain = re.sub(r"^(?:>\s*|[-*]\s+|\d+[.)]\s+)", "", line.strip())
         plain = " ".join(plain.replace("**", "").split())
-        return bool(plain) and any(plain in quote for quote in quotes)
+        if not plain:
+            return False
+        if any(exact_citation_span(quote, plain)[0] >= 0 for quote in quotes.values()):
+            return True
+        if not inherited:
+            return False
+        numbers = set(_NUMBER.findall(plain.translate(_DIGITS)))
+        evidence = {value for ref in inherited for value in _NUMBER.findall(quotes[ref].translate(_DIGITS))}
+        return numbers <= evidence
+
+    def block_refs(block):
+        return {ref for line in block for ref in _references(line) if ref in quotes}
+
+    # The opening shares the evidence of the following cited structure.
+    # Preserve it only when that structure actually contains verified references.
+    opening_end = next((i for i, line in enumerate(lines) if not line.strip()
+                        or line.lstrip().startswith(("#", "|", ">", "```"))
+                        or _STEP.match(line)), len(lines))
+    opening_refs = block_refs(lines[opening_end:]) if opening_end else set()
 
     i = 0
     while i < len(lines):
@@ -183,16 +231,33 @@ def verified_answer_markdown(markdown, claims):
         if "|" in line and i < len(lines) and _SEPARATOR.fullmatch(lines[i].strip()):
             header = [line, lines[i]]
             i += 1
-            body = []
+            start = i
             while i < len(lines) and "|" in lines[i] and not lines[i].lstrip().startswith("```"):
-                if grounded(lines[i]):
-                    body.append(lines[i])
                 i += 1
+            rows = lines[start:i]
+            inherited = block_refs(rows) or block_refs(output[-3:])
+            body = [row for row in rows if grounded(row, inherited)]
             if body:
                 output.extend([*header, *body])
                 has_grounded_text = True
             continue
-        if grounded(line):
+        if _STEP.match(line):
+            start = i - 1
+            while i < len(lines):
+                if _STEP.match(lines[i]):
+                    i += 1
+                elif not lines[i].strip() and i + 1 < len(lines) and _STEP.match(lines[i + 1]):
+                    i += 1
+                else:
+                    break
+            steps = lines[start:i]
+            inherited = block_refs(steps) or block_refs(output[-3:])
+            retained = [step for step in steps if step.strip() and grounded(step, inherited)]
+            if retained:
+                output.extend(_STEP.sub(f"{index}. ", step) for index, step in enumerate(retained, 1))
+                has_grounded_text = True
+            continue
+        if grounded(line, opening_refs if i <= opening_end else ()):
             output.append(line)
             has_grounded_text = True
         elif (not stripped or re.match(r"^#{1,6}\s+[^\d]+$", stripped)
@@ -201,12 +266,5 @@ def verified_answer_markdown(markdown, claims):
             output.append(line)
 
     if not has_grounded_text:
-        # The producer's quote gate already resolved these exact corpus spans.
-        fallback = []
-        size = 0
-        for quote in dict.fromkeys(quotes):
-            if size + len(quote) <= MAX_ANSWER_MARKDOWN:
-                fallback.append(quote)
-                size += len(quote) + 2
-        return "\n\n".join(fallback)
-    return _close_dangling_introductions([_MARKER.sub("", line) for line in output]).strip()
+        return None
+    return _close_dangling_introductions([_clean_citation_punctuation(line) for line in output]).strip()

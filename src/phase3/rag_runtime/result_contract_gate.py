@@ -228,18 +228,25 @@ _PERSIAN_QUOTE_VARIANTS = str.maketrans({
 })
 
 
-def _quote_form(text, *, omit_joiner=False):
+def _quote_form(text, *, omit_joiner=False, soft_punctuation=False):
     """Fold only typographic variants, retaining exact source span indexes."""
     folded, spans = [], []
     for i, char in enumerate(text):
         if omit_joiner and char == "\u200c":
             continue
+        char = char.translate(_PERSIAN_QUOTE_VARIANTS)
+        if soft_punctuation:
+            if char in "\"'()«»":
+                continue
+            if char in ".,;:!?…" and not (
+                    i and i + 1 < len(text) and text[i - 1].isdigit() and text[i + 1].isdigit()):
+                char = " "
         if char.isspace() or char == "\u200c":
             if folded and folded[-1] == " ":
                 spans[-1] = spans[-1][0], i + 1
                 continue
             char = " "
-        folded.append(char.translate(_PERSIAN_QUOTE_VARIANTS))
+        folded.append(char)
         spans.append((i, i + 1))
     return "".join(folded), spans
 
@@ -249,12 +256,12 @@ def exact_citation_span(source_text, quote):
     offset = source_text.find(quote)
     if offset >= 0:
         return offset, quote
-    for omit_joiner in (False, True):
-        needle, _ = _quote_form(quote, omit_joiner=omit_joiner)
+    for omit_joiner, soft_punctuation in ((False, False), (True, False), (False, True), (True, True)):
+        needle, _ = _quote_form(quote, omit_joiner=omit_joiner, soft_punctuation=soft_punctuation)
         needle = needle.strip(" ")
         if not needle or not any(char.isalnum() for char in needle):
             continue
-        haystack, spans = _quote_form(source_text, omit_joiner=omit_joiner)
+        haystack, spans = _quote_form(source_text, omit_joiner=omit_joiner, soft_punctuation=soft_punctuation)
         offset = haystack.find(needle)
         while offset >= 0:
             end = offset + len(needle)

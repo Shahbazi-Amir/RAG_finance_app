@@ -19,7 +19,7 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, unpack_answer, verified_answer_markdown,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, quote_fallback_markdown, unpack_answer, verified_answer_markdown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match, rebind_quote
@@ -449,17 +449,19 @@ class ArvanGatewayTests(unittest.TestCase):
         envelope = {"outcome": "ANSWER", "answer_markdown": markdown,
                     "citations": [{"source": 1, "quote": quote}]}
 
-        def produce(payload, evidence=None, issues=()):
+        def produce(payload, evidence=None, issues=(), *, repair=False):
             namespace = {
                 "parsed": payload, "issues": list(issues),
                 "evidence": evidence or {1: ({"chunk_id": "c1"}, quote)},
                 "exact_citation_span": exact_citation_span, "rebind_quote": rebind_quote,
                 "retain_cited_sections": retain_cited_sections, "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS,
                 "unpack_answer": unpack_answer, "verified_answer_markdown": verified_answer_markdown,
+                "quote_fallback_markdown": quote_fallback_markdown, "reasoning_retry": repair,
             }
             exec(validation, namespace)
             return {"outcome": namespace["outcome"], "issues": namespace["issues"],
-                    "claims": namespace["resolved"], "answer_markdown": namespace["markdown"]}
+                    "claims": namespace["resolved"], "answer_markdown": namespace["markdown"],
+                    "quote_fallback": namespace["quote_fallback"]}
 
         def delimited(body, citations):
             return ("<<<ANSWER>>>\n" + body + "\n<<<END_ANSWER>>>\n"
@@ -492,7 +494,7 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(projected["answer_markdown"], markdown.replace("〔1〕", ""))
         self.assertEqual(projected["claims"][0]["quote"], quote)
         with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v16")
+            cache = ResponseCache(Path(folder), 60, "v17")
             self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
             self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
         bad_chart = {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')}
@@ -509,10 +511,17 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn('"value":40.0', produce({**envelope, "answer_markdown": plain_chart})["answer_markdown"])
         bad_intro = markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)
         verified_body = public_result(produce({**envelope, "answer_markdown": bad_intro}))
-        self.assertNotIn("هزینه‌ها را بررسی کنید.", verified_body["answer_markdown"])
+        self.assertIn("هزینه‌ها را بررسی کنید.", verified_body["answer_markdown"])
         self.assertIn("### مقایسه", verified_body["answer_markdown"])
-        bad_refs = public_result(produce({**envelope, "answer_markdown": markdown.replace("〔1〕", "〔2〕")}))
-        self.assertEqual(bad_refs["answer_markdown"], quote)
+        missing_support = {**envelope, "answer_markdown": markdown.replace("〔1〕", "〔2〕")}
+        self.assertEqual(produce(missing_support)["issues"], ["OUTPUT_SCHEMA_INVALID"])
+        fallback = produce(missing_support, repair=True)
+        self.assertTrue(fallback["quote_fallback"])
+        self.assertEqual(public_result(fallback)["answer_markdown"], quote)
+        with TemporaryDirectory() as folder:
+            cache = ResponseCache(Path(folder), 60, "v17")
+            self.assertIsNone(cache.save("پرسش نمونه", fallback, contextual=False))
+            self.assertIsNone(cache.read("پرسش نمونه", contextual=False))
         invalid_quote = {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]}
         self.assertEqual(public_result(produce(invalid_quote))["state"], "REVIEW_REQUIRED")
 
@@ -539,6 +548,35 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(len(partial["claims"]), 1)
         rejected = public_result(produce(request, sources, ["RETURNED_MODEL_REVIEW"]))
         self.assertEqual(rejected["state"], "REVIEW_REQUIRED")
+
+    def test_budget_keeps_cited_block_and_cleans_punctuation(self):
+        claims = [{"citation": {"quote": "برای بودجه درآمد و مخارج ماه را ثبت کنید."}}]
+        markdown = (
+            "ثبت درآمد و مخارج، شروع بودجه‌بندی است.\n\n"
+            "### مراحل\n"
+            "۱. درآمد ماه را یادداشت کنید . ،\n"
+            "۲. مخارج را ثبت کنید [منبع ۱] . ،\n"
+            "۳. مبلغ ۹۹۹ تومان را کنار بگذارید.\n"
+            "۴. عدد فرضی [2]."
+        )
+        answer = verified_answer_markdown(markdown, claims)
+        self.assertTrue(answer.startswith("ثبت درآمد و مخارج"))
+        self.assertIn("\n1. درآمد ماه را یادداشت کنید.", answer)
+        self.assertIn("\n2. مخارج را ثبت کنید.", answer)
+        self.assertNotIn(". ،", answer)
+        self.assertNotIn("۹۹۹", answer)
+        self.assertNotIn("عدد فرضی", answer)
+        self.assertEqual(verified_answer_markdown("۲. مخارج را ثبت کنید. 【۱】", claims),
+                         "1. مخارج را ثبت کنید.")
+
+    def test_soft_persian_quote_preserves_original_span_and_number(self):
+        exact = "هزینهٔ اجاره، با نرخ ۱۲٫۵ درصد، بررسی می‌شود."
+        chunk = "پیش از این جمله. " + exact + " جملهٔ بعدی."
+        offset, quote = exact_citation_span(chunk, "هزینهٔ اجاره با نرخ 12.5 درصد بررسي می شود")
+        self.assertGreaterEqual(offset, 0)
+        self.assertEqual(quote, exact[:-1])
+        self.assertEqual(chunk[offset:offset+len(quote)], quote)
+        self.assertEqual(exact_citation_span(chunk, "با نرخ ۱۲۵ درصد")[0], -1)
 
     def test_removed_chart_or_unsupported_list_does_not_leave_dangling_colon(self):
         claims = [{"citation": {"quote": "سهم مسکن ۴۰ درصد است."}}]

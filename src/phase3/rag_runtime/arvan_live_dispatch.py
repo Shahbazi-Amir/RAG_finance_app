@@ -16,7 +16,7 @@ from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN, unpack_answer, verified_answer_markdown,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN, quote_fallback_markdown, unpack_answer, verified_answer_markdown,
 )
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
@@ -421,7 +421,7 @@ class ArvanLiveDispatch:
                      "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
                      "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
                      "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "unpack_answer": unpack_answer,
-                     "verified_answer_markdown": verified_answer_markdown,
+                     "verified_answer_markdown": verified_answer_markdown, "quote_fallback_markdown": quote_fallback_markdown,
                      "exact_citation_span": exact_citation_span, "rebind_quote": rebind_quote,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
                      "provider_usage_issue": provider_usage_issue}
@@ -457,7 +457,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v16").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v17").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

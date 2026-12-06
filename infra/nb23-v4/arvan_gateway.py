@@ -235,17 +235,21 @@ def overlay_generation(source):
             '                if offset < 0:\n'
         ),
         '    status = (\n': (
+            '    quote_fallback = False\n'
             '    if outcome == "ANSWER":\n'
             '        retain_cited_sections(issues, resolved)\n'
             '    if outcome == "ANSWER" and not issues:\n'
             '        markdown = verified_answer_markdown(markdown, resolved)\n'
-            '        if markdown is None:\n'
+            '        if markdown is None and reasoning_retry:\n'
+            '            markdown = quote_fallback_markdown(resolved)\n'
+            '            quote_fallback = bool(markdown)\n'
+            '        if not markdown:\n'
             '            issues.append("OUTPUT_SCHEMA_INVALID")\n'
             '    status = (\n'
         ),
         '        "claims": resolved,\n': (
             '        "claims": resolved,\n'
-            '        **({"answer_markdown": markdown} if outcome == "ANSWER" and not issues else {}),\n'
+            '        **({"answer_markdown": markdown, "quote_fallback": quote_fallback} if outcome == "ANSWER" and not issues else {}),\n'
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (

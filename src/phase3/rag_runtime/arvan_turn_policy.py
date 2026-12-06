@@ -120,7 +120,8 @@ class ResponseCache:
     def save(self, query, producer, *, contextual):
         # A threaded answer may contain user-specific continuity. Only
         # context-independent answers enter the shared corpus cache.
-        if contextual or producer.get("outcome") != "ANSWER" or producer.get("issues") != []:
+        if (contextual or producer.get("outcome") != "ANSWER" or producer.get("issues") != []
+                or producer.get("quote_fallback")):
             return
         claims = producer.get("claims")
         if not isinstance(claims, list) or not 1 <= len(claims) <= MAX_ANSWER_CLAIMS:
