@@ -526,6 +526,27 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("### مقایسه خرید و اجاره", markdown)
         self.assertIn("نسخهٔ مناسب به شرایط شما بستگی دارد.", markdown)
 
+    def test_unattested_comparison_cell_cannot_discard_verified_table(self):
+        quote = "خرید مالکیت ایجاد می‌کند و مستلزم پرداخت اولیه است. اجاره تعهد خرید ایجاد نمی‌کند."
+        wire = (
+            "<<<ANSWER>>>\n### خرید یا اجاره\n\n"
+            "| گزینه | مزایا | معایب |\n| --- | --- | --- |\n"
+            "| خرید | مالکیت [1] | پرداخت اولیه |\n"
+            "| اجاره | بدون تعهد خرید [1] | افزایش قطعی ۹۹٪ |\n\n"
+            "> **نکتهٔ کلیدی:** وجود تعهد خرید را بررسی کنید. [1]\n"
+            "<<<SOURCES>\nc1 | " + quote + "\n<<<END_SOURCES>"
+        )
+        outcome, claims, markdown, issues = resolve_text_answer(
+            parse_answer_content(wire), {1: ({"chunk_id": "c1"}, quote)})
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertEqual(len(claims), 1)
+        self.assertIn("| خرید | مالکیت", markdown)
+        self.assertIn("| اجاره | بدون تعهد خرید", markdown)
+        self.assertIn("> **نکتهٔ کلیدی:**", markdown)
+        self.assertNotIn("۹۹", markdown)
+        self.assertNotIn("افزایش قطعی", markdown)
+        self.assertNotIn("<<<", markdown)
+
     def test_note_and_closing_question_without_main_body_are_neither_ready_nor_cached(self):
         quote = "ارزش پول با گذشت زمان تغییر می‌کند."
         citation = {"text": quote, "citation": {"quote": quote, "chunk_id": "c1"}}
@@ -534,7 +555,7 @@ class ArvanGatewayTests(unittest.TestCase):
                      "### ارزش زمانی پول\n\n> نکتهٔ کلیدی: ارزش پول تغییر می‌کند. [1]\n\nمبلغ را می‌گویید؟"):
             with self.subTest(body=body):
                 self.assertEqual(resolve_text_answer(parse_answer_content(
-                    f"{body}\n<<<SOURCES>\nc1 | {quote}"), evidence)[-1], ["ANSWER_TEXT_MISSING"])
+                    f"{body}\n<<<SOURCES>\nc1 | {quote}"), evidence)[-1], ["ANSWER_BODY_MISSING_AFTER_PROJECTION"])
                 producer = {"outcome": "ANSWER", "answer_markdown": body, "claims": [citation], "issues": []}
                 with self.assertRaises(DispatchClaimDenied):
                     public_result(producer)

@@ -43,7 +43,7 @@ CITATION_REPAIR_GUIDANCE = (
     "\nدر اصلاح هم فقط <<<ANSWER>>> و <<<SOURCES>>> با نشانگر پایان هر بخش را بده. "
     "ابتدا یک جملهٔ کوتاه و پیوسته "
     "را عیناً کپی کن و شناسهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
-    "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، جدول، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. در تلاش اصلاحی نمودار اختیاری را حذف کن. "
+    "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، جدول، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. در تلاش اصلاحی نمودار اختیاری و اعداد بی‌شاهد را حذف کن. اگر پاسخ قبلی فقط تیتر یا باکس داشت، توضیح اصلی را کامل بنویس. برای مقایسه جدول کیفی با هر دو گزینه و نکتهٔ مستند بنویس. "
     "در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
     "یا یک گام عملی مستند را توضیح بده و کمبود شاهد برای مثال را روشن بگو. "
     "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
@@ -460,7 +460,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v22").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v23").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

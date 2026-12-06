@@ -55,6 +55,11 @@ CHUNK_ID | نقل‌قول دقیق منبع
 حتماً همان فهرست، مراحل یا جدول را بیاور؛ اگر چیزی زیر آن نمی‌آید، جمله را کامل کن. اگر برای بخشی از پرسش شاهد مستقیمی
 نیست، همان ابتدا نام آن بخش و محدودیت را شفاف بگو، سپس بخش مستند را کامل توضیح بده.
 برای مقایسه یک زیرتیتر ### و جدول Markdown کامل با سرستون، خط جداکننده و ردیف‌های مستند بنویس.
+برای خرید در برابر اجاره، هر دو گزینه را با ردیف «خرید» و «اجاره» و ستون‌های
+«مزایا» و «معایب» مقایسه کن. از نکته‌های کیفی منابع استفاده کن و قیمت، نرخ روز،
+درصد یا مثال عددی اضافه نکن مگر خود سؤال صریحاً عدد خواسته باشد و منبع آن موجود باشد.
+اگر وضعیت بازار روز در منابع مشخص نیست، همین محدودیت را کوتاه بگو و مقایسه را کامل کن.
+برای این مقایسه پس از جدول یک > **نکتهٔ کلیدی:** مستند و کوتاه بیاور.
 باکس نکته مکمل توضیح اصلی است. پیش از باکس، دست‌کم یک بند توضیح مستقل از خود مفهوم بیاور.
 برای راهنمای عملی مراحل را با 1. و 2. و 3. به ترتیب اجرا بنویس.
 برای توضیح مفهومی از زیرتیتر ### و بولت کوتاه با واژه‌های کلیدی بولد استفاده کن.
@@ -162,7 +167,7 @@ def resolve_text_answer(parsed, evidence):
         return None, [], None, ["VERIFIED_SOURCE_MISSING"]
     body = verified_answer_markdown(markdown, claims)
     if not body or not has_main_answer(body):
-        return None, claims, None, ["ANSWER_TEXT_MISSING"]
+        return None, claims, None, ["ANSWER_BODY_MISSING_AFTER_PROJECTION"]
     lines = body.splitlines()
     if not any(_HEADING.match(line) or _STEP.match(line) or line.startswith(("|", ">", "- "))
                or (index + 1 < len(lines) and _table_width(line, lines[index + 1]))
@@ -419,6 +424,21 @@ def verified_answer_markdown(markdown, claims):
         refs = _references(" ".join(block))
         return (not indexed or not refs or bool(refs & quotes.keys())) and grounded_numbers(block)
 
+    def grounded_table_rows(rows):
+        if all(grounded_numbers([row]) for row in rows):
+            return rows
+
+        retained = []
+        for row in rows:
+            # One unsupported figure must not discard the grounded comparison.
+            # Withdraw the entire cell so its remaining wording cannot imply a
+            # different financial claim once the number has been removed.
+            cells = _table_cells(row)
+            safe_cells = [cell if grounded_numbers([cell]) else "" for cell in cells]
+            if any(_MARKER.sub("", cell).strip() for cell in safe_cells[1:]):
+                retained.append(row if safe_cells == cells else "| " + " | ".join(safe_cells) + " |")
+        return retained
+
     i = 0
     while i < len(lines):
         line = lines[i]
@@ -446,8 +466,9 @@ def verified_answer_markdown(markdown, claims):
         if width:
             end = _table_end(lines, i - 1, width)
             table = lines[i - 1:end]
-            if len(table) > 2 and grounded(table[2:]):
-                output.extend(table)
+            rows = grounded_table_rows(table[2:])
+            if rows:
+                output.extend([*table[:2], *rows])
             i = end
             continue
         if _STEP.match(line):
