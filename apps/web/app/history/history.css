@@ -309,3 +309,10 @@
 .response-timer{display:inline-block;margin-inline-start:.5rem;color:#475569;font-size:.8rem;
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .live-answer>.response-timer{margin-block-start:.35rem;margin-inline-start:0}
+
+.answer-markdown{display:grid;gap:.6rem;min-width:0;line-height:1.9;overflow-wrap:anywhere}
+.answer-markdown :is(h1,h2,h3,h4,h5,h6,ul,ol){margin:0}
+.answer-markdown :is(ul,ol){padding-inline-start:1.6em}
+.answer-markdown-table{overflow-x:auto}
+.answer-markdown-table table{border-collapse:collapse;text-align:right}
+.answer-markdown-table :is(th,td){border:1px solid currentColor;padding:.25rem .65rem;text-align:right}

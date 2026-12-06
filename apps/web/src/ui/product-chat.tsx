@@ -12,6 +12,7 @@ import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
 import ModalShell from './modal-shell';
+import {AnswerMarkdown} from './answer-markdown';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
@@ -143,7 +144,7 @@ function AnswerPanel({answer}:{answer:Answer}){
     پاسخ نمونه یا تأییدنشده از API دریافت شده و عمداً نمایش داده نمی‌شود.
   </p>;
   return <div className="product-answer" data-testid={'answer-'+answer.answer_id}>
-    {answer.answer_text&&<p className="history-message-text">{answer.answer_text}</p>}
+    {answer.answer_text&&<AnswerMarkdown text={answer.answer_text}/>}
     {productOutcomeLabel(answer)&&<p role="status" className="history-note">{productOutcomeLabel(answer)}</p>}
     <p className="history-note" data-testid="answer-confidence">{confidenceLabel(answer)}</p>
     {showCitations&&answer.claims.length>0&&<section aria-label="شواهد این پاسخ" className="product-evidence">
@@ -203,9 +204,9 @@ function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetr
   </section>;
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
-      ?<p className="history-message-text">{result.reply}</p>:
+      ?<AnswerMarkdown text={result.reply ?? ''}/>:
       result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer">{NO_ANSWER_MESSAGE}</p>:<>
-      <p className="history-message-text">{result.claims.map(claim=>claim.text.trim()).join(' ')}</p>
+      <AnswerMarkdown text={result.claims.map(claim=>claim.text.trim()).join('\n')}/>
       {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
     {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"

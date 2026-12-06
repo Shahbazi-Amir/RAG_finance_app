@@ -51,7 +51,15 @@ WARM_TONE_GUIDANCE = (
     "اگر منابع پشتیبانی می‌کنند، کاربرد یا اجزای اصلی را در ادعاهای جدا توضیح بده. "
     "یک نکتهٔ حاشیه‌ای را به جای تعریف ننویس. اگر فقط بخشی از پرسش شاهد دارد، "
     "همان بخش و محدودیت شواهد را روشن کن. "
-    "دقت عددها و قیدهای مالی را حفظ کن. فقط نتیجهٔ مستند را در JSON بنویس. "
+    "برای مخاطب بزرگسال با زبان روزمره و جمله‌های کوتاه بنویس. "
+    "در پاسخ چندبخشی از تیتر شماره‌دار Markdown مثل `### 1. تعریف` و بولت‌های کوتاه استفاده کن. "
+    "اگر مقایسه با جدول روشن‌تر است، جدول Markdown با سطر عنوان و جداکننده بساز؛ "
+    "عددها و قیدهای مالی را دقیق نگه دار. هر بخش یا جدول را در یک text نگه دار. "
+    "برای پرسش مسئله‌محور، پس از پاسخ مستند، در پایان آخرین text یک پرسش کوتاه "
+    "برای ۳ تا ۴ عدد کلیدیِ مرتبط که کاربر هنوز نداده است بپرس؛ مقدار یا نتیجه‌ای را حدس نزن. "
+    "این پرسش ادعای جداگانه نیست و نقل‌قول جداگانه نمی‌خواهد. "
+    "تمام ادعاها باید فقط از [CONTEXT] و نقل‌قول همان قطعه پشتیبانی شوند. "
+    "Markdown فقط در text مجاز است؛ ساختار JSON و فیلدهای quote و chunk_id را حفظ کن. "
     "فرایند فکر، یادداشت داخلی و تحلیل پنهان را در متن ادعا یا نقل‌قول نیاور. "
     "نقل‌قول‌ها را عیناً بیاور و در نبود شواهد کافی، قاعدهٔ NO_ANSWER را رعایت کن."
 )
@@ -455,12 +463,8 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v8").hexdigest()
-        # This historical namespace used the same Worker corpus and verified
-        # source quotes. Other Worker fingerprints and candidate models are excluded.
-        compatible = ("3289b7855322ca4204b0af3d8bf824e574bd21976d9f94ec119860e2f67753fc",) if worker_version == (
-            "41ca8d4e9b930e60d22a7a054dd082edef10656845d25c29e8e13e36a705ae54") else ()
-        service.cache = ResponseCache(state, cache_ttl, version, compatible_versions=compatible)
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v9").hexdigest()
+        service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
 
