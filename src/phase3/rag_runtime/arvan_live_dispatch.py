@@ -16,7 +16,7 @@ from threading import BoundedSemaphore, Lock, Timer
 from time import monotonic
 
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN, quote_fallback_markdown, unpack_answer, verified_answer_markdown,
+    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, MAX_ANSWER_MARKDOWN,
 )
 from src.phase3.rag_runtime.dispatch_claim_bridge import (
     CommittedDispatchPermit, DispatchClaimDenied,
@@ -31,7 +31,7 @@ from src.phase3.rag_runtime.provider_generation import (
     overlay_provider_usage, provider_request_context, provider_usage_issue,
 )
 from src.phase3.rag_runtime.result_contract_gate import (
-    exact_citation_span, has_reasoning_markup, overlay_citation_match, rebind_quote, staging_display_text,
+    has_reasoning_markup, staging_display_text,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_query, private_database
 from src.phase3.rag_runtime.product_manifesto import (
@@ -40,7 +40,8 @@ from src.phase3.rag_runtime.product_manifesto import (
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
-    "\nاصلاح را از متن قطعه‌های بازیابی‌شده شروع کن. ابتدا یک جملهٔ کوتاه و پیوسته "
+    "\nدر اصلاح هم فقط <<<ANSWER>>> و <<<SOURCES>>> با نشانگر پایان هر بخش را بده. "
+    "ابتدا یک جملهٔ کوتاه و پیوسته "
     "را عیناً کپی کن و شناسهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
     "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، جدول، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. در تلاش اصلاحی نمودار اختیاری را حذف کن. "
     "در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
@@ -420,12 +421,9 @@ class ArvanLiveDispatch:
         namespace = {"__name__": "arvan_pinned_engine", "metadata_issues": answer_metadata_issues,
                      "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
                      "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
-                     "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS, "unpack_answer": unpack_answer,
-                     "verified_answer_markdown": verified_answer_markdown, "quote_fallback_markdown": quote_fallback_markdown,
-                     "exact_citation_span": exact_citation_span, "rebind_quote": rebind_quote,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
                      "provider_usage_issue": provider_usage_issue}
-        generation_source = overlay_provider_usage(overlay_citation_match(overlay_generation(source.decode())))
+        generation_source = overlay_provider_usage(overlay_generation(source.decode()))
         exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
         def generate(source, attempt_id, turns=()):
@@ -457,7 +455,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v20").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v21").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

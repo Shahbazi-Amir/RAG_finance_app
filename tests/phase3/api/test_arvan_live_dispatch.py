@@ -20,7 +20,7 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.answer_presentation import (
-    ANSWER_SYSTEM_PROMPT, MAX_ANSWER_CLAIMS, quote_fallback_markdown, unpack_answer, verified_answer_markdown,
+    ANSWER_SYSTEM_PROMPT, resolve_text_answer, verified_answer_markdown,
 )
 from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache
 from src.phase3.rag_runtime.result_contract_gate import exact_citation_span, overlay_citation_match, rebind_quote
@@ -33,8 +33,7 @@ sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
-                               finish_review_required, multipart_rewrite_guidance, overlay_generation, parse_answer_content, parse_answer_json,
-                               retain_cited_sections)
+                               finish_review_required, multipart_rewrite_guidance, overlay_generation, parse_answer_content)
     from worker import ENGINE_SHA
 finally:
     sys.path.pop(0)
@@ -245,11 +244,13 @@ class PersianQuoteTests(unittest.TestCase):
 
 
 class ArvanGatewayTests(unittest.TestCase):
-    def test_complete_json_fence_keeps_answer_and_discards_separate_reasoning(self):
+    def test_markdown_fence_keeps_answer_and_discards_separate_reasoning(self):
         from src.phase3.rag_runtime.provider_generation import InvalidProviderResponse, decode_provider_completion
-        payload = '{"outcome":"NO_ANSWER","claims":[]}'
-        msg = answer_message({"content": "```json\n" + payload + "\n```", "reasoning": "private"})
-        self.assertEqual(msg, {"content": payload})
+        payload = "<<<ANSWER>>>\nNO_ANSWER\n<<<END_ANSWER>>>"
+        wire = "```markdown\n" + payload + "\n```"
+        msg = answer_message({"content": wire, "reasoning": "private"})
+        self.assertEqual(msg, {"content": wire})
+        self.assertEqual(parse_answer_content(msg["content"])["outcome"], "NO_ANSWER")
         self.assertEqual(metadata_issues(ALIAS, msg, {}, PROFILE), [])
         self.assertEqual(answer_message({"content": "<think>private</think>" + payload})["content"],
                          "<think>private</think>" + payload)
@@ -430,146 +431,68 @@ class ArvanGatewayTests(unittest.TestCase):
             overlay_generation(source.decode().replace("RETURNED_MODEL_REVIEW", "CHANGED"))
 
 
-    def test_pinned_gate_preserves_direct_markdown_and_checks_each_quote(self):
+    def test_pinned_gate_preserves_native_answer_without_legacy_claims_schema(self):
         file = ROOT / "artifacts/nb23-v4-bundle/engine.py"
         if not file.is_file():
             self.skipTest("local pinned upstream artifact absent")
         source = file.read_bytes()
         self.assertEqual(hashlib.sha256(source).hexdigest(), ENGINE_SHA)
-        code = overlay_citation_match(overlay_generation(source.decode()))
+        code = overlay_generation(source.decode())
         self.assertIn('"content": answer_system_prompt(reasoning_retry=reasoning_retry)', code)
-        validation = dedent(code[code.index("    parsed, markdown = unpack_answer"):code.index("    status = (")])
-        quote = "سهم مسکن ۴۰ درصد است. سهم پس‌انداز ۳۰ درصد است. سهم هدیه ۱۰ درصد است."
-        markdown = (
-            "هزینه‌ها را بررسی کنید.〔1〕\n\n### مقایسه\n\n"
-            "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |\n\n"
-            "1. سهم مسکن را بررسی کنید.〔1〕\n\n> **نکتهٔ کلیدی:** سهم مسکن ۴۰ درصد است.〔1〕\n\n"
-            '```chart\n{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40},{"label":"پس‌انداز","value":30},{"label":"هدیه","value":10}]}\n```\n\n'
-            "هزینهٔ ماهانهٔ مسکن را می‌گویید؟"
-        )
-        envelope = {"outcome": "ANSWER", "answer_markdown": markdown,
-                    "citations": [{"source": 1, "quote": quote}]}
-
-        def produce(payload, evidence=None, issues=(), *, repair=False):
-            namespace = {
-                "parsed": payload, "issues": list(issues),
-                "evidence": evidence or {1: ({"chunk_id": "c1"}, quote)},
-                "exact_citation_span": exact_citation_span, "rebind_quote": rebind_quote,
-                "retain_cited_sections": retain_cited_sections, "MAX_ANSWER_CLAIMS": MAX_ANSWER_CLAIMS,
-                "unpack_answer": unpack_answer, "verified_answer_markdown": verified_answer_markdown,
-                "quote_fallback_markdown": quote_fallback_markdown, "reasoning_retry": repair,
-            }
-            exec(validation, namespace)
-            return {"outcome": namespace["outcome"], "issues": namespace["issues"],
-                    "claims": namespace["resolved"], "answer_markdown": namespace["markdown"],
-                    "quote_fallback": namespace["quote_fallback"]}
-
-        def delimited(body, citations):
-            return ("<<<ANSWER>>>\n" + body + "\n<<<END_ANSWER>>>\n"
-                    "<<<CITATIONS_JSON>>>\n" + json.dumps(citations, ensure_ascii=False)
-                    + "\n<<<END_CITATIONS_JSON>>>")
-
-        raw = delimited(markdown.replace("| اجاره |", '| "اجاره" |'), envelope["citations"])
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(raw)
-        native = public_result(produce(parse_answer_content(raw)))
-        self.assertIn('| "اجاره" | سهم مسکن ۴۰ درصد است. |', native["answer_markdown"])
-        self.assertIn("1. سهم مسکن را بررسی کنید.", native["answer_markdown"])
-        self.assertIn("> **نکتهٔ کلیدی:**", native["answer_markdown"])
-        self.assertEqual(native["claims"][0]["quote"], quote)
-        self.assertEqual(parse_answer_content(json.dumps(envelope)), envelope)
-        self.assertEqual(parse_answer_content(delimited("NO_ANSWER", [])),
-                         {"outcome": "NO_ANSWER", "citations": []})
-        loose = raw.replace("<<<ANSWER>>>", "  <<< answer >>>  ").replace("<<<END_ANSWER>>>\n", "")
-        loose = loose.replace("<<<CITATIONS_JSON>>>", "<<< CITATIONS_JSON >>>")
-        self.assertEqual(parse_answer_content("```markdown\n" + loose.strip() + "\n```"),
-                         parse_answer_content(raw))
-        self.assertEqual(parse_answer_content(raw.removesuffix("<<<END_CITATIONS_JSON>>>")),
-                         parse_answer_content(raw))
-        with self.assertRaises(json.JSONDecodeError):
-            parse_answer_content(raw.replace("<<<CITATIONS_JSON>>>", ""))
-
-        producer = produce(envelope)
-        self.assertEqual(producer["issues"], [])
-        projected = public_result(producer)
-        self.assertEqual(projected["answer_markdown"], markdown.replace("〔1〕", ""))
-        self.assertEqual(projected["claims"][0]["quote"], quote)
-        with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v18")
-            self.assertTrue(cache.save("هزینهٔ مسکن؟", producer, contextual=False))
-            self.assertEqual(public_result(cache.read("هزینهٔ مسکن", contextual=False)), projected)
-        bad_chart = {**envelope, "answer_markdown": markdown.replace('"value":40', '"value":41')}
-        cleaned = public_result(produce(bad_chart))
-        self.assertEqual(cleaned["state"], "READY")
-        self.assertNotIn("```chart", cleaned["answer_markdown"])
-        self.assertIn("### مقایسه", cleaned["answer_markdown"])
-        self.assertIn("هزینهٔ ماهانهٔ مسکن را می‌گویید؟", cleaned["answer_markdown"])
-
-        plain_chart = re.sub(
-            r'(?<=```chart\n)[^\n]+', lambda _: "سهم مسکن\nمسکن | ۴۰٪\nپس‌انداز | ۳۰%\nهدیه | ۱۰", markdown,
-        )
-        self.assertIn('"value":40.0', produce({**envelope, "answer_markdown": plain_chart})["answer_markdown"])
-        bad_intro = markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)
-        verified_body = public_result(produce({**envelope, "answer_markdown": bad_intro}))
-        self.assertIn("هزینه‌ها را بررسی کنید.", verified_body["answer_markdown"])
-        self.assertIn("### مقایسه", verified_body["answer_markdown"])
-        missing_support = {**envelope, "answer_markdown": markdown.replace("〔1〕", "〔2〕")}
-        self.assertEqual(produce(missing_support)["issues"], ["OUTPUT_SCHEMA_INVALID"])
-        fallback = produce(missing_support, repair=True)
-        self.assertTrue(fallback["quote_fallback"])
-        self.assertEqual(public_result(fallback)["answer_markdown"], quote)
-        with TemporaryDirectory() as folder:
-            cache = ResponseCache(Path(folder), 60, "v18")
-            self.assertIsNone(cache.save("پرسش نمونه", fallback, contextual=False))
-            self.assertIsNone(cache.read("پرسش نمونه", contextual=False))
-        invalid_quote = {**envelope, "citations": [{"source": 1, "quote": "شاهد ناموجود"}]}
-        self.assertEqual(public_result(produce(invalid_quote))["state"], "REVIEW_REQUIRED")
-
-        plain_table = (
-            "### مقایسه خرید و اجاره\n\n"
-            "گزینه | توضیح\n:-- | ---: |\n"
-            "خرید | تعهدهای آن را بررسی کنید.\n"
-            "| اجاره | هزینه‌ها را مقایسه کنید. |\n\n"
-            "### بخش خالی\n\n> نکتهٔ مستند. [1]"
-        )
-        sources_wire = ("<<<ANSWER>>>\n" + plain_table + "\n<<<END_ANSWER>>>\n<<<SOURCES>>>\n"
-                        "سطر خراب\nc1 | " + quote + "\n<<<END_SOURCES>>>")
-        parsed = parse_answer_content(sources_wire)
-        self.assertIsNone(parsed["citations"][0])
-        parsed["answer_markdown"] = parsed["answer_markdown"].replace("[1]", "[2]")
-        checked_table = public_result(produce(parsed))
-        self.assertEqual(len(checked_table["claims"]), 1)
-        self.assertIn("### مقایسه خرید و اجاره", checked_table["answer_markdown"])
-        self.assertIn("خرید | تعهدهای", checked_table["answer_markdown"])
-        self.assertIn("| اجاره | هزینه‌ها", checked_table["answer_markdown"])
-        self.assertNotIn("### بخش خالی", checked_table["answer_markdown"])
-        self.assertEqual(parse_answer_content(
-            "<<<ANSWER>>>\nNO_ANSWER\n<<<END_ANSWER>>>\n<<<SOURCES>>>\n<<<END_SOURCES>>>"
-        ), {"outcome": "NO_ANSWER", "citations": []})
-
-        purchase = "خرید مالکیت ایجاد می‌کند."
+        validation = dedent(code[code.index("    outcome, resolved, markdown, text_issues"):
+                                 code.index("    status = (")])
+        self.assertNotIn("json.loads", validation)
+        quote = "خرید مالکیت ایجاد می‌کند و اجاره مستلزم پرداخت اجاره‌بهاست."
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
         comparison = (
-            "### مقایسه\n\n| گزینه | نکته |\n| --- | --- |\n"
-            f"| خرید | {purchase}〔1〕 |\n"
-            f"| اجاره | {quote}〔3〕 |\n"
-            "| حدس | شاهد ناموجود〔2〕 |"
+            "سلام! هزینه‌ها را مقایسه کنید.\n\n### مقایسه\n\n"
+            "| گزینه | معیار |\n| --- | --- |\n| خرید | مالکیت ایجاد می‌کند [2] |\n"
+            "| اجاره | مستلزم پرداخت اجاره‌بهاست [2] |\n"
+            "| حدس | شاهد ناموجود [1] |\n\n"
+            "شرایط هر گزینه را جداگانه بررسی کنید.\n\n> **نکتهٔ کلیدی:** هزینه را بررسی کنید. [2]"
         )
-        sources = {1: ({"chunk_id": "c1"}, quote), 2: ({"chunk_id": "c2"}, purchase)}
-        request = {"outcome": "ANSWER", "answer_markdown": comparison, "citations": [
-            {"source": 1, "quote": purchase}, {"source": 1, "quote": "شاهد ناموجود"},
-            {"source": 1, "quote": quote},
-        ]}
-        partial = public_result(produce(request, sources))
-        self.assertEqual(partial["state"], "READY")
-        self.assertEqual([claim["chunk_id"] for claim in partial["claims"]], ["c2", "c1"])
-        self.assertIn("| اجاره |", partial["answer_markdown"])
-        self.assertNotIn("شاهد ناموجود", partial["answer_markdown"])
-        ambiguous = {**sources, 3: ({"chunk_id": "c3"}, purchase)}
-        partial = public_result(produce(request, ambiguous))
-        self.assertNotIn("| خرید |", partial["answer_markdown"])
-        self.assertEqual(len(partial["claims"]), 1)
-        rejected = public_result(produce(request, sources, ["RETURNED_MODEL_REVIEW"]))
-        self.assertEqual(rejected["state"], "REVIEW_REQUIRED")
+        content = f"```markdown\n<< answer >>\n{comparison}\n### منابع\nچیزی نامعتبر\n- c1 ｜ {quote}\n```"
+        namespace = {"message": {"content": content}, "issues": [], "evidence": evidence,
+                     "parse_answer_content": parse_answer_content, "resolve_text_answer": resolve_text_answer}
+        exec(validation, namespace)
+        self.assertEqual(namespace["issues"], [])
+        self.assertEqual(namespace["outcome"], "ANSWER")
+        self.assertEqual(namespace["resolved"][0]["citation"]["quote"], quote)
+        markdown = namespace["markdown"]
+        self.assertTrue(markdown.startswith("هزینه‌ها"))
+        self.assertIn("| اجاره |", markdown)
+        self.assertIn("شرایط هر گزینه را جداگانه بررسی کنید.", markdown)
+        self.assertNotIn("شاهد ناموجود", markdown)
+
+    def test_missing_source_section_recovers_only_a_verified_body_span(self):
+        quote = "ارزش خالص برابر با دارایی‌ها منهای بدهی‌هاست."
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        answer = "<<<ANSWER>>>\n### روش محاسبه\n\nارزش خالص برابر با دارایی ها منهای بدهی هاست."
+        outcome, claims, markdown, issues = resolve_text_answer(parse_answer_content(answer), evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertIn("### روش محاسبه", markdown)
+        self.assertEqual(claims[0]["citation"]["quote"], quote)
+        ungrounded = parse_answer_content("<<<ANSWER>>>\nاین پاسخ شاهدی در منبع ندارد.")
+        self.assertEqual(resolve_text_answer(ungrounded, evidence)[-1], ["VERIFIED_SOURCE_MISSING"])
+        self.assertEqual(resolve_text_answer(parse_answer_content('{"outcome":"ANSWER"}'), evidence)[-1],
+                         ["ANSWER_TEXT_MISSING"])
+
+    def test_repair_uses_the_same_text_validator_and_never_renders_source_fragments(self):
+        from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
+        quote = "برای محاسبه، قیمت نقد و مبلغ کل اقساط را مقایسه کنید."
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        calls = []
+        def generate(timeout, repair):
+            calls.append(repair)
+            content = (f"### محاسبه\n\nپرداخت کل را با قیمت نقد مقایسه کنید.\n\nمنابع:\n{quote}"
+                       if repair else "<<<ANSWER>>>\nچیزی نامرتبط بدون شاهد")
+            outcome, claims, markdown, issues = resolve_text_answer(parse_answer_content(content), evidence)
+            return {"outcome": outcome, "claims": claims, "answer_markdown": markdown, "issues": issues}
+        result = generate_with_bounded_retry(generate, (), producer_issue_category)
+        self.assertEqual(calls, [False, True])
+        self.assertEqual(public_result(result)["state"], "READY")
+        self.assertIn("پرداخت کل را با قیمت نقد مقایسه کنید.", result["answer_markdown"])
+        self.assertNotIn(quote, result["answer_markdown"])
 
     def test_budget_keeps_cited_block_and_cleans_punctuation(self):
         claims = [{"citation": {"quote": "برای بودجه درآمد و مخارج ماه را ثبت کنید."}}]
@@ -629,7 +552,7 @@ class ArvanGatewayTests(unittest.TestCase):
         )
         parsed = parse_answer_content(wire)
         self.assertEqual(parsed["citations"], [{"chunk_id": "1", "quote": quote}])
-        self.assertIsNotNone(unpack_answer(parsed)[0])
+        self.assertEqual(resolve_text_answer(parsed, {1: ({"chunk_id": "c1"}, quote)})[0], "ANSWER")
         result = verified_answer_markdown(parsed["answer_markdown"], [{"citation": {"quote": quote}}])
         self.assertIn(table.replace(" 〔1〕", ""), result)
         self.assertNotIn("```chart", result)
@@ -647,12 +570,11 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(verified_answer_markdown(
             parsed["answer_markdown"], [{"citation": {"quote": quote}}]), quote)
 
-    def test_punctuation_cleaned_after_citations_including_fallback(self):
+    def test_punctuation_cleaned_after_citations(self):
         quote = "تقسیم کنید.. مکث... ادامه دهید.، تمام شد., گام بعد،. پایان ."
         claims = [{"citation": {"quote": quote}}]
         expected = "تقسیم کنید. مکث... ادامه دهید. تمام شد. گام بعد. پایان."
         self.assertEqual(verified_answer_markdown(quote + "〔1〕", claims), expected)
-        self.assertEqual(quote_fallback_markdown(claims), expected)
 
     def test_removed_chart_or_unsupported_list_does_not_leave_dangling_colon(self):
         claims = [{"citation": {"quote": "سهم مسکن ۴۰ درصد است."}}]
@@ -674,27 +596,6 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertTrue(verified_answer_markdown(supported, claims).startswith(lead))
         table = "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |"
         self.assertTrue(verified_answer_markdown(f"{lead}〔1〕\n\n{table}", claims).startswith(lead))
-
-    def test_parse_reproduces_invalid_json_with_multiline_markdown_and_legacy_chart(self):
-        quote = "دارایی منهای بدهی"
-        body = "مقدمهٔ مستقیم.〔1〕\n\n### روش\n\n1. دارایی منهای بدهی.〔1〕"
-        envelope = {"outcome": "ANSWER", "answer_markdown": body,
-                    "citations": [{"source": 1, "quote": quote}]}
-        damaged = json.dumps(envelope, ensure_ascii=False).replace(r"\n", "\n")
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(damaged)
-        fenced = answer_message({"content": "```json\n" + damaged + "\n```"})
-        self.assertEqual(parse_answer_json(fenced["content"]), envelope)
-        unsafe_chart = '```chart\n{"title":"broken chart","items":[]}\n```'
-        damaged = damaged.replace("### روش", unsafe_chart + "\n\n### روش")
-        with self.assertRaises(json.JSONDecodeError):
-            json.loads(damaged, strict=False)
-        recovered = parse_answer_json(damaged)
-        self.assertNotIn("broken chart", recovered["answer_markdown"])
-        self.assertIn("1. دارایی منهای بدهی.", recovered["answer_markdown"])
-        self.assertEqual(recovered["citations"], envelope["citations"])
-        with self.assertRaises(json.JSONDecodeError):
-            parse_answer_json(damaged[:-1])
 
     def test_abstention_does_not_retry_and_late_abstention_times_out(self):
         from src.phase3.rag_runtime.provider_generation import (
@@ -855,7 +756,7 @@ class ArvanQueueTests(unittest.TestCase):
         binding = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
                                  "client", "key12345", "a" * 32, "b" * 32, "c" * 32)
         abstain = {"outcome": "NO_ANSWER", "issues": [], "claims": []}
-        invalid = {"outcome": None, "issues": ["OUTPUT_NOT_VALID_JSON"], "claims": []}
+        invalid = {"outcome": None, "issues": ["ANSWER_TEXT_MISSING"], "claims": []}
         no_response = {"state": "REVIEW_REQUIRED", "outcome": None, "claims": [],
                        "failure": "NO_USABLE_RESPONSE"}
         timeout = {"state": "UNKNOWN", "outcome": None, "claims": [], "failure": "TIMEOUT"}

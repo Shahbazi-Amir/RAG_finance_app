@@ -8,6 +8,7 @@ from src.phase3.rag_runtime.provider_generation import (
     InvalidProviderResponse, PROVIDER_CONTENT_EMPTY, PROVIDER_ENVELOPE_ISSUES,
     PROVIDER_REASONING_ONLY, PROVIDER_REFUSAL, REASONING_MESSAGE_FIELDS, without_reasoning_fields,
 )
+from src.phase3.rag_runtime.answer_presentation import resolve_text_answer
 from src.phase3.rag_runtime.result_contract_gate import has_reasoning_markup
 
 logger = logging.getLogger(__name__)
@@ -31,49 +32,21 @@ def answer_message(message, *, finish_reason=None):
         reason = (PROVIDER_REASONING_ONLY if any(message.get(key) for key in REASONING_MESSAGE_FIELDS)
                   else PROVIDER_CONTENT_EMPTY)
         raise InvalidProviderResponse(reason)
-    if isinstance(content, dict):
-        clean["content"] = json.dumps(content, ensure_ascii=False)
-    elif isinstance(content, str):
-        value = content.strip().removeprefix("\ufeff").strip()
-        fenced = re.fullmatch(r"```(?:json)?\s*(\{.*\})\s*```", value, re.S | re.I)
-        clean["content"] = fenced[1] if fenced else value
+    if isinstance(content, str):
+        clean["content"] = content.strip().removeprefix("\ufeff").strip()
     return clean
 
 
-
-# A complete optional legacy chart can contain unescaped inner JSON quotes.
-# Match only a chart on Markdown line boundaries, including serialized newlines.
-_LEGACY_CHART = re.compile(
-    r'```chart(?:\r?\n|\\[rn])+[ \t]*\{.*?(?:\r?\n|\\[rn])+```(?=(?:\r?\n|\\[rn]|"))',
-    re.S,
-)
-
-
-def parse_answer_json(content):
-    """Allow raw control characters in JSON strings without relaxing the schema."""
-    try:
-        return json.loads(content)
-    except json.JSONDecodeError:
-        # strict=False allows literal newlines and tabs inside string values.
-        # It still rejects truncation, extra prose and unescaped inner quotes.
-        try:
-            return json.loads(content, strict=False)
-        except json.JSONDecodeError:
-            stripped, count = _LEGACY_CHART.subn("", content)
-            if not count:
-                raise
-            return json.loads(stripped, strict=False)
-
-
 _ANSWER_TAG = re.compile(
-    r"^[ \t]*<<<[ \t]*(ANSWER|END_ANSWER|SOURCES|END_SOURCES|CITATIONS_JSON|END_CITATIONS_JSON)"
-    r"[ \t]*>>>[ \t]*(?:\r?\n|$)", re.I | re.M,
+    r"^[ \t]*(?:<{2,3}[ \t]*(?P<tag>ANSWER|END[ _-]+ANSWER|SOURCES|END[ _-]+SOURCES)"
+    r"[ \t]*>{2,3}|(?:#{1,6}[ \t]+)?(?P<heading>SOURCES|منابع)[ \t]*[:：]?)"
+    r"[ \t]*(?:\r?\n|$)", re.I | re.M,
 )
-_OUTER_FENCE = re.compile(r"```(?:json|markdown|md|text)?[ \t]*\r?\n(.*?)\r?\n```", re.I | re.S)
-_PARTIAL_CITATION_ISSUE = re.compile(
-    r"CLAIM_[0-9]+:(?:CITATION_FIELDS_MISSING_OR_INVALID|SOURCE_OUT_OF_RANGE|"
-    r"TEXT_MISSING|QUOTE_MISSING|QUOTE_NOT_IN_REFERENCED_CHUNK)"
-)
+_OUTER_FENCE = re.compile(r"```(?:markdown|md|text)?[ \t]*\r?\n(.*?)\r?\n```", re.I | re.S)
+
+
+def _tag(marker):
+    return re.sub(r"[ _-]+", "_", (marker["tag"] or "SOURCES").upper())
 
 
 def _unfence(text):
@@ -91,10 +64,13 @@ def _source_lines(text):
         row = line.strip()
         if row.startswith("|") and row.endswith("|"):
             row = row[1:-1]
+        row = re.sub(r"^\s*(?:[-*]\s+|\d+[.)]\s+)", "", row)
         chunk, separator, quote = row.partition("|")
-        chunk = re.sub(r"^\s*(?:[-*]\s+|\d+[.)]\s+)", "", chunk).strip().strip("`")
-        citations.append({"chunk_id": chunk, "quote": quote.strip()}
-                         if separator and chunk and quote.strip() else None)
+        if not separator:
+            chunk, separator, quote = row.partition("｜")
+        if not separator:
+            chunk, quote = "", row
+        citations.append({"chunk_id": chunk.strip().strip("`[]"), "quote": quote.strip()})
     return citations
 
 
@@ -105,7 +81,7 @@ def _trailing_chart(text, closing):
 
 def _chart_after_sources(text, markers):
     return next((marker for marker in markers
-                 if marker[1].upper() == "END_SOURCES" and _trailing_chart(text, marker)), None)
+                 if _tag(marker) == "END_SOURCES" and _trailing_chart(text, marker)), None)
 
 
 
@@ -121,7 +97,7 @@ def finish_review_required(message, finish_reason):
     closing = _chart_after_sources(text, markers)
     if closing is None:
         return True
-    kinds = [marker[1].upper() for marker in markers if marker.start() <= closing.start()]
+    kinds = [_tag(marker) for marker in markers if marker.start() <= closing.start()]
     return kinds[-4:] != ["ANSWER", "END_ANSWER", "SOURCES", "END_SOURCES"]
 
 
@@ -129,54 +105,41 @@ def finish_review_required(message, finish_reason):
 def parse_answer_content(content):
     """Use the citations start as a boundary even when END_ANSWER is omitted."""
     if not isinstance(content, str):
-        return parse_answer_json(content)
+        content = ""
     text = _unfence(content)
+    if text.startswith(("{", "[{", "```json")):
+        text = ""
     markers = list(_ANSWER_TAG.finditer(text))
-    answer = next((marker for marker in markers if marker[1].upper() == "ANSWER"), None)
-    if answer is None:
-        return parse_answer_json(text)
-
-    # Work from the citation boundary, so delimiter-like lines inside the
-    # optional answer chart cannot send a native response into the JSON parser.
-    starts = {"SOURCES", "CITATIONS_JSON"}
+    answer = next((marker for marker in markers if _tag(marker) == "ANSWER"), None)
+    start = answer.end() if answer else 0
     chart_boundary = _chart_after_sources(text, markers)
     source = next((marker for marker in reversed(markers)
-                   if marker.start() >= answer.end() and marker[1].upper() in starts
+                   if marker.start() >= start and _tag(marker) == "SOURCES"
                    and (chart_boundary is None or marker.start() < chart_boundary.start())), None)
-    if source is None:
-        return parse_answer_json(text)
-    section = source[1].upper()
-    closing = next((marker for marker in markers
-                    if marker.start() >= source.end() and marker[1].upper() == "END_" + section), None)
+    limit = source.start() if source else len(text)
     answer_end = next((marker for marker in reversed(markers)
-                       if answer.end() <= marker.start() < source.start()
-                       and marker[1].upper() == "END_ANSWER"
-                       and text[marker.end():source.start()].strip() in {"", "```"}), None)
-    markdown = _unfence(text[answer.end():answer_end.start() if answer_end else source.start()])
-    source_text = text[source.end():closing.start() if closing else len(text)]
-    if section == "SOURCES":
-        citations = _source_lines(source_text)
-    else:
-        citations = json.loads(_unfence(source_text), strict=False)
-        if isinstance(citations, dict) and set(citations) == {"citations"}:
-            citations = citations["citations"]
-    chart = _trailing_chart(text, closing)
-    if chart and markdown != "NO_ANSWER":
+                       if start <= marker.start() < limit and _tag(marker) == "END_ANSWER"
+                       and text[marker.end():limit].strip() in {"", "```"}), None)
+    markdown = _unfence(text[start:answer_end.start() if answer_end else limit])
+    citations = []
+    chart = ""
+    if source:
+        closing = next((marker for marker in markers
+                        if marker.start() >= source.end() and _tag(marker) == "END_SOURCES"), None)
+        citations = _source_lines(text[source.end():closing.start() if closing else len(text)])
+        chart = _trailing_chart(text, closing)
+
+    if markdown == "NO_ANSWER" and not citations:
+        return {"outcome": "NO_ANSWER", "citations": []}
+    if markdown == "NO_ANSWER":
+        markdown = ""
+    if chart:
         before, boundary, last = markdown.rpartition("\n\n")
         if boundary and last.rstrip().endswith(("؟", "?")):
             markdown = f"{before}\n\n{chart}\n\n{last}"
         else:
             markdown += "\n\n" + chart
-    if markdown == "NO_ANSWER" and citations == []:
-        return {"outcome": "NO_ANSWER", "citations": []}
     return {"outcome": "ANSWER", "answer_markdown": markdown, "citations": citations}
-
-
-def retain_cited_sections(issues, resolved):
-    """Only per-citation failures may be recovered, and only with real witnesses."""
-    if resolved and issues and all(_PARTIAL_CITATION_ISSUE.fullmatch(issue) for issue in issues):
-        logger.info("ARVAN_PARTIAL_CITATIONS accepted=%d rejected=%d", len(resolved), len(issues))
-        issues.clear()
 
 
 def require_provider_success(status):
@@ -236,9 +199,8 @@ def finalize_generation(result, usage):
 
 RETRYABLE_ANSWER_ISSUES = frozenset({
     *PROVIDER_ENVELOPE_ISSUES,
-    "OUTPUT_NOT_VALID_JSON", "OUTPUT_SCHEMA_INVALID", "NO_ANSWER_HAS_CLAIMS",
-    "INVALID_OUTCOME_OR_MISSING_CLAIM_CITATIONS", "CITATION_FIELDS_MISSING_OR_INVALID",
-    "TEXT_MISSING", "SOURCE_OUT_OF_RANGE", "QUOTE_MISSING", "QUOTE_NOT_IN_REFERENCED_CHUNK",
+    "ANSWER_TEXT_MISSING", "VERIFIED_SOURCE_MISSING",
+    "QUOTE_NOT_IN_REFERENCED_CHUNK",
 })
 
 
@@ -271,6 +233,17 @@ def generate_with_reasoning_retry(generate, reasoning_codes):
 
 def overlay_generation(source):
     """Apply only to the verified upstream text and require exact patch anchors."""
+    start_anchor = '    try:\n        parsed = json.loads(message.get("content"))\n'
+    end_anchor = '    status = (\n'
+    if source.count(start_anchor) != 1 or source.count(end_anchor) != 1:
+        raise ValueError("ARVAN_TEXT_CONTRACT_OVERLAY_ANCHOR_MISMATCH")
+    start = source.index(start_anchor)
+    end = source.index(end_anchor, start)
+    source = source[:start] + (
+        '    outcome, resolved, markdown, text_issues = resolve_text_answer(\n'
+        '        parse_answer_content(message.get("content")), evidence)\n'
+        '    issues.extend(text_issues)\n\n'
+    ) + source[end:]
     replacements = {
         "def generate(root, outputs, source, request_id):":
             "def generate(root, outputs, source, request_id, *, diagnostic_root, gateway_settings, turns=(), provider_timeout=180, reasoning_retry=False):",
@@ -280,40 +253,13 @@ def overlay_generation(source):
             'wrapper[1] + question + wrapper[3] + context + (thread_guidance(turns) if turns else "") + wrapper[5]',
         'system["content"] + "\\n\\n" + rule':
             'answer_system_prompt(reasoning_retry=reasoning_retry)',
-        '1 <= len(claims) <= 5': '1 <= len(claims) <= MAX_ANSWER_CLAIMS',
-        'parsed = json.loads(message.get("content"))':
-            'parsed = parse_answer_content(message.get("content"))',
-        '    resolved = []\n': (
-            '    parsed, markdown = unpack_answer(parsed, evidence) if parsed is not None else (None, None)\n'
-            '    if parsed is None and not issues:\n'
-            '        issues.append("OUTPUT_SCHEMA_INVALID")\n'
-            '    resolved = []\n'
-        ),
-        '                if offset < 0:\n': (
-            '                if offset < 0:\n'
-            '                    number, row, offset, quote = rebind_quote(evidence, number, quote)\n'
-            '                if offset < 0:\n'
-        ),
-        '    status = (\n': (
-            '    quote_fallback = False\n'
-            '    if outcome == "ANSWER":\n'
-            '        retain_cited_sections(issues, resolved)\n'
-            '    if outcome == "ANSWER" and not issues:\n'
-            '        markdown = verified_answer_markdown(markdown, resolved)\n'
-            '        if markdown is None and reasoning_retry:\n'
-            '            markdown = quote_fallback_markdown(resolved)\n'
-            '            quote_fallback = bool(markdown)\n'
-            '        if not markdown:\n'
-            '            issues.append("OUTPUT_SCHEMA_INVALID")\n'
-            '    status = (\n'
-        ),
         '        "claims": resolved,\n': (
             '        "claims": resolved,\n'
-            '        **({"answer_markdown": markdown, "quote_fallback": quote_fallback} if outcome == "ANSWER" and not issues else {}),\n'
+            '        **({"answer_markdown": markdown} if outcome == "ANSWER" and not issues else {}),\n'
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
-            "    from arvan_gateway import answer_message, finish_review_required, parse_answer_content, retain_cited_sections\n"
+            "    from arvan_gateway import answer_message, finish_review_required, parse_answer_content, resolve_text_answer\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
             "    message = answer_message(choice[\"message\"], finish_reason=choice.get(\"finish_reason\"))\n"

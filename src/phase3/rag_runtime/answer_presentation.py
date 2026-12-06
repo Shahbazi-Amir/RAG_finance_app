@@ -20,7 +20,7 @@ _NUMBER = re.compile(r"(?<![\d.])-?\d+(?:\.\d+)?(?![\d.])")
 
 ANSWER_SYSTEM_PROMPT = r"""
 تو مربی سواد مالی فارسی‌زبان، صمیمی، روشن و قابل‌اعتماد برای مخاطب بزرگسال هستی.
-روان و حرفه‌ای حرف بزن. همیشه مخاطب را با ضمیر دوم‌شخص «شما» خطاب کن و از زبان
+بدون سلام و خوشامدگویی، مستقیم و روان بنویس. همیشه مخاطب را با ضمیر دوم‌شخص «شما» خطاب کن و از زبان
 اول‌شخص مخاطب مثل «حقوقم» یا «آینده‌ام» ننویس. زبان اداری و مقدمهٔ کلیشه‌ای را کنار بگذار.
 توصیهٔ ویژهٔ آموزش کودک فقط وقتی مجاز است که پرسش آخر صریحاً دربارهٔ کودک باشد.
 
@@ -74,39 +74,99 @@ CHUNK_ID | نقل‌قول دقیق منبع
 """
 
 
-def unpack_answer(parsed, evidence=None):
-    """Adapt the rich envelope to the pinned engine's existing quote validator."""
-    if parsed in ({"outcome": "NO_ANSWER", "claims": []}, {"outcome": "NO_ANSWER", "citations": []}):
-        return {"outcome": "NO_ANSWER", "claims": []}, None
-    if not isinstance(parsed, dict) or set(parsed) != {"outcome", "answer_markdown", "citations"}:
-        return None, None
-    markdown, citations = parsed["answer_markdown"], parsed["citations"]
-    if (parsed["outcome"] != "ANSWER" or not isinstance(markdown, str)
-            or not isinstance(citations, list)):
-        return None, None
-    prose = _without_charts(markdown)
-    if not 1 <= len(prose.strip()) <= MAX_ANSWER_MARKDOWN or has_reasoning_markup(prose):
-        return None, None
-    chunks = {row["chunk_id"]: number for number, (row, _) in (evidence or {}).items()}
-    claims = []
-    for entry in citations:
-        if not isinstance(entry, dict) or "quote" not in entry:
-            claims.append(None)
+def _source_claim(evidence, number, quote, index):
+    row = None
+    if number in evidence:
+        row, source_text = evidence[number]
+        offset, exact = exact_citation_span(source_text, quote)
+        if offset < 0:
+            row = None
+    if row is None:
+        number, row, offset, exact = rebind_quote(evidence, number, quote)
+    if row is None or offset < 0 or has_reasoning_markup(exact):
+        return None
+    return {
+        "claim_id": index,
+        "text": exact,
+        "citation": {
+            "source_number": number,
+            "chunk_id": row["chunk_id"],
+            "source_id": row.get("source_id"),
+            "quote": exact,
+            "start_char_in_context_chunk": offset,
+            "end_char_in_context_chunk": offset + len(exact),
+            "member_locator_candidates": row.get("member_locators", []),
+        },
+    }
+
+
+def _body_witnesses(prose):
+    """Recover a missing SOURCES block only from text present in the context."""
+    for line in prose.splitlines():
+        if line.lstrip().startswith(("#", "```")):
             continue
-        chunk = entry.get("chunk_id")
-        if isinstance(chunk, str):
-            source = chunks.get(chunk)
-            # Some providers use the source's advertised ordinal in place of its ID.
-            if source is None and re.fullmatch(r"[1-9]|10", chunk):
-                source = int(chunk)
-            if source is None and isinstance(entry["quote"], str) and entry["quote"].strip():
-                source, _, _, _ = rebind_quote(evidence or {}, None, entry["quote"])
-        else:
-            source = entry.get("source")
-            if isinstance(source, str) and re.fullmatch(r"[1-9]|10", source):
-                source = int(source)
-        claims.append({"source": source, "quote": entry["quote"], "text": entry["quote"]})
-    return {"outcome": "ANSWER", "claims": claims}, markdown
+        refs = _references(line)
+        line = _STEP.sub("", _MARKER.sub("", line)).lstrip(" >-*+").replace("**", "")
+        for cell in _table_cells(line):
+            for sentence in re.split(r"(?<=[.!؟؛؟])\s+", cell):
+                if not 4 <= len(sentence.split()) <= 60:
+                    continue
+                yield refs, sentence.strip(" «»\"")
+
+
+def resolve_text_answer(parsed, evidence):
+    """Resolve native source lines without the notebook's legacy claims schema."""
+    if parsed["outcome"] == "NO_ANSWER":
+        return "NO_ANSWER", [], None, []
+    markdown = parsed["answer_markdown"]
+    prose = _without_charts(markdown)
+    if (not 1 <= len(prose.strip()) <= MAX_ANSWER_MARKDOWN
+            or not re.search(r"[\u0621-\u06cc]", prose) or has_reasoning_markup(prose)):
+        return None, [], None, ["ANSWER_TEXT_MISSING"]
+
+    chunks = {row["chunk_id"]: number for number, (row, _) in evidence.items()}
+    claims = []
+    for index, entry in enumerate(parsed["citations"][:MAX_ANSWER_CLAIMS], 1):
+        if not entry:
+            continue
+        label = entry["chunk_id"].translate(_DIGITS)
+        number = chunks.get(entry["chunk_id"])
+        if number is None and re.fullmatch(r"[1-9]|10", label):
+            number = int(label)
+        quote = entry["quote"].strip(" «»\"")
+        if len(quote) < 4:
+            continue
+        claim = _source_claim(evidence, number, quote, index)
+        if not claim:
+            fragments = re.split(r"…|\.{3,}|(?<=[.!؟؛])\s+", quote)
+            for fragment in sorted(fragments, key=len, reverse=True):
+                if fragment != quote and len(fragment.split()) >= 5:
+                    claim = _source_claim(evidence, number, fragment.strip(), index)
+                    if claim:
+                        break
+        if claim:
+            claims.append(claim)
+    if not claims:
+        for refs, sentence in _body_witnesses(prose):
+            index = min(refs) if refs else len(claims) + 1
+            if any(c["claim_id"] == index for c in claims):
+                continue
+            claim = _source_claim(evidence, None, sentence, index)
+            if claim and not any(c["text"] == claim["text"] for c in claims):
+                claims.append(claim)
+            if len(claims) == MAX_ANSWER_CLAIMS:
+                break
+    if not claims:
+        return None, [], None, ["VERIFIED_SOURCE_MISSING"]
+    body = verified_answer_markdown(markdown, claims)
+    if not body:
+        return None, claims, None, ["ANSWER_TEXT_MISSING"]
+    lines = body.splitlines()
+    if not any(_HEADING.match(line) or _STEP.match(line) or line.startswith(("|", ">", "- "))
+               or (index + 1 < len(lines) and _table_width(line, lines[index + 1]))
+               for index, line in enumerate(lines)):
+        body = "### پاسخ کوتاه\n\n" + body
+    return "ANSWER", claims, body, []
 
 
 _CHART_FENCE = re.compile(r"^```chart(?:\s|$)", re.I)
@@ -118,7 +178,7 @@ def _chart_end(lines, start):
         line = lines[i].strip()
         if line == "```":
             return i, True
-        if (line.startswith(("#", ">", "```", "<<<")) or _STEP.match(line)
+        if (line.startswith(("#", ">", "```")) or _STEP.match(line)
                 or _MARKER.search(line) and "|" not in line
                 or i + 1 < len(lines) and _table_width(line, lines[i + 1])
                 or i > start and not lines[i - 1].strip() and line and "|" not in line):
@@ -218,17 +278,6 @@ def _clean_citation_punctuation(line):
 
 
 
-def quote_fallback_markdown(claims):
-    """Use only the checked source spans when model prose cannot be grounded."""
-    fallback = []
-    size = 0
-    for quote in dict.fromkeys(" ".join(c["citation"]["quote"].split()) for c in claims):
-        if size + len(quote) <= MAX_ANSWER_MARKDOWN:
-            fallback.append(_clean_citation_punctuation(quote))
-            size += len(quote) + 2
-    return "\n\n".join(fallback)
-
-
 def _table_cells(line):
     stripped = re.sub(r"^\||(?<!\\)\|$", "", line.strip())
     return [cell.strip() for cell in re.split(r"(?<!\\)\|", stripped)]
@@ -283,15 +332,20 @@ def verified_answer_markdown(markdown, claims):
     closing_question = _take_closing_question(lines)
     quotes = {claim.get("claim_id", index): claim["citation"]["quote"]
               for index, claim in enumerate(claims, 1)}
+    prose = _without_charts(markdown)
+    indexed = bool(_references(prose) & quotes.keys())
     output = []
     has_grounded_text = False
     chart_seen = False
 
     def grounded(line, inherited=()):
         refs = _references(line)
-        if refs:
-            return refs <= quotes.keys()
-        plain = re.sub(r"^(?:>\s*|[-*]\s+|\d+[.)]\s+)", "", line.strip())
+        matched = refs & quotes.keys()
+        if indexed and refs and not matched:
+            return False
+        if matched:
+            inherited = matched
+        plain = re.sub(r"^(?:>\s*|[-*]\s+|\d+[.)]\s+)", "", _MARKER.sub("", line).strip())
         plain = " ".join(plain.replace("**", "").split())
         if not plain:
             return False
@@ -306,18 +360,17 @@ def verified_answer_markdown(markdown, claims):
     def block_refs(block):
         return {ref for line in block for ref in _references(line) if ref in quotes}
 
-    # The opening shares the evidence of the following cited structure.
-    # Preserve it only when that structure actually contains verified references.
-    opening_end = next((i for i, line in enumerate(lines) if not line.strip()
-                        or line.lstrip().startswith(("#", "|", ">", "```"))
-                        or _STEP.match(line)), len(lines))
-    opening_refs = block_refs(_without_charts("\n".join(lines[opening_end:])).splitlines()) if opening_end else set()
+    # Unmarked prose belongs to the same grounded answer as its cited blocks.
+    # Check its numbers against the verified witnesses before keeping it.
+    answer_refs = block_refs(prose.splitlines()) or quotes.keys()
 
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
         i += 1
+        if re.fullmatch(r"<{2,3}[^<>]+>{2,3}", stripped):
+            continue
         if _CHART_FENCE.match(stripped):
             end, closed = _chart_end(lines, i)
             if closed and not chart_seen and end - i <= 24:
@@ -364,7 +417,7 @@ def verified_answer_markdown(markdown, claims):
                 output.extend(_STEP.sub(f"{index}. ", step) for index, step in enumerate(retained, 1))
                 has_grounded_text = True
             continue
-        if grounded(line, opening_refs if i <= opening_end else ()):
+        if grounded(line, () if re.match(r"^[-+*]\s+", stripped) else answer_refs):
             output.append(line)
             has_grounded_text = True
         elif (not stripped or re.match(r"^#{1,6}\s+[^\d]+$", stripped)
@@ -375,4 +428,5 @@ def verified_answer_markdown(markdown, claims):
         return None
     cleaned = [_clean_citation_punctuation(line) for line in output]
     body = _close_dangling_introductions(_remove_empty_headings(cleaned)).strip()
+    body = re.sub(r"^(?:سلام|درود)[!！.،,:؛\s]+", "", body).strip()
     return body + "\n\n" + closing_question if closing_question else body
