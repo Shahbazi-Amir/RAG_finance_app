@@ -33,7 +33,7 @@ sys.path.insert(0, str(ROOT / "infra/nb23-v4"))
 try:
     from arvan_gateway import (advisory_style, answer_message, finalize_generation,
                                generate_with_reasoning_retry, isolate_reasoning_content, metadata_issues, producer_issue_category,
-                               multipart_rewrite_guidance, overlay_generation, parse_answer_content, parse_answer_json,
+                               finish_review_required, multipart_rewrite_guidance, overlay_generation, parse_answer_content, parse_answer_json,
                                retain_cited_sections)
     from worker import ENGINE_SHA
 finally:
@@ -439,12 +439,12 @@ class ArvanGatewayTests(unittest.TestCase):
         code = overlay_citation_match(overlay_generation(source.decode()))
         self.assertIn('"content": answer_system_prompt(reasoning_retry=reasoning_retry)', code)
         validation = dedent(code[code.index("    parsed, markdown = unpack_answer"):code.index("    status = (")])
-        quote = "سهم مسکن ۴۰ درصد است. سهم پس‌انداز ۳۰ درصد است."
+        quote = "سهم مسکن ۴۰ درصد است. سهم پس‌انداز ۳۰ درصد است. سهم هدیه ۱۰ درصد است."
         markdown = (
             "هزینه‌ها را بررسی کنید.〔1〕\n\n### مقایسه\n\n"
             "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |\n\n"
             "1. سهم مسکن را بررسی کنید.〔1〕\n\n> **نکتهٔ کلیدی:** سهم مسکن ۴۰ درصد است.〔1〕\n\n"
-            '```chart\n{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40},{"label":"پس‌انداز","value":30}]}\n```\n\n'
+            '```chart\n{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40},{"label":"پس‌انداز","value":30},{"label":"هدیه","value":10}]}\n```\n\n'
             "هزینهٔ ماهانهٔ مسکن را می‌گویید؟"
         )
         envelope = {"outcome": "ANSWER", "answer_markdown": markdown,
@@ -506,7 +506,7 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("هزینهٔ ماهانهٔ مسکن را می‌گویید؟", cleaned["answer_markdown"])
 
         plain_chart = re.sub(
-            r'(?<=```chart\n)[^\n]+', lambda _: "سهم مسکن\nمسکن | ۴۰٪\nپس‌انداز | ۳۰%", markdown,
+            r'(?<=```chart\n)[^\n]+', lambda _: "سهم مسکن\nمسکن | ۴۰٪\nپس‌انداز | ۳۰%\nهدیه | ۱۰", markdown,
         )
         self.assertIn('"value":40.0', produce({**envelope, "answer_markdown": plain_chart})["answer_markdown"])
         bad_intro = markdown.replace("بررسی کنید.〔1〕", "بررسی کنید.", 1)
@@ -616,6 +616,43 @@ class ArvanGatewayTests(unittest.TestCase):
         payload = json.loads(result.split("```chart\n")[1].split("\n```")[0])
         self.assertEqual([item["value"] for item in payload["items"]], [40, 30, 20, 10])
         self.assertNotIn("```chart", verified_answer_markdown(markdown.replace("هدیه | ۱۰", "هدیه | ۱۱"), claims))
+
+    def test_incomplete_optional_chart_cannot_hide_cited_comparison_or_sources(self):
+        quote = "خرید و اجاره شرایط متفاوتی دارند."
+        table = "معیار | گزینه\n--- | ---\nمسکن | خرید و اجاره 〔1〕"
+        wire = (
+            "<<<ANSWER>>>\n### مقایسه\n\n```chart\nنمودار ناقص\n"
+            "<<<SOURCES>>>\nچیز نامعتبر\n```\n\n"
+            "```chart\nبدون پایان\nخراب | ۳۵\n"
+            f"{table}\n<<<END_ANSWER>>>\n```\n"
+            f"<<<SOURCES>>>\n| 1 | {quote} |\n<<<END_SOURCES>>>"
+        )
+        parsed = parse_answer_content(wire)
+        self.assertEqual(parsed["citations"], [{"chunk_id": "1", "quote": quote}])
+        self.assertIsNotNone(unpack_answer(parsed)[0])
+        result = verified_answer_markdown(parsed["answer_markdown"], [{"citation": {"quote": quote}}])
+        self.assertIn(table.replace(" 〔1〕", ""), result)
+        self.assertNotIn("```chart", result)
+        self.assertNotIn("چیز نامعتبر", result)
+
+    def test_provider_length_on_optional_trailing_chart_preserves_complete_answer(self):
+        quote = "درآمدتان را تقسیم کنید."
+        core = f"<<<ANSWER>>>\n{quote}〔1〕\n<<<END_ANSWER>>>\n<<<SOURCES>>>\n1 | {quote}\n<<<END_SOURCES>>>\n"
+        content = core + "```chart\nتقسیم درآمد\nهزینه |"
+        message = {"role": "assistant", "content": content}
+        self.assertFalse(finish_review_required(message, "length"))
+        self.assertTrue(finish_review_required({**message, "content": core}, "length"))
+        self.assertTrue(finish_review_required({**message, "role": "tool"}, "length"))
+        parsed = parse_answer_content(content)
+        self.assertEqual(verified_answer_markdown(
+            parsed["answer_markdown"], [{"citation": {"quote": quote}}]), quote)
+
+    def test_punctuation_cleaned_after_citations_including_fallback(self):
+        quote = "تقسیم کنید.. مکث... ادامه دهید.، تمام شد., گام بعد،. پایان ."
+        claims = [{"citation": {"quote": quote}}]
+        expected = "تقسیم کنید. مکث... ادامه دهید. تمام شد. گام بعد. پایان."
+        self.assertEqual(verified_answer_markdown(quote + "〔1〕", claims), expected)
+        self.assertEqual(quote_fallback_markdown(claims), expected)
 
     def test_removed_chart_or_unsupported_list_does_not_leave_dangling_colon(self):
         claims = [{"citation": {"quote": "سهم مسکن ۴۰ درصد است."}}]

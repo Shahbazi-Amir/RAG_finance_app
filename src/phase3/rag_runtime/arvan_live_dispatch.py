@@ -41,8 +41,8 @@ from src.phase3.rag_runtime.product_manifesto import (
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
     "\nاصلاح را از متن قطعه‌های بازیابی‌شده شروع کن. ابتدا یک جملهٔ کوتاه و پیوسته "
-    "را عیناً کپی کن و شمارهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
-    "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. "
+    "را عیناً کپی کن و شناسهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
+    "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، جدول، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. در تلاش اصلاحی نمودار اختیاری را حذف کن. "
     "در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
     "یا یک گام عملی مستند را توضیح بده و کمبود شاهد برای مثال را روشن بگو. "
     "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
@@ -457,7 +457,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v19").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v20").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

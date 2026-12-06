@@ -30,7 +30,7 @@ ANSWER_SYSTEM_PROMPT = r"""
 در بخش پاسخ فقط NO_ANSWER بگذار و بخش منابع را خالی بگذار. شاهد حدسی نساز.
 
 پاسخ را دقیقاً در قالب متنی زیر بفرست. جداکننده‌ها در خط مستقل باشند. هیچ بخش را
-در قالب JSON ننویس. بیرون چهار جداکننده چیزی ننویس:
+در قالب JSON ننویس. بیرون چهار جداکننده فقط نمودار اختیاریِ توضیح‌داده‌شده در پایین مجاز است.
 
 <<<ANSWER>>>
 متن Markdown مستند با ارجاع [1]
@@ -45,7 +45,8 @@ CHUNK_ID | نقل‌قول دقیق منبع
 شمارهٔ ارجاع، شمارهٔ خط غیرخالی بخش SOURCES از ۱ است. مقدمه را هم مستند کن.
 نقل‌قول‌ها را تغییر نده. برای هر پاراگراف یا ردیف مستند یک نشانگر کافی است. برای مقایسه، نقل‌قول کوتاه و
 دقیق هر گزینه را اول انتخاب کن و فقط همان نکات قابل استناد را وارد جدول کن.
-اگر برای یکی از گزینه‌ها شاهد کافی نیست، آن خانه را خالی بگذار. حداکثر ۱۰ استناد.
+اگر برای یکی از گزینه‌ها شاهد کافی نیست، در همان ردیف کمبود شاهد را بنویس.
+برای گزینه‌های دارای شاهد SOURCES را هرگز خالی نگذار. حداکثر ۱۰ استناد.
 تیترهای کوتاه موضوعی و سطر عنوان و جداکنندهٔ جدول به نشانگر نیاز ندارند.
 جملهٔ اعلام کمبود شاهد می‌تواند خطی با آغاز «در منابع فعلی» و بدون نشانگر باشد.
 
@@ -62,13 +63,13 @@ CHUNK_ID | نقل‌قول دقیق منبع
 پرسش تعاملی پایان را فقط در یک جمله و یک پاراگراف مستقل، بدون شماره یا بولت بیاور.
 پایانِ صرفاً پرسشی که با ؟ تمام می‌شود به نشانگر نیاز ندارد.
 
-اگر [CONTEXT] دست‌کم دو مقدار مقایسه‌ای واقعی برای پاسخ دارد، حتماً یک بلوک
-```chart با همان اعداد و نقل‌قول‌های صریحِ پشتیبان تولید کن. مثال: سهم‌های
-۴۰، ۳۰، ۲۰ و ۱۰ درصد یا دو کران ۲۸ و ۳۶ درصد. این اعداد فقط نمونهٔ ساختارند.
-بدون اعداد مقایسه‌ای یا واحد قابل استناد نمودار نساز.
-خط اول عنوان کوتاه بدون گیومه و هر خط بعد «نام | عدد» باشد، مثل «مسکن | 40».
-بلوک را با ``` ببند. قالب نمودار JSON نیست. هر عدد باید در نقل‌قول‌های SOURCES
-آمده باشد. نمودار درصدی دو تا هشت مقدار متمایز بین صفر تا صد دارد.
+نمودار اختیاری و فقط برای دست‌کم سه دستهٔ مجزا با عدد مقایسه‌ای صریح در
+[CONTEXT] است، مثلاً چهار سهم ۴۰، ۳۰، ۲۰ و ۱۰ درصد یا سه صندوق ۵، ۱۰ و ۵ درصد.
+برای بازهٔ دوعددی یا مقایسهٔ کیفی نمودار ننویس؛ جدول Markdown و باکس نکتهٔ مستند بنویس.
+ابتدا متن، جدول و منابع لازم را کامل کن. فقط پس از خط <<<END_SOURCES>>>،
+در صورت وجود شواهد کافی، یک بلوک ```chart اختیاری اضافه کن. خط اول عنوان
+کوتاه و هر خط بعد «نام دسته | عدد» باشد. بلوک را با ``` ببند. قالب نمودار JSON
+نیست. هر عدد باید در نقل‌قول‌های SOURCES آمده باشد. سه تا هشت برچسب متمایز مجاز است.
 فرایند فکر یا یادداشت داخلی را در پاسخ نیاور.
 """
 
@@ -81,8 +82,10 @@ def unpack_answer(parsed, evidence=None):
         return None, None
     markdown, citations = parsed["answer_markdown"], parsed["citations"]
     if (parsed["outcome"] != "ANSWER" or not isinstance(markdown, str)
-            or not 1 <= len(markdown.strip()) <= MAX_ANSWER_MARKDOWN
-            or has_reasoning_markup(markdown) or not isinstance(citations, list)):
+            or not isinstance(citations, list)):
+        return None, None
+    prose = _without_charts(markdown)
+    if not 1 <= len(prose.strip()) <= MAX_ANSWER_MARKDOWN or has_reasoning_markup(prose):
         return None, None
     chunks = {row["chunk_id"]: number for number, (row, _) in (evidence or {}).items()}
     claims = []
@@ -106,6 +109,38 @@ def unpack_answer(parsed, evidence=None):
     return {"outcome": "ANSWER", "claims": claims}, markdown
 
 
+_CHART_FENCE = re.compile(r"^```chart(?:\s|$)", re.I)
+
+
+def _chart_end(lines, start):
+    """Stop an unfinished chart at the next recognizable Markdown block."""
+    for i in range(start, len(lines)):
+        line = lines[i].strip()
+        if line == "```":
+            return i, True
+        if (line.startswith(("#", ">", "```", "<<<")) or _STEP.match(line)
+                or _MARKER.search(line) and "|" not in line
+                or i + 1 < len(lines) and _table_width(line, lines[i + 1])
+                or i > start and not lines[i - 1].strip() and line and "|" not in line):
+            return i, False
+    return len(lines), False
+
+
+def _without_charts(markdown):
+    lines = markdown.splitlines()
+    kept = []
+    i = 0
+    while i < len(lines):
+        if _CHART_FENCE.match(lines[i].strip()):
+            end, closed = _chart_end(lines, i + 1)
+            i = end + closed
+            kept.append("")
+        else:
+            kept.append(lines[i])
+            i += 1
+    return "\n".join(kept)
+
+
 def _checked_chart(lines, claims):
     if not lines:
         return None
@@ -125,7 +160,7 @@ def _checked_chart(lines, claims):
         chart = {"title": lines[0].strip(), "unit": "%", "items": items}
     if (not isinstance(chart, dict) or set(chart) != {"title", "unit", "items"}
             or chart["unit"] != "%" or not _label(chart["title"], 120)
-            or not isinstance(chart["items"], list) or not 2 <= len(chart["items"]) <= 8):
+            or not isinstance(chart["items"], list) or not 3 <= len(chart["items"]) <= 8):
         return None
     attested = {
         Decimal(match) for claim in claims
@@ -138,7 +173,7 @@ def _checked_chart(lines, claims):
                 or not 0 <= item["value"] <= 100 or Decimal(str(item["value"])) not in attested):
             return None
         labels.append(item["label"])
-    if len({item["value"] for item in chart["items"]}) < 2:
+    if len({" ".join(label.split()).casefold() for label in labels[1:]}) != len(chart["items"]):
         return None
     if not all(Decimal(value) in attested
                for label in labels for value in _NUMBER.findall(label.translate(_DIGITS))):
@@ -177,8 +212,10 @@ def _clean_citation_punctuation(line):
         return line
     line = _MARKER.sub("", line)
     line = re.sub(r"[ \t]+(?=[.,،؛:!؟?])", "", line)
-    line = re.sub(r"([.!؟?])[ \t]*[,،]+", r"\1", line)
-    return re.sub(r"(?<!\.)\.\.(?!\.)", ".", line).rstrip()
+    line = re.sub(r"(?<!\.)\.(?:[ \t]*[,،]+|\.(?!\.))+", ".", line)
+    line = re.sub(r"[,،]+[ \t]*\.(?!\.)", ".", line)
+    return re.sub(r"([!؟?])[ \t]*[,،]+", r"\1", line).rstrip()
+
 
 
 def quote_fallback_markdown(claims):
@@ -187,7 +224,7 @@ def quote_fallback_markdown(claims):
     size = 0
     for quote in dict.fromkeys(" ".join(c["citation"]["quote"].split()) for c in claims):
         if size + len(quote) <= MAX_ANSWER_MARKDOWN:
-            fallback.append(quote)
+            fallback.append(_clean_citation_punctuation(quote))
             size += len(quote) + 2
     return "\n\n".join(fallback)
 
@@ -274,28 +311,27 @@ def verified_answer_markdown(markdown, claims):
     opening_end = next((i for i, line in enumerate(lines) if not line.strip()
                         or line.lstrip().startswith(("#", "|", ">", "```"))
                         or _STEP.match(line)), len(lines))
-    opening_refs = block_refs(lines[opening_end:]) if opening_end else set()
+    opening_refs = block_refs(_without_charts("\n".join(lines[opening_end:])).splitlines()) if opening_end else set()
 
     i = 0
     while i < len(lines):
         line = lines[i]
         stripped = line.strip()
         i += 1
+        if _CHART_FENCE.match(stripped):
+            end, closed = _chart_end(lines, i)
+            if closed and not chart_seen and end - i <= 24:
+                chart = _checked_chart([line for line in lines[i:end] if line.strip()], claims)
+                if chart:
+                    output.extend(("```chart", chart, "```"))
+                    chart_seen = True
+            i = end + closed
+            continue
         if stripped.startswith("```"):
-            # A missing closing fence must not swallow a later paragraph.
-            start = i
-            end = next((j for j in range(start, min(start + 24, len(lines)))
-                        if lines[j].strip().startswith("```")), None)
-            if end is not None and lines[end].strip() == "```":
-                if stripped == "```chart" and not chart_seen:
-                    chart = _checked_chart([line for line in lines[start:end] if line.strip()], claims)
-                    if chart:
-                        output.extend(("```chart", chart, "```"))
-                        chart_seen = True
-                i = end + 1
-            else:
-                while i < len(lines) and lines[i].strip() and not lines[i].lstrip().startswith("```"):
-                    i += 1
+            while i < len(lines) and lines[i].strip() and not lines[i].lstrip().startswith("```"):
+                i += 1
+            if i < len(lines) and lines[i].strip() == "```":
+                i += 1
             continue
         width = _table_width(line, lines[i]) if i < len(lines) else 0
         if width:

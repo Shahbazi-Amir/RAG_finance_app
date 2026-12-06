@@ -88,11 +88,42 @@ def _source_lines(text):
     for line in _unfence(text).splitlines():
         if not line.strip():
             continue
-        chunk, separator, quote = line.partition("|")
+        row = line.strip()
+        if row.startswith("|") and row.endswith("|"):
+            row = row[1:-1]
+        chunk, separator, quote = row.partition("|")
         chunk = re.sub(r"^\s*(?:[-*]\s+|\d+[.)]\s+)", "", chunk).strip().strip("`")
         citations.append({"chunk_id": chunk, "quote": quote.strip()}
                          if separator and chunk and quote.strip() else None)
     return citations
+
+
+def _trailing_chart(text, closing):
+    tail = text[closing.end():].strip() if closing else ""
+    return tail if re.match(r"```chart(?:\s|$)", tail, re.I) else ""
+
+
+def _chart_after_sources(text, markers):
+    return next((marker for marker in markers
+                 if marker[1].upper() == "END_SOURCES" and _trailing_chart(text, marker)), None)
+
+
+
+def finish_review_required(message, finish_reason):
+    if message.get("role") != "assistant":
+        return True
+    if finish_reason == "stop":
+        return False
+    if finish_reason != "length":
+        return True
+    text = message.get("content", "")
+    markers = list(_ANSWER_TAG.finditer(text))
+    closing = _chart_after_sources(text, markers)
+    if closing is None:
+        return True
+    kinds = [marker[1].upper() for marker in markers if marker.start() <= closing.start()]
+    return kinds[-4:] != ["ANSWER", "END_ANSWER", "SOURCES", "END_SOURCES"]
+
 
 
 def parse_answer_content(content):
@@ -101,31 +132,41 @@ def parse_answer_content(content):
         return parse_answer_json(content)
     text = _unfence(content)
     markers = list(_ANSWER_TAG.finditer(text))
-    kinds = [m[1].upper() for m in markers]
-    section = "SOURCES" if "SOURCES" in kinds else "CITATIONS_JSON"
-    closing = "END_" + section
-    expected = ["ANSWER", section]
-    if "END_ANSWER" in kinds:
-        expected.insert(1, "END_ANSWER")
-    if closing in kinds:
-        expected.append(closing)
-    if kinds != expected or text[:markers[0].start()].strip():
+    answer = next((marker for marker in markers if marker[1].upper() == "ANSWER"), None)
+    if answer is None:
         return parse_answer_json(text)
 
-    citations_start = markers[kinds.index(section)]
-    citations_end = markers[-1].start() if kinds[-1] == closing else len(text)
-    if citations_end != len(text) and text[markers[-1].end():].strip():
+    # Work from the citation boundary, so delimiter-like lines inside the
+    # optional answer chart cannot send a native response into the JSON parser.
+    starts = {"SOURCES", "CITATIONS_JSON"}
+    chart_boundary = _chart_after_sources(text, markers)
+    source = next((marker for marker in reversed(markers)
+                   if marker.start() >= answer.end() and marker[1].upper() in starts
+                   and (chart_boundary is None or marker.start() < chart_boundary.start())), None)
+    if source is None:
         return parse_answer_json(text)
-    if "END_ANSWER" in kinds and text[markers[1].end():citations_start.start()].strip():
-        return parse_answer_json(text)
-    markdown = _unfence(text[markers[0].end():markers[1].start()])
-    source_text = text[citations_start.end():citations_end]
+    section = source[1].upper()
+    closing = next((marker for marker in markers
+                    if marker.start() >= source.end() and marker[1].upper() == "END_" + section), None)
+    answer_end = next((marker for marker in reversed(markers)
+                       if answer.end() <= marker.start() < source.start()
+                       and marker[1].upper() == "END_ANSWER"
+                       and text[marker.end():source.start()].strip() in {"", "```"}), None)
+    markdown = _unfence(text[answer.end():answer_end.start() if answer_end else source.start()])
+    source_text = text[source.end():closing.start() if closing else len(text)]
     if section == "SOURCES":
         citations = _source_lines(source_text)
     else:
         citations = json.loads(_unfence(source_text), strict=False)
         if isinstance(citations, dict) and set(citations) == {"citations"}:
             citations = citations["citations"]
+    chart = _trailing_chart(text, closing)
+    if chart and markdown != "NO_ANSWER":
+        before, boundary, last = markdown.rpartition("\n\n")
+        if boundary and last.rstrip().endswith(("؟", "?")):
+            markdown = f"{before}\n\n{chart}\n\n{last}"
+        else:
+            markdown += "\n\n" + chart
     if markdown == "NO_ANSWER" and citations == []:
         return {"outcome": "NO_ANSWER", "citations": []}
     return {"outcome": "ANSWER", "answer_markdown": markdown, "citations": citations}
@@ -272,7 +313,7 @@ def overlay_generation(source):
         ),
         'timeout=180)': 'timeout=provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
-            "    from arvan_gateway import answer_message, parse_answer_content, retain_cited_sections\n"
+            "    from arvan_gateway import answer_message, finish_review_required, parse_answer_content, retain_cited_sections\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
             "    doc, choice = decode_provider_completion(raw)\n"
             "    message = answer_message(choice[\"message\"], finish_reason=choice.get(\"finish_reason\"))\n"
@@ -291,6 +332,8 @@ def overlay_generation(source):
         '    issues = []\n    if doc.get("model") != profile["model"]:\n'
         '        issues.append("RETURNED_MODEL_REVIEW")':
             "    issues = metadata_issues(doc, message, usage, profile)",
+        'message.get("role") != "assistant" or choice.get("finish_reason") != "stop"':
+            'finish_review_required(message, choice.get("finish_reason"))',
         '    details = usage.get("completion_tokens_details")\n'
         '    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None\n'
         '    if reasoning is None:\n        reasoning = usage.get("reasoning_tokens")\n': "",
