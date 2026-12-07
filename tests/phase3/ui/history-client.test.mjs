@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
  HistoryFailure,newSend,newCreate,mergeUnique,sendMessage,createConversation,
- recoverStatus,recoverLiveResult,conversations,messages,failureLabel
+ recoverStatus,recoverLiveResult,conversations,messages,failureLabel,historyErrorCode
 } from '../../../apps/web/src/history/client.ts';
 import {conformsToProductV1} from '../../../apps/web/src/history/product-validation.ts';
 import {liveTechnicalFailureLabel} from '../../../apps/web/src/ui/answer-visibility.ts';
@@ -322,4 +322,21 @@ test('Stop aborts the same Send and status requests without another POST',async(
     await assert.rejects(status,HistoryFailure);
   });
   assert.equal(requests.filter(([,method])=>method==='POST').length,1);
+});
+
+test('chat transport errors keep distinct codes and Persian messages', () => {
+ const cases = [
+   ['timeout', 'TIMEOUT'],
+   ['invalid', 'UNUSABLE_RESPONSE'],
+   ['busy', 'TEMPORARY_UNAVAILABLE'],
+   ['offline', 'NETWORK_OFFLINE'],
+   ['unauthorized', 'QUOTA_OR_SESSION_EXPIRED'],
+ ];
+ const labels = new Set();
+ for (const [reason, code] of cases) {
+   const failure = new HistoryFailure(0, reason);
+   assert.equal(historyErrorCode(failure), code);
+   labels.add(failureLabel(failure));
+ }
+ assert.equal(labels.size, cases.length);
 });

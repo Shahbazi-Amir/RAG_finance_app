@@ -719,3 +719,11 @@ asserted.
 - **Implemented.** `apps/web/src/ui/product-chat.tsx` retains the active chat in the URL after owner validation, restores in-session scroll per chat, exposes authorized folder creation and expands the selected chat’s destination, adds message copy controls, and limits retries to the most recent turn. `apps/web/app/history/history.css` styles copy controls. `tests/phase3/integration/ui/history_accessibility_browser.mjs` checks reload selection, copy availability and latest-only retry.
 - **Tested.** `npm run lint`, `npm run typecheck`, `TMPDIR=/tmp npm test` (163), `npm run build` and `git diff --check` passed. Chrome fixture passed against the production build on loopback. Fixed the initial Turbopack dependency-symlink failure by cloning existing local dependencies into the worktree and updated the retry fixture to address the newest turn.
 - **Open issues and acceptance.** Local fixture evidence only. No deployment, Module 00/01 advancement or supervisor acceptance.
+
+### Chat UX and runtime, milestone 2 — P3M10-A02 (Module 10)
+
+- Baseline is milestone 1 (`209d505`) on `fix/chat-ux-and-runtime`, with `prompt-v20` and `grounded-cache-v29` frozen.
+- Implemented local fragment handling and conversation-scoped dispatch in `src/phase3/rag_runtime/arvan_live_dispatch.py`, cancel and response projection in `apps/api/product_session_api.py`, and per-conversation sends plus distinct Persian notices in `apps/web/src/{history/client.ts,ui/product-chat.tsx}` and `apps/web/app/history/history.css`. Tests cover admission and cancellation in `tests/phase3/api/test_arvan_{turn_policy,live_dispatch}.py` and the error mapping in `tests/phase3/ui/history-client.test.mjs`.
+- Stop releases admission immediately after durable cancellation. Late results do not publish. Existing error fields remain readable alongside the new chat codes.
+- Tested the Python turn-policy, live-dispatch and cache-migration suites (108 passed, 2 skipped, 86 subtests). The API quota integration test could not import local `psycopg` and was deselected on rerun. Ran `npm run lint`, `npm run typecheck`, `TMPDIR=/tmp npm test` (164 passed), `npm run build` and `git diff --check`. The build emitted existing auth tracing warnings.
+- Implementation and local verification recorded. Production verification and supervisor acceptance are pending.

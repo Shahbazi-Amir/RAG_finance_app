@@ -366,3 +366,9 @@
 .message-copy{display:block;margin-block-start:.25rem;padding:.1rem .35rem;border:1px solid transparent;
   border-radius:.35rem;background:transparent;color:inherit;font:inherit;font-size:.85rem;line-height:1.4;cursor:pointer}
 .message-copy:is(:hover,:focus-visible){border-color:currentColor}
+.live-source-notice {
+  border-inline-start: 3px solid #33778c;
+  background: #edf7fa;
+  padding: 10px 13px;
+  border-radius: 8px;
+}

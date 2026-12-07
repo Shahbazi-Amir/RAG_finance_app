@@ -132,7 +132,7 @@ _TOPIC_REQUEST = re.compile(
     r"(?:(?:برای(?:م| من)? |به من )?(?:حرف بزن|توضیح بده|بگو)|چی می دانی)"
 )
 _GREETING = r"(?:سلام|درود|وقت بخیر|صبح بخیر|عصر بخیر|شب بخیر)"
-_SMALLTALK = r"(?:چطوری|چه طوری|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
+_SMALLTALK = r"(?:چطوری|چه طوری|چه طروی|حالت چطوره|حال شما چطوره|خوبی|خوب هستی|حال شما خوبه)"
 _THANKS = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خیلی ممنون|دستت درد نکنه)"
 _SOCIAL = rf"(?:{_GREETING}|{_SMALLTALK}|{_THANKS})"
 
@@ -161,6 +161,8 @@ def conversational_reply(question):
     ):
         if re.fullmatch(pattern, subject):
             return reply
+    if len(subject.split()) <= 1 and not re.fullmatch(_SOCIAL, words) and not is_follow_up(question):
+        return "من به پرسش‌های سواد مالی پاسخ می‌دهم. لطفاً پرسش مالی خود را کامل‌تر بنویسید."
     if _has_financial_cue(question):
         return None
     if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", subject):
@@ -486,8 +488,9 @@ class ArvanLiveDispatch:
 
     def release_slot(self, owner):
         with self.lock:
-            self.active_owners.discard(owner)
-            self.slots.release()
+            if owner in self.active_owners:
+                self.active_owners.remove(owner)
+                self.slots.release()
 
     def _observe(self, action, *args, **kwargs):
         if self.telemetry is not None:
@@ -514,10 +517,11 @@ class ArvanLiveDispatch:
         with self.lock:
             if key in self.attempt_ids:
                 self.cancelled.add(key)
+        self._finish(key, self._result("CANCELLED"))
 
     def _is_cancelled(self, key):
         with self.lock:
-            return key in self.cancelled
+            return key in self.cancelled or key not in self.attempt_ids
 
     def _deadline(self, key):
         with self.lock:
@@ -566,7 +570,7 @@ class ArvanLiveDispatch:
         future.add_done_callback(lambda _: watchdog.cancel())
         watchdog.start()
 
-    def enqueue(self, permit, binding, question, message_id=None, turns=(), *, on_complete=None):
+    def enqueue(self, permit, binding, question, message_id=None, turns=(), *, on_complete=None, slot=None):
         if (not isinstance(permit, CommittedDispatchPermit)
                 or binding.attempt_id != permit.binding.engine_request_id
                 or binding.attempt_request_id != permit.binding.product_request_id
@@ -581,8 +585,16 @@ class ArvanLiveDispatch:
         with self.lock:
             if self.closed or key in self.results:
                 raise DispatchClaimDenied()
+            reservation = slot or binding.owner_user_id
+            if slot is not None:
+                resolved = (binding.owner_user_id, binding.resolved_conversation_id)
+                if slot not in self.active_owners or (resolved != slot and resolved in self.active_owners):
+                    raise DispatchClaimDenied()
+                self.active_owners.remove(slot)
+                self.active_owners.add(resolved)
+                reservation = resolved
             self.results[key] = (None, self._result("PENDING"))
-            self.attempt_ids[key] = (binding.attempt_id, binding.owner_user_id)
+            self.attempt_ids[key] = (binding.attempt_id, reservation)
             self.attempt_deadlines[key] = (monotonic() + LIVE_ATTEMPT_TIMEOUT_SECONDS, watchdog)
             if on_complete is not None:
                 self.completions[key] = on_complete
@@ -609,7 +621,7 @@ class ArvanLiveDispatch:
                 self._schedule_retrieval(key, binding, message_id, question, ())
         except Exception:
             # Queue ownership stays with the sender until submit succeeds.
-            self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR", release=False)
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR", release=slot is not None)
             raise DispatchClaimDenied() from None
 
     def _contextualize(self, key, binding, message_id, question, turns):

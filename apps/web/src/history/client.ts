@@ -45,12 +45,16 @@ export async function dailyQuota():Promise<DailyQuota>{
 }
 
 
+export type ChatErrorCode = 'TIMEOUT'|'UNUSABLE_RESPONSE'|'TEMPORARY_UNAVAILABLE'|
+  'NETWORK_OFFLINE'|'QUOTA_OR_SESSION_EXPIRED'|'NOT_IN_SOURCES';
+type FailureReason = 'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota'|'offline'|'timeout';
+
 export class HistoryFailure extends Error {
   readonly status:number;
-  readonly reason:'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota';
+  readonly reason:FailureReason;
   readonly dailyQuota?:DailyQuota;
   readonly retryAfterSeconds?:number;
-  constructor(status:number,reason:'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota',dailyQuota?:DailyQuota,retryAfterSeconds?:number) {
+  constructor(status:number,reason:FailureReason,dailyQuota?:DailyQuota,retryAfterSeconds?:number) {
     super(reason);this.status=status;this.reason=reason;this.dailyQuota=dailyQuota;this.retryAfterSeconds=retryAfterSeconds;
   }
 }
@@ -144,7 +148,10 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signa
       signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:payload===undefined?undefined:{'Content-Type':'application/json'},
       body:payload===undefined?undefined:JSON.stringify(payload)});
-  }catch{throw new HistoryFailure(0,'unknown');}
+  }catch{
+    const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
+    throw new HistoryFailure(0,offline?'offline':timeout.aborted?'timeout':'unknown');
+  }
   if(!response.ok){
     if(response.status===401||(method==='GET'&&response.status===403))
       throw new HistoryFailure(response.status,'unauthorized');
@@ -163,7 +170,7 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signa
           retryAfter&&/^[1-9][0-9]{0,3}$/.test(retryAfter)&&Number(retryAfter)<=3600?Number(retryAfter):undefined);
       }
     }
-    if(method==='POST'&&response.status>=500)throw new HistoryFailure(response.status,'unknown');
+    if(response.status===504)throw new HistoryFailure(504,'timeout');
     throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
   }
   try{return await response.json();}
@@ -374,6 +381,7 @@ export type StagingLiveResult=Readonly<{
   outcome:'ANSWER'|'NO_ANSWER'|'CLARIFICATION'|'CONVERSATIONAL'|null;
   reply?:string;
   answer_markdown?:string;
+  error_code?:ChatErrorCode;
   failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR'|'NO_USABLE_RESPONSE';
   claims:ReadonlyArray<Readonly<{text:string;quote:string;chunk_id:string}>>;
 }>;
@@ -399,7 +407,8 @@ function liveResult(value:unknown):StagingLiveResult{
     if((outcome==='CONVERSATIONAL'||outcome==='CLARIFICATION')&&
        claims.length===0&&typeof o.reply==='string'&&
        o.reply.trim().length>0&&o.reply.length<=800)return {state,outcome,claims:[],reply:o.reply};
-    if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[]};
+    if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[],
+      ...(o.error_code==='NOT_IN_SOURCES'?{error_code:o.error_code}:{})};
     if(outcome!=='ANSWER'||claims.length<1||claims.length>10)return invalid();
     const markdown=o.answer_markdown;
     if(markdown!==undefined&&(typeof markdown!=='string'||!markdown.trim()||
@@ -418,10 +427,12 @@ function liveResult(value:unknown):StagingLiveResult{
      outcome!==null||claims.length!==0)return invalid();
   if(o.failure!==undefined){
     if(state==='REVIEW_REQUIRED'&&o.failure==='NO_USABLE_RESPONSE')
-      return {state,outcome,claims:[],failure:o.failure};
+      return {state,outcome,claims:[],failure:o.failure,
+        ...(o.error_code==='UNUSABLE_RESPONSE'?{error_code:o.error_code}:{})};
     if(state!=='UNKNOWN'||(o.failure!=='TIMEOUT'&&o.failure!=='PROVIDER_UNAVAILABLE'&&
       o.failure!=='TECHNICAL_ERROR'))return invalid();
-    return {state,outcome,claims:[],failure:o.failure};
+    const code=o.failure==='TIMEOUT'?'TIMEOUT':'TEMPORARY_UNAVAILABLE';
+    return {state,outcome,claims:[],failure:o.failure,...(o.error_code===code?{error_code:code}:{})};
   }
   return {state,outcome,claims:[]};
 }
@@ -556,6 +567,16 @@ export async function recoverRetrievedSources(original:StatusCorrelation):Promis
     generationCalls:o.generation_calls as 0|null,rows};
 }
 
+export function historyErrorCode(err:unknown):ChatErrorCode {
+  if(err instanceof HistoryFailure){
+    if(err.reason==='unauthorized'||err.reason==='quota')return 'QUOTA_OR_SESSION_EXPIRED';
+    if(err.reason==='offline')return 'NETWORK_OFFLINE';
+    if(err.reason==='timeout')return 'TIMEOUT';
+    if(err.reason==='invalid')return 'UNUSABLE_RESPONSE';
+  }
+  return 'TEMPORARY_UNAVAILABLE';
+}
+
 export function failureLabel(err:unknown):string{
   if(!(err instanceof HistoryFailure))return 'خطای نامشخص؛ وضعیت ثبت تأیید نشده است.';
   if(err.reason==='unauthorized')return 'نشست شما معتبر نیست؛ دوباره از صفحهٔ ورود وارد شوید.';
@@ -566,6 +587,8 @@ export function failureLabel(err:unknown):string{
     const wait=seconds>=60?`حدود ${Math.ceil(seconds/60).toLocaleString('fa-IR')} دقیقهٔ دیگر`:'چند دقیقهٔ دیگر';
     return `سامانه در حال حاضر شلوغ است؛ لطفاً ${wait} دوباره تلاش کنید.`;
   }
+  if(err.reason==='offline')return 'اتصال اینترنت قطع است. پس از برقراری اتصال دوباره تلاش کنید.';
+  if(err.reason==='timeout')return 'زمان پاسخ‌دهی سرویس به پایان رسید. وضعیت ثبت پیام هنوز مشخص نیست.';
   if(err.reason==='conflict')return 'تعارض درخواست؛ این پیام ثبت موفق جدید نیست.';
   if(err.reason==='unknown')return 'نتیجهٔ شبکه نامعلوم است؛ ثبت پیام تأیید نشده است.';
   if(err.reason==='unavailable')return 'ارتباط تاریخچه با API در دسترس نیست؛ به Mock منتقل نمی‌شوید.';

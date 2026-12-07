@@ -606,3 +606,37 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
         assert router.call_count == 2
     finally:
         service.close()
+
+
+@pytest.mark.parametrize("question", ["یک", "چه طروی؟"])
+def test_fragments_and_misspelled_chitchat_skip_retrieval(question):
+    from src.phase3.rag_runtime.arvan_live_dispatch import conversational_reply
+
+    assert "سواد مالی" in conversational_reply(question)
+
+
+def test_stop_releases_only_the_cancelled_chat_slot(tmp_path):
+    service = ArvanLiveDispatch(tmp_path / "unused", Mock())
+    service._schedule_retrieval = Mock()
+    first = ("owner", "chat")
+    other = ("owner", "other-chat")
+    binding = InvitedBinding("owner", "a" * 64, 0, 1, None, "chat",
+                             "client", "key12345", "b" * 32, "c" * 32, "d" * 32)
+    permit = CommittedDispatchPermit("owner", AttemptBinding(
+        binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
+    completion = Mock()
+    try:
+        assert service.reserve_slot(first)
+        service.enqueue(permit, binding, "پرسش مالی", slot=first, on_complete=completion)
+        assert not service.reserve_slot(first)
+        assert service.reserve_slot(other)
+        service.cancel(binding)
+        assert service.reserve_slot(first)
+        assert not service.reserve_slot(other)
+        service._finish(binding.digest(), service._result("UNKNOWN"))
+        assert not service.reserve_slot(first)
+        completion.assert_not_called()
+    finally:
+        service.release_slot(first)
+        service.release_slot(other)
+        service.close()

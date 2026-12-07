@@ -192,6 +192,18 @@ def _signed_history(request, raw_body, expected_path, action, *, coherent_read=F
     return proof, result
 
 
+def _live_result_wire(result):
+    result = user_live_result(result)
+    if result["outcome"] == "NO_ANSWER":
+        return {**result, "error_code": "NOT_IN_SOURCES"}
+    if result["state"] == "REVIEW_REQUIRED":
+        return {**result, "error_code": "UNUSABLE_RESPONSE"}
+    if result["state"] == "UNKNOWN":
+        code = "TIMEOUT" if result.get("failure") == "TIMEOUT" else "TEMPORARY_UNAVAILABLE"
+        return {**result, "error_code": code}
+    return result
+
+
 def _history_error(exc):
     if isinstance(exc, (PreflightDenied, sqlite3.Error)):
         return history._safe_error(
@@ -203,11 +215,14 @@ def _history_error(exc):
     if isinstance(exc, TrustRejected):
         response = history._safe_error(401, "AUTH_REQUIRED", "authorization",
                                        "Authentication required.")
+        response.headers["X-Chat-Error-Code"] = "QUOTA_OR_SESSION_EXPIRED"
         if isinstance(exc, DeviceSessionRejected):
             response.headers["X-Product-Session-Invalid"] = "1"
         return response
     status, code, category = history._exception_code(exc)
     response = history._safe_error(status, code, category, "History unavailable.")
+    if status == 503:
+        response.headers["X-Chat-Error-Code"] = "TEMPORARY_UNAVAILABLE"
     if status == 503 and code == "ENGINE_BUSY":
         response.headers["Retry-After"] = str(BUSY_RETRY_SECONDS)
     return response
@@ -419,7 +434,7 @@ def session_messages(conversation_id: str, request: Request):
                   (attempt["error_code"] or "").startswith("LIVE_")):
                 answers[message] = public_terminal_result(attempt["error_code"])
         document["staging_live_answers"] = {
-            message: user_live_result(result) for message, result in answers.items()
+            message: _live_result_wire(result) for message, result in answers.items()
         }
         return JSONResponse(document)
 
@@ -1004,10 +1019,11 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
         def reserve(ctx):
             nonlocal admitted_owner, binding, message_id, turns
             owner = ctx["owner"]
-            if not service.reserve_slot(owner):
+            slot = (owner, payload["requested_conversation_id"] or payload["client_message_id"])
+            if not service.reserve_slot(slot):
                 service.record_busy(ctx["request_id"])
                 raise history.ApiFailure(503, "ENGINE_BUSY", "technical")
-            admitted_owner = owner
+            admitted_owner = slot
             conn = ctx["conn"]
             prior = None
             if retry_message:
@@ -1068,7 +1084,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
 
     def enqueue(permit, question):
         nonlocal queued
-        service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result)
+        service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result, slot=admitted_owner)
         queued = True
 
     try:
@@ -1135,7 +1151,7 @@ def session_arvan_live_result(request: Request):
             "contract_version": "staging.arvan_live_result.v1",
             "attempt_id": doc["attempt_id"],
             "attempt_trace_id": doc["attempt_trace_id"],
-            **user_live_result(result),
+            **_live_result_wire(result),
         })
     return _signed_read(request, _ARVAN_RESULT_PATH, read, coherent_read=True)
 
@@ -1181,7 +1197,8 @@ async def session_send_message(request: Request, background_tasks: BackgroundTas
                 _run_fixture_send, request, raw_body, payload)
     except QuotaExceeded as exc:
         response = JSONResponse({"code": "DAILY_QUOTA_EXCEEDED", "daily_quota": exc.quota},
-                                status_code=429)
+                                status_code=429,
+                                headers={"X-Chat-Error-Code": "QUOTA_OR_SESSION_EXPIRED"})
     except PreflightDenied:
         response = history._safe_error(
             503, "ENGINE_NOT_CONFIGURED", "technical", "History unavailable.")

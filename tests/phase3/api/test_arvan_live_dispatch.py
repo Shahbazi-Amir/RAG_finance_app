@@ -1106,7 +1106,8 @@ class ArvanQueueTests(unittest.TestCase):
         second_retrieved = Event()
         first = InvitedBinding("owner", "3" * 64, 0, 1, None, "conversation",
                                "client", "key12345", "a" * 32, "b" * 32, "c" * 32)
-        second = replace(first, attempt_id="d" * 32, client_message_id="another")
+        second = replace(first, attempt_id="d" * 32, client_message_id="another",
+                         resolved_conversation_id="other-chat")
 
         def retrieve(req, timeout):
             if req["attempt_id"] == second.attempt_id:
@@ -1125,11 +1126,12 @@ class ArvanQueueTests(unittest.TestCase):
         with patch.object(service, "_exchange", side_effect=retrieve):
             try:
                 for binding in (first, second):
-                    self.assertTrue(service.slots.acquire(blocking=False))
+                    slot = (binding.owner_user_id, binding.resolved_conversation_id)
+                    self.assertTrue(service.reserve_slot(slot))
                     permit = CommittedDispatchPermit("owner", AttemptBinding(
                         binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id,
                     ), uuid4())
-                    service.enqueue(permit, binding, "سؤال")
+                    service.enqueue(permit, binding, "نحوه محاسبه سود مرکب چیست؟", slot=slot)
                     if binding == first:
                         self.assertTrue(generation_entered.wait(5))
                 self.assertTrue(second_retrieved.wait(5))
