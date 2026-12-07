@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import Link from 'next/link';
-import {conversations,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
+import {conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,mergeUnique,folders,updateFolder,type Folder,type ConversationView,type SidebarMutation,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
@@ -139,12 +139,27 @@ function CitationView({citation}:{citation:Citation}){
     <span className="history-note">دلیل انتخاب این منبع در قرارداد فعلی ارائه نشده است.</span>
   </li>;
 }
+function CopyMessage({text}:{text:string}){
+  const [copied,setCopied]=useState(false);
+  const timer=useRef<number|undefined>(undefined);
+  useEffect(()=>()=>window.clearTimeout(timer.current),[]);
+  return <button type="button" className="message-copy" aria-label={copied?'پیام کپی شد':'کپی پیام'}
+    onClick={async ()=>{
+      try{
+        await navigator.clipboard.writeText(text);
+        setCopied(true);
+        window.clearTimeout(timer.current);
+        timer.current=window.setTimeout(()=>setCopied(false),1500);
+      }catch{setCopied(false);}
+    }}><span aria-hidden="true">{copied?'✓':'⧉'}</span></button>;
+}
+
 function AnswerPanel({answer}:{answer:Answer}){
   if(!isVerifiedLiveAnswer(answer))return <p role="status" className="history-note">
     پاسخ نمونه یا تأییدنشده از API دریافت شده و عمداً نمایش داده نمی‌شود.
   </p>;
   return <div className="product-answer" data-testid={'answer-'+answer.answer_id}>
-    {answer.answer_text&&<AnswerMarkdown text={answer.answer_text}/>}
+    {answer.answer_text&&<><AnswerMarkdown text={answer.answer_text}/><CopyMessage text={answer.answer_text}/></>}
     {productOutcomeLabel(answer)&&<p role="status" className="history-note">{productOutcomeLabel(answer)}</p>}
     <p className="history-note" data-testid="answer-confidence">{confidenceLabel(answer)}</p>
     {showCitations&&answer.claims.length>0&&<section aria-label="شواهد این پاسخ" className="product-evidence">
@@ -202,6 +217,8 @@ function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetr
       (result.state==='REVIEW_REQUIRED'?'NO_USABLE_RESPONSE':'TECHNICAL_ERROR'))}</p>
     {onRetry&&<button type="button" className="secondary" onClick={onRetry}>تلاش مجدد</button>}
   </section>;
+  const reply=result.outcome==='NO_ANSWER'?NO_ANSWER_MESSAGE:
+    result.reply ?? result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n');
   return <section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
       ?<AnswerMarkdown text={result.reply ?? ''}/>:
@@ -209,6 +226,7 @@ function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetr
       <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')}/>
       {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
+    {reply&&<CopyMessage text={reply}/>}
     {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"
       data-testid="response-duration">{responseSeconds(responseMs)}</time>}
   </section>;
@@ -346,6 +364,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[conversationMenu]);
   const logoutDialog=useRef<HTMLDialogElement>(null);
   const messageLog=useRef<HTMLDivElement>(null);
+  const scrollPositions=useRef(new Map<string,number>());
+  const restoredPane=useRef<HTMLDivElement|null>(null);
+  const folderCreate=useRef(false);
   const nearBottom=useRef(true);
   const jumpOnSend=useRef(false);
   const seenReplies=useRef(new Set<string>());
@@ -354,6 +375,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [deleting,setDeleting]=useState(false);
   const deletedThreads=useRef(new Set<string>());
   const initialSelection=useRef(true);
+  useLayoutEffect(()=>{
+    if(initialSelection.current)return;
+    const url=new URL(window.location.href);
+    if(selected.startsWith('draft:'))url.searchParams.delete('chat');
+    else url.searchParams.set('chat',selected);
+    window.history.replaceState(window.history.state,'',url);
+  },[selected]);
   const paged=useRef(false);
   const [busy,setBusy]=useState(false);
   const [runtimeCapability,setRuntimeCapability]=useState<RuntimeCapability>(blockedCapability());
@@ -429,6 +457,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     lost.current=true;
     setSessionInvalidated(true);
     ownerFence.current.invalidate();
+    scrollPositions.current.clear();
     const s=sessionStore();if(s)forgetCheckpoints(s);
     for(const controller of controllers.current.values())controller.abort();
     controllers.current.clear();
@@ -496,7 +525,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       setListWarning(false);
       if(!append&&initialSelection.current){
         initialSelection.current=false;
-        if(visible.length)setSelected(current=>current==='draft:new'?visible[0].id:current);
+        const remembered=new URL(window.location.href).searchParams.get('chat');
+        const restored=remembered&&/^[A-Za-z0-9_-]{1,64}$/.test(remembered)?remembered:visible[0]?.id;
+        if(restored)setSelected(current=>current==='draft:new'?restored:current);
       }
       return true;
     }catch(e){
@@ -864,6 +895,29 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     const id='draft:'+crypto.randomUUID();
     setSelected(id);setDrafts(all=>({...all,[id]:''}));
   }
+  async function newConversationInFolder(id:string){
+    if(!logoutCsrf||lost.current||listState!=='ready'||!canSend||folderCreate.current)return;
+    folderCreate.current=true;
+    setSidebarBusy(true);
+    setError('');
+    try{
+      const conversation=await createConversation(newCreate(null));
+      if(lost.current)return;
+      setSelected(conversation);
+      restoreComposer.current=true;
+      await updateConversationSidebar(conversation,{action:'move',value:id},logoutCsrf);
+      if(lost.current)return;
+      setOpenFolders(old=>({...old,[id]:true}));
+      void loadFolder(id);
+      void refreshFolders();
+    }catch(error){
+      if(!invalidate(error))setError('ایجاد گفت‌وگو در پوشه کامل نشد.');
+    }finally{
+      folderCreate.current=false;
+      setSidebarBusy(false);
+      if(!lost.current)void loadList();
+    }
+  }
   async function loadArchive(cursor:string|null=null){
     if(!logoutCsrf||lost.current)return;
     const epoch=++archiveEpoch.current;
@@ -921,7 +975,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         setArchive(old=>({...old,items:old.items.filter(item=>item.id!==target.id)}));
         if(settingsDialog.current?.open)void loadArchive();
       }
-      if(mutation.action==='move')moveDialog.current?.close();
+      if(mutation.action==='move'){
+        moveDialog.current?.close();
+        const folder=mutation.value;
+        if(folder&&target.id===selected&&!openFolders[folder]){
+          setOpenFolders(old=>({...old,[folder]:true}));
+          void loadFolder(folder);
+        }
+      }
       paged.current=false;
       await loadList();
       refreshFolderViews();
@@ -1087,9 +1148,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const pendingDrafts=verifiedPage?[...new Set(Object.values(attempts).filter(a=>
     a.viewId.startsWith('draft:')&&!isTerminal(a.phase)).map(a=>a.viewId))]:[];
   const liveByMessage=new Map(selectedAttempts.filter(a=>a.messageId).map(a=>[a.messageId,a]));
-  const title=(list.items.find(c=>c.id===selected)??archive.items.find(c=>c.id===selected))?.title??'مشاور مالی';
+  const lastUser=[...(messagesFor?.items??[])].reverse().find(m=>m.role==='user');
+  const hasNewerTurn=selectedAttempts.some(a=>!a.retry&&(!a.messageId||!renderedIds.has(a.messageId)));
+  const title=(list.items.find(c=>c.id===selected)??archive.items.find(c=>c.id===selected)??
+    Object.values(folderPages).flatMap(page=>page.items).find(c=>c.id===selected))?.title??'مشاور مالی';
   useLayoutEffect(()=>{
     const pane=messageLog.current;
+    if(pane&&restoredPane.current!==pane&&(messagesFor||selected.startsWith('draft:'))){
+      pane.scrollTop=scrollPositions.current.get(selected)??0;
+      nearBottom.current=pane.scrollHeight-pane.clientHeight-pane.scrollTop<96;
+      restoredPane.current=pane;
+    }
     let finishedHere=false;
     for(const a of Object.values(attempts)){
       const done=a.live?.state==='READY'||a.phase==='answer_committed';
@@ -1103,7 +1172,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       nearBottom.current=true;
     }
     jumpOnSend.current=false;
-  },[attempts,selected]);
+  },[attempts,selected,messagesFor]);
   function conversationRow(c:ConversationView){
     return <div className="conversation-row" key={c.id}><button type="button"
           className={'nav-thread'+(selected===c.id?' is-current':'')}
@@ -1191,6 +1260,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
                 const trigger=event.currentTarget;
                 setFolderMenu(current=>current?.folder.id===folder.id?null:{folder,trigger});
               }}>⋯</button>
+            <button type="button" className="conversation-more" disabled={sidebarBusy||!canSend}
+              aria-label={'گفت‌وگوی جدید در پوشهٔ '+folder.name}
+              onClick={()=>void newConversationInFolder(folder.id)}>＋</button>
           </div>
           <div className="history-list folder-threads" id={'folder-'+folder.id} hidden={!openFolders[folder.id]}>
             {folderPages[folder.id]?.items.map(conversationRow)}
@@ -1475,8 +1547,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         <button type="button" onClick={()=>void refreshHistory(true)}>تلاش مجدد</button>
       </p>}
       </div>
-      <div ref={messageLog} className="history-message-pane" onScroll={e=>{
+      <div key={selected} ref={messageLog} className="history-message-pane" onScroll={e=>{
         const pane=e.currentTarget;
+        if(restoredPane.current===pane)scrollPositions.current.set(selected,pane.scrollTop);
         nearBottom.current=pane.scrollHeight-pane.clientHeight-pane.scrollTop<96;
       }}>
       <div className="history-messages" role="log" aria-label="پیام‌های گفت‌وگوی انتخاب‌شده" aria-live="polite">
@@ -1487,11 +1560,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         {(messagesFor?.items??[]).map(m=>{
           const liveAnswer=messagesFor?.liveAnswers[m.id];
           const attempt=liveByMessage.get(m.id);
-          const retry=canSend&&!busy?()=>void submitQuestion(m.text,m.id):undefined;
+          const retry=canSend&&!busy&&!hasNewerTurn&&!messagesFor?.more&&m.id===lastUser?.id?()=>void submitQuestion(m.text,m.id):undefined;
           return <Fragment key={m.id}>
             <article data-testid={'history-message-'+m.id}
               className={m.role==='user'?'history-user':'history-answer'}>
-              {m.role==='user'?<p className="history-message-text">{m.text}</p>:
+              {m.role==='user'?<><p className="history-message-text">{m.text}</p><CopyMessage text={m.text}/></>:
                 answers.has(m.id)?<AnswerPanel answer={answers.get(m.id)!}/>:
                 <p role="status" className="history-note">پاسخ فاقد شاهد معتبر است؛ محتوای آن نمایش داده نمی‌شود.</p>}
             </article>
@@ -1507,7 +1580,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         })}
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
           <Fragment key={a.record.client_message_id}>
-            {a.question&&<article className="history-user"><p className="history-message-text">{a.question}</p></article>}
+            {a.question&&<article className="history-user"><p className="history-message-text">{a.question}</p><CopyMessage text={a.question}/></article>}
             {a.question&&<LiveProgress attempt={a}/>}
           </Fragment>)}
         {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}

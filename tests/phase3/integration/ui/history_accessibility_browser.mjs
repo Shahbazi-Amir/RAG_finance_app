@@ -87,6 +87,8 @@ try {
       doc.staging_live_answers = {[doc.items[0].message_id]:{
         state:id===ids[0]?'REVIEW_REQUIRED':'UNKNOWN',outcome:null,claims:[]
       }};
+      if(id===ids[1]&&acceptedSend?.id==='msg_scroll_fixture_9')
+        doc.staging_live_answers[acceptedSend.id]={state:'UNKNOWN',outcome:null,claims:[]};
       if(id===ids[1]&&acceptedSend){
         const item={...fixture('valid_user_message'),conversation_id:id,message_id:acceptedSend.id,
           created_at:'2026-02-02T00:00:00Z',text:acceptedSend.question};
@@ -248,6 +250,7 @@ try {
   });
   const rich=log.locator('.answer-markdown').filter({hasText:'پاسخ مستند تاریخچه'});
   await rich.getByText('پاسخ مستند تاریخچه',{exact:true}).waitFor();
+  assert.ok(await log.getByRole('button',{name:'کپی پیام'}).count()>=2);
   assert.equal(await rich.locator('h3').textContent(),'مقایسه');
   assert.equal(await rich.locator('th').count(),2);
   assert.deepEqual(await rich.locator('tbody td').allTextContents(),
@@ -321,27 +324,29 @@ try {
   await page.getByText('سامانه در حال حاضر شلوغ است؛ لطفاً چند دقیقهٔ دیگر دوباره تلاش کنید.').waitFor();
   assert.doesNotMatch(await page.locator('.history-error').textContent(),/۵ ثانیه/);
   engineBusy=false;
-  const retryQuestion='پیام '+titles[1]+' ABC-123';
-  expectedRetry=fixture('valid_user_message').message_id;
+  assert.equal(await log.getByRole('button',{name:'تلاش مجدد',exact:true}).count(),0);
+  const retryQuestion=('متن آزمایشی برای بررسی اسکرول. ').repeat(18).trim();
+  expectedRetry='msg_scroll_fixture_9';
   acceptedSend={id:expectedRetry,question:retryQuestion,result:{
     state:'READY',outcome:'ANSWER',claims:[{text:'پاسخ پس از تلاش مجدد',quote:'شاهد',chunk_id:'chunk_1'}],
   }};
   historyReady=false;
+  await page.reload();
   const draft='پرسش بعدی آماده است';
+  await composer.fill(draft);
   assert.equal(await composer.inputValue(),draft);
   await log.getByRole('button',{name:'تلاش مجدد',exact:true}).click();
   await page.locator('.live-waiting').waitFor();
   assert.equal(await composer.inputValue(),draft);
-  assert.equal(await log.getByText(retryQuestion,{exact:true}).count(),1);
+  assert.equal(await log.getByTestId('history-message-'+expectedRetry).count(),1);
   historyReady=true;
   await log.getByText('پاسخ پس از تلاش مجدد',{exact:true}).waitFor();
-  assert.equal(await log.getByText(retryQuestion,{exact:true}).count(),1);
+  assert.equal(await log.getByTestId('history-message-'+expectedRetry).count(),1);
   assert.equal(await log.getByRole('button',{name:'تلاش مجدد',exact:true}).count(),0);
+  assert.equal(new URL(page.url()).searchParams.get('chat'),ids[1]);
   await page.reload();
-  await page.getByRole('button',{name:'بازکردن فهرست گفت‌وگوها'}).click();
-  await second.click();
   await log.getByText('پاسخ پس از تلاش مجدد',{exact:true}).waitFor();
-  assert.equal(await log.getByText(retryQuestion,{exact:true}).count(),1);
+  assert.equal(await log.getByTestId('history-message-'+expectedRetry).count(),1);
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-login-required').waitFor();
