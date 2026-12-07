@@ -57,6 +57,20 @@ function AnswerChart({chart}: {chart: Chart}) {
   </figure>;
 }
 
+const calloutLabels = /^(?:\*\*|__)?(نکتهٔ? کلیدی|هشدار ریسک|هشدار|تلهٔ? مالی|توجه|مثال واقعی|مثال)(?:\*\*|__)?\s*[:：]/u;
+const formulaLine = /^[^=<>|\n]{2,100}=[^=<>|\n]{1,140}(?:[+−×÷]|\s-\s)[^=<>|\n]+$/u;
+
+function flowParts(line: string) {
+  if (line.length > 180) return null;
+  const parts = line.split(/\s*([←→])\s*/);
+  return parts.length >= 5 && parts.length <= 11 &&
+    parts.every(part => part.trim() && !/[<>|]/.test(part)) ? parts : null;
+}
+
+function FormulaCard({text}: {text: string}) {
+  return <div className="answer-markdown-formula" dir="auto">{inline(text)}</div>;
+}
+
 // All source text is passed to React as text children. Markdown never supplies
 // element names, HTML, attributes, or URLs.
 export function AnswerMarkdown({text}: {text: string}) {
@@ -74,17 +88,29 @@ export function AnswerMarkdown({text}: {text: string}) {
     const line = lines[index];
     const heading = headingPattern.exec(line);
     const list = listPattern.exec(line);
+    const formula = formulaLine.test(line.trim()) && !line.includes("←") && !line.includes("→");
+    const flow = flowParts(line.trim());
     if (!line.trim()) {
       flushParagraph();
       index++;
-    } else if (/^\s*```chart(?:\s|$)/i.test(line)) {
+    } else if (/^\s*```(?:chart|formula)\s*$/i.test(line)) {
       flushParagraph();
+      const chartFence = line.trim().toLowerCase() === '```chart';
       const start = ++index;
-      while (index < lines.length && !/^\s*```\s*$/.test(lines[index])) index++;
-      if (index < lines.length) {
-        const chart = readChart(lines.slice(start, index).join('\n'));
-        if (chart) blocks.push(<AnswerChart key={blocks.length} chart={chart} />);
-        index++;
+      let end = start;
+      while (end < lines.length && !/^\s*```/.test(lines[end])) end++;
+      if (end < lines.length && /^\s*```\s*$/.test(lines[end])) {
+        const payload = lines.slice(start, end).join('\n').trim();
+        if (chartFence) {
+          const chart = readChart(payload);
+          if (chart) blocks.push(<AnswerChart key={blocks.length} chart={chart} />);
+        } else if (payload && payload.length <= 280 && !payload.includes('\n')) {
+          blocks.push(<FormulaCard key={blocks.length} text={payload} />);
+        }
+        index = end + 1;
+      } else {
+        while (index < lines.length && lines[index].trim() && !headingPattern.test(lines[index]) &&
+               !blockBoundary.test(lines[index]) && !listPattern.test(lines[index])) index++;
       }
     } else if (/^\s{0,3}>/.test(line)) {
       flushParagraph();
@@ -93,7 +119,12 @@ export function AnswerMarkdown({text}: {text: string}) {
         quoted.push(lines[index].replace(/^\s{0,3}>[ \t]?/, ''));
         index++;
       }
-      blocks.push(<blockquote key={blocks.length} className="answer-markdown-note">{inline(quoted.join('\n'))}</blockquote>);
+      const label = calloutLabels.exec(quoted[0])?.[1];
+      const tone = label?.startsWith('مثال') ? 'example' : label && !label.startsWith('نکته') ? 'warning' : 'tip';
+      blocks.push(<blockquote key={blocks.length} className={`answer-markdown-note answer-markdown-note--${tone}`}>
+        {tone === 'warning' && <span className="answer-markdown-alert" aria-hidden="true">⚠</span>}
+        <span>{inline(quoted.join('\n'))}</span>
+      </blockquote>);
     } else if (heading) {
       flushParagraph();
       const Heading = (['h1', 'h2', 'h3', 'h4', 'h5', 'h6'] as const)[heading[1].length - 1];
@@ -105,12 +136,31 @@ export function AnswerMarkdown({text}: {text: string}) {
       const List = ordered ? 'ol' : 'ul';
       const items = [];
       let item: RegExpExecArray | null = list;
+      let step = Number(list[1]);
       while (item && (item[1] !== undefined) === ordered) {
-        items.push(<li key={index}>{inline(item[2])}</li>);
+        items.push(<li key={index}>{ordered && <span className="answer-markdown-step-number" aria-hidden="true">
+          {persianNumber.format(step++)}
+        </span>}<span>{inline(item[2])}</span></li>);
         index++;
         item = listPattern.exec(lines[index] ?? '');
       }
-      blocks.push(<List key={blocks.length} start={ordered ? Number(list[1]) : undefined}>{items}</List>);
+      blocks.push(<List key={blocks.length} start={ordered ? Number(list[1]) : undefined}
+        className={ordered ? 'answer-markdown-stepper' : undefined}>{items}</List>);
+    } else if (formula || flow) {
+      flushParagraph();
+      if (formula) {
+        blocks.push(<FormulaCard key={blocks.length} text={line.trim()} />);
+      } else if (flow) {
+        blocks.push(<div key={blocks.length} className="answer-markdown-flow">
+          {flow.filter((_, n) => n % 2 === 0).map((part, n) =>
+            <span className="answer-markdown-flow-unit" key={n}>
+              {n > 0 && <span className="answer-markdown-flow-arrow">{flow[n * 2 - 1]}</span>}
+              <span className="answer-markdown-flow-chip">{inline(part)}</span>
+            </span>
+          )}
+        </div>);
+      }
+      index++;
     } else {
       const header = tableCells(line);
       const separator = tableCells(lines[index + 1] ?? '');

@@ -582,7 +582,7 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertNotIn("۹۹۹", answer)
         self.assertNotIn("عدد فرضی", answer)
         self.assertEqual(verified_answer_markdown("۲. مخارج را ثبت کنید. 【۱】", claims),
-                         "1. مخارج را ثبت کنید.")
+                         "مخارج را ثبت کنید.")
 
     def test_soft_persian_quote_preserves_original_span_and_number(self):
         exact = "هزینهٔ اجاره، با نرخ ۱۲٫۵ درصد، بررسی می‌شود."
@@ -592,6 +592,50 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(quote, exact[:-1])
         self.assertEqual(chunk[offset:offset+len(quote)], quote)
         self.assertEqual(exact_citation_span(chunk, "با نرخ ۱۲۵ درصد")[0], -1)
+
+    def test_final_text_keeps_grounded_warning_list_without_generic_heading_or_stray_word(self):
+        claims = [{"citation": {"quote": "وعدهٔ سود تضمینی و فشار برای تصمیم فوری از نشانه‌های خطر است."}}]
+        text = ("personable\n\n### پاسخ کوتاه\n\nبه نشانه‌های خطر توجه کنید. [1]\n\n"
+                "### نشانه‌ها\n- وعدهٔ سود تضمینی [1]\n"
+                "- تضمین سود ۹۹٪\n- فشار برای تصمیم فوری [1]\n\n> هشدار: با عجله تصمیم نگیرید. [1]")
+        rendered = verified_answer_markdown(text, claims)
+        self.assertTrue(rendered.startswith("به نشانه‌های خطر"))
+        self.assertIn("- وعدهٔ سود تضمینی", rendered)
+        self.assertIn("- فشار برای تصمیم فوری", rendered)
+        self.assertNotIn("۹۹", rendered)
+
+    def test_single_step_has_no_list_lead_and_financial_formula_survives(self):
+        claims = [{"citation": {"quote": "ارزش خالص برابر با دارایی‌ها منهای بدهی‌هاست."}}]
+        text = ("مراحل زیر را دنبال کنید: [1]\n\n۱. کل بدهی را از دارایی کم کنید. [1]\n\n"
+                "```formula\nارزش خالص = دارایی‌ها − بدهی‌ها\n```")
+        rendered = verified_answer_markdown(text, claims)
+        self.assertTrue(rendered.startswith("کل بدهی را از دارایی کم کنید."))
+        self.assertIn("```formula\nارزش خالص = دارایی‌ها − بدهی‌ها\n```", rendered)
+        self.assertNotIn("مراحل زیر", rendered)
+
+    def test_late_evidence_miss_abstains_without_repair(self):
+        from src.phase3.rag_runtime.provider_generation import (
+            generate_with_bounded_retry, provider_request_context,
+        )
+        call = Mock(return_value={"outcome": None, "claims": [], "issues": ["ANSWER_TEXT_MISSING"]})
+        now = iter((44, 44, 49, 49))
+        with provider_request_context("a" * 32, "b" * 32, deadline=150, evidence_deadline=56):
+            result = generate_with_bounded_retry(call, (), producer_issue_category, clock=lambda: next(now))
+        call.assert_called_once_with(55, False)
+        self.assertEqual(public_result(result), {"state": "READY", "outcome": "NO_ANSWER", "claims": []})
+
+    def test_malformed_optional_chart_does_not_trigger_repair_for_grounded_distribution(self):
+        from src.phase3.rag_runtime.provider_generation import generate_with_bounded_retry
+        quote = "سهم خرج ۴۰ درصد، پس‌انداز ۳۰ درصد، سرمایه‌گذاری ۲۰ درصد و هدیه ۱۰ درصد است."
+        wire = f"<<<ANSWER>>>\nتقسیم درآمد را در چهار دسته بررسی کنید. [1]\n<<<END_ANSWER>>>\n<<<SOURCES>>>\nc1 | {quote}\n<<<END_SOURCES>>>"
+        content = wire + "\n```chart\nخراب | ۹۹ <think>metadata</think>"
+        self.assertEqual(metadata_issues(ALIAS, {"content": content}, {}, PROFILE), [])
+        parsed = parse_answer_content(content)
+        outcome, claims, markdown, issues = resolve_text_answer(parsed, {1: ({"chunk_id": "c1"}, quote)})
+        call = Mock(return_value={"outcome": outcome, "claims": claims, "answer_markdown": markdown, "issues": issues})
+        self.assertEqual(generate_with_bounded_retry(call, (), producer_issue_category)["outcome"], "ANSWER")
+        call.assert_called_once()
+        self.assertNotIn("```chart", markdown)
 
     def test_income_chart_and_single_plain_closing_question(self):
         claims = [{"citation": {"quote": "۴۰ درصد خرج، ۳۰ درصد پس‌انداز، ۲۰ درصد سرمایه‌گذاری و ۱۰ درصد هدیه."}}]
@@ -662,7 +706,7 @@ class ArvanGatewayTests(unittest.TestCase):
                 self.assertIn(note, result)
                 self.assertTrue(result.endswith(tail))
                 self.assertNotIn(omitted, result)
-        supported = f"{lead}〔1〕\n\n1. سهم مسکن ۴۰ درصد است.〔1〕"
+        supported = f"{lead}〔1〕\n\n1. سهم مسکن ۴۰ درصد است.〔1〕\n2. سهم مسکن را بررسی کنید.〔1〕"
         self.assertTrue(verified_answer_markdown(supported, claims).startswith(lead))
         table = "| گزینه | معیار |\n| --- | --- |\n| اجاره | سهم مسکن ۴۰ درصد است.〔1〕 |"
         self.assertTrue(verified_answer_markdown(f"{lead}〔1〕\n\n{table}", claims).startswith(lead))
@@ -835,7 +879,7 @@ class ArvanQueueTests(unittest.TestCase):
             (abstain, 1, None, {"state": "READY", "outcome": "NO_ANSWER", "claims": []}),
             (b"", 2, "LIVE_REVIEW_REQUIRED", no_response),
             (b'{"choices":[]}', 2, "LIVE_REVIEW_REQUIRED", no_response),
-            (invalid, 2, "LIVE_REVIEW_REQUIRED", no_response),
+            (invalid, 2, None, {"state": "READY", "outcome": "NO_ANSWER", "claims": []}),
             (TimeoutError(), 1, "LIVE_TIMEOUT", timeout),
             (HTTPError("", 503, "", None, None), 2, "LIVE_PROVIDER_ERROR", unavailable),
         ):

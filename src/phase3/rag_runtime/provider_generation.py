@@ -5,7 +5,7 @@ import json
 import logging
 import re
 from time import monotonic, sleep
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 
 COMPLETION_TOKEN_LIMIT = 4096
 GENERATION_BUDGET_SECONDS = 75
@@ -59,8 +59,8 @@ def without_reasoning_fields(message):
 
 
 @contextmanager
-def provider_request_context(request_id, trace_id, *, deadline=None):
-    token = _REQUEST_CONTEXT.set((request_id, trace_id, monotonic(), deadline))
+def provider_request_context(request_id, trace_id, *, deadline=None, evidence_deadline=None):
+    token = _REQUEST_CONTEXT.set((request_id, trace_id, monotonic(), deadline, evidence_deadline))
     try:
         yield
     finally:
@@ -139,6 +139,14 @@ def overlay_provider_usage(source):
     return source
 
 
+_EVIDENCE_MISSES = frozenset({"ANSWER_TEXT_MISSING", "VERIFIED_SOURCE_MISSING", PROVIDER_CONTENT_EMPTY})
+
+
+def _evidence_abstention():
+    _log_provider_event(event="ARVAN_EVIDENCE_ABSTAIN", reason="INSUFFICIENT_VERIFIED_ANSWER")
+    return {"outcome": "NO_ANSWER", "claims": [], "issues": []}
+
+
 def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
                                 clock=monotonic, pause=sleep):
     """Share one retry between a transient transport error and a repair."""
@@ -146,10 +154,14 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
     context = _REQUEST_CONTEXT.get()
     if context and context[3] is not None:
         deadline = min(deadline, context[3])
+    evidence_deadline = context[4] if context else None
+    evidence_repair = False
     repair = False
     for attempt in range(2):
         remaining = deadline - clock()
         if remaining <= 0:
+            if evidence_repair:
+                return _evidence_abstention()
             raise TimeoutError()
         try:
             result = call(min(RETRY_TIMEOUT_SECONDS if attempt else FIRST_CALL_TIMEOUT_SECONDS,
@@ -159,13 +171,16 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             if issue == PROVIDER_REFUSAL:
                 if clock() >= deadline:
                     raise TimeoutError() from None
-                return {"outcome": None, "claims": [], "issues": [PROVIDER_REFUSAL]}
+                return (_evidence_abstention() if evidence_deadline is not None else
+                        {"outcome": None, "claims": [], "issues": [PROVIDER_REFUSAL]})
             result = {"outcome": None, "claims": [],
                       "issues": [issue if issue in PROVIDER_ENVELOPE_ISSUES else PROVIDER_RESPONSE_INVALID]}
         except HTTPError as exc:
             status = exc.code
             if type(status) is int and 100 <= status <= 599:
                 _log_provider_event(provider_http_status=status)
+            if evidence_repair and status == 504:
+                return _evidence_abstention()
             delay = 0.5
             if (exc.code not in TEMPORARY_PROVIDER_STATUSES or attempt == 1
                     or deadline - clock() < delay + 15):
@@ -174,10 +189,22 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
                                 reason="HTTPError", provider_http_status=status)
             pause(delay)
             continue
+        except (TimeoutError, URLError) as exc:
+            if evidence_repair and isinstance(getattr(exc, "reason", exc), TimeoutError):
+                return _evidence_abstention()
+            raise
+        if evidence_repair and clock() >= deadline:
+            return _evidence_abstention()
         remaining = deadline - clock()
         if remaining <= 0:
             raise TimeoutError()
         issues = result.get("issues")
+        if (evidence_deadline is not None and isinstance(issues, list) and issues
+                and all(isinstance(issue, str) and issue in _EVIDENCE_MISSES for issue in issues)):
+            if attempt == 1 or evidence_deadline - clock() < 15:
+                return _evidence_abstention()
+            deadline = min(deadline, evidence_deadline)
+            evidence_repair = True
         if (attempt == 1 or remaining < 15
                 or not isinstance(issues, list) or not issues):
             return result

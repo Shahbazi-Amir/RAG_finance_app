@@ -70,6 +70,7 @@ MAX_SOURCE_BYTES = 2 * 1024 * 1024
 MAX_RESULTS = 128
 TTL_SECONDS = 900
 LIVE_ATTEMPT_TIMEOUT_SECONDS = 150
+LIVE_EVIDENCE_REVIEW_SECONDS = 56
 QUEUE_WAIT_SECONDS = 128
 WORKER_RESPONSE_TIMEOUT_SECONDS = 55
 BUSY_RETRY_SECONDS = 5
@@ -460,7 +461,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v23").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v24").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service
@@ -745,9 +746,11 @@ class ArvanLiveDispatch:
     def _generate(self, key, binding, message_id, source, turns, share):
         review_reason = None
         try:
+            deadline = self._deadline(key)
+            evidence_deadline = deadline - max(0, LIVE_ATTEMPT_TIMEOUT_SECONDS - LIVE_EVIDENCE_REVIEW_SECONDS)
             with (self._measure(binding, "generation_ms"),
                   provider_request_context(binding.attempt_request_id, binding.attempt_trace_id,
-                                           deadline=self._deadline(key))):
+                                           deadline=deadline, evidence_deadline=evidence_deadline)):
                 producer = (self.generate(source, binding.attempt_id, turns) if turns
                             else self.generate(source, binding.attempt_id))
             if self._is_cancelled(key):

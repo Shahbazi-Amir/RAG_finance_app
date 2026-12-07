@@ -191,9 +191,15 @@ def metadata_issues(doc, message, usage, profile):
         issues.append("REASONING_TOKENS_NONZERO")
     elif not (reported or omission_allowed):
         issues.append("REASONING_COUNT_MISSING")
+    content = message.get("content")
+    if isinstance(content, str):
+        chart_boundary = _chart_after_sources(content, list(_answer_markers(content)))
+        if chart_boundary is not None:
+            content = content[:chart_boundary.end()]
+        content = _CLOSED_CHART.sub("", content)
     if (any(message.get(key) not in (None, "")
             for key in REASONING_MESSAGE_FIELDS)
-            or has_reasoning_markup(message.get("content"))):
+            or has_reasoning_markup(content)):
         issues.append("REASONING_CONTENT_PRESENT")
     return issues
 

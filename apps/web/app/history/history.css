@@ -344,3 +344,21 @@
 .answer-chart-value{font-variant-numeric:tabular-nums}
 .answer-chart-track{grid-column:1/-1;background:#e1edf6;border-radius:999px;overflow:hidden}
 .answer-chart-track > span{display:block;block-size:.48rem;background:#26758c;border-radius:inherit}
+
+.answer-markdown .answer-markdown-note{display:flex;align-items:flex-start;gap:.55rem}
+.answer-markdown .answer-markdown-note--warning{background:#fff1ee;border-inline-start-color:#b7473e;color:#702b27}
+.answer-markdown .answer-markdown-note--example{background:#edf8f2;border-inline-start-color:#27815e;color:#185641}
+.answer-markdown-alert{flex:none;color:#a33d36;font-size:.95em}
+.answer-markdown-formula{padding:.75rem 1rem;text-align:center;border:1px solid #d8e4ef;border-radius:10px;
+  background:#f4f8fc;color:#183252;font-weight:650;unicode-bidi:isolate}
+.answer-markdown .answer-markdown-stepper{list-style:none;padding-inline-start:0}
+.answer-markdown-stepper > li{position:relative;display:grid;grid-template-columns:1.75rem minmax(0,1fr);
+  align-items:start;gap:.65rem;isolation:isolate}
+.answer-markdown-stepper > li:not(:last-child)::before{content:"";position:absolute;inset-inline-start:.85rem;
+  inset-block-start:1.15rem;inset-block-end:-.75rem;border-inline-start:1px solid #bad5df;z-index:-1}
+.answer-markdown-step-number{display:grid;place-items:center;inline-size:1.75rem;block-size:1.75rem;
+  border-radius:50%;background:#dfedf4;color:#194e67;font-weight:700;font-variant-numeric:tabular-nums}
+.answer-markdown-flow{display:flex;align-items:center;flex-wrap:wrap;gap:.35rem .5rem}
+.answer-markdown-flow-unit{display:inline-flex;align-items:center;gap:.5rem;min-inline-size:0;max-inline-size:100%}
+.answer-markdown-flow-chip{padding:.2rem .65rem;border-radius:999px;background:#edf4fb;color:#183252;min-inline-size:0}
+.answer-markdown-flow-arrow{flex:none;color:#28677e}

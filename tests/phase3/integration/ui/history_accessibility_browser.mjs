@@ -233,6 +233,11 @@ try {
     'گزینه | معیار','--- | --- |','خرید | مبلغ اولیه','| اجاره | مبلغ ماهانه |','',
     '1. **گام اول**','2. **گام دوم**','',
     '> **نکتهٔ کلیدی:** متن نکته','',
+    '> **هشدار ریسک:** متن هشدار','',
+    '> مثال واقعی: متن مثال','',
+    '```formula','ثروت خالص = دارایی‌ها − بدهی‌ها','```','',
+    'درآمد خالص = درآمد ناخالص − کسورات','',
+    'درآمد ناخالص ← کسر بیمه و مالیات ← درآمد خالص','',
     '```chart','{"title":"سهم مسکن","unit":"%","items":[{"label":"مسکن","value":40},{"label":"پس‌انداز","value":30},{"label":"سرمایه‌گذاری","value":20},{"label":"هدیه","value":10}]}','```','',
     '```chart','{"title":"RAW_INVALID_CHART_JSON","unit":"%","items":[{"label":"مسکن","value":-1}]}','```','',
     'عدد ماهانه را می‌گویید؟',
@@ -247,8 +252,16 @@ try {
   assert.equal(await rich.locator('th').count(),2);
   assert.deepEqual(await rich.locator('tbody td').allTextContents(),
     ['خرید','مبلغ اولیه','اجاره','مبلغ ماهانه']);
-  assert.deepEqual(await rich.locator('ol li').allTextContents(),['گام اول','گام دوم']);
-  assert.match(await rich.locator('blockquote').textContent(),/نکتهٔ کلیدی/);
+  assert.deepEqual(await rich.locator('ol.answer-markdown-stepper li > span:last-child').allTextContents(),
+    ['گام اول','گام دوم']);
+  assert.deepEqual((await rich.locator('.answer-markdown-step-number').allTextContents()).map(s=>s.trim()),['۱','۲']);
+  assert.match(await rich.locator('.answer-markdown-note--tip').textContent(),/نکتهٔ کلیدی/);
+  assert.match(await rich.locator('.answer-markdown-note--warning .answer-markdown-alert').textContent(),/⚠/);
+  assert.match(await rich.locator('.answer-markdown-note--example').textContent(),/مثال واقعی/);
+  assert.deepEqual(await rich.locator('.answer-markdown-formula').allTextContents(),
+    ['ثروت خالص = دارایی‌ها − بدهی‌ها','درآمد خالص = درآمد ناخالص − کسورات']);
+  assert.deepEqual(await rich.locator('.answer-markdown-flow-chip').allTextContents(),
+    ['درآمد ناخالص','کسر بیمه و مالیات','درآمد خالص']);
   assert.equal(await rich.locator('figcaption').textContent(),'سهم مسکن');
   const values=await rich.locator('.answer-chart-value').allTextContents();
   assert.deepEqual(values.map(value=>value.match(/[۰-۹]+/u)?.[0]),['۴۰','۳۰','۲۰','۱۰']);
@@ -262,7 +275,11 @@ try {
       const chart=el.querySelector('.answer-markdown-chart').getBoundingClientRect();
       const column=[...el.querySelectorAll('th:first-child,td:first-child')].map(cell=>getComputedStyle(cell));
       return column.every(style=>style.minWidth==='96px'&&style.whiteSpace==='nowrap'&&style.wordBreak==='normal')&&
-        table.bottom<=quote.top&&quote.bottom<=chart.top&&
+        table.bottom<=quote.top&&quote.bottom<=chart.top&&getComputedStyle(el).direction==='rtl'&&
+        getComputedStyle(el.querySelector('.answer-markdown-flow')).flexWrap==='wrap'&&
+        getComputedStyle(el.querySelector('.answer-markdown-formula')).textAlign==='center'&&
+        getComputedStyle(el.querySelector('.answer-markdown-note--warning')).backgroundColor!==
+          getComputedStyle(el.querySelector('.answer-markdown-note--example')).backgroundColor&&
         document.documentElement.scrollWidth<=innerWidth+2;
     }));
   }

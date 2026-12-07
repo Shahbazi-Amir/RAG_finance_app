@@ -30,7 +30,7 @@ ANSWER_SYSTEM_PROMPT = r"""
 در بخش پاسخ فقط NO_ANSWER بگذار و بخش منابع را خالی بگذار. شاهد حدسی نساز.
 
 پاسخ را دقیقاً در قالب متنی زیر بفرست. جداکننده‌ها در خط مستقل باشند. هیچ بخش را
-در قالب JSON ننویس. بیرون چهار جداکننده فقط نمودار اختیاریِ توضیح‌داده‌شده در پایین مجاز است.
+در قالب JSON ننویس. بیرون چهار جداکننده فقط نمودارِ توضیح‌داده‌شده در پایین مجاز است.
 
 <<<ANSWER>>>
 متن Markdown مستند با ارجاع [1]
@@ -60,20 +60,24 @@ CHUNK_ID | نقل‌قول دقیق منبع
 درصد یا مثال عددی اضافه نکن مگر خود سؤال صریحاً عدد خواسته باشد و منبع آن موجود باشد.
 اگر وضعیت بازار روز در منابع مشخص نیست، همین محدودیت را کوتاه بگو و مقایسه را کامل کن.
 برای این مقایسه پس از جدول یک > **نکتهٔ کلیدی:** مستند و کوتاه بیاور.
+تیتر «پاسخ کوتاه» را ننویس؛ مستقیماً با مقدمه و سپس زیرتیتر موضوعی شروع کن.
 باکس نکته مکمل توضیح اصلی است. پیش از باکس، دست‌کم یک بند توضیح مستقل از خود مفهوم بیاور.
-برای راهنمای عملی مراحل را با 1. و 2. و 3. به ترتیب اجرا بنویس.
+برای راهنمای عملی فقط وقتی دست‌کم دو گام واقعی داری از لیست شماره‌دار استفاده کن.
+برای یک تک‌نکته، مستقیم همان را بگو و عبارت «مراحل زیر را دنبال کنید» را ننویس.
 برای توضیح مفهومی از زیرتیتر ### و بولت کوتاه با واژه‌های کلیدی بولد استفاده کن.
-هشدار یا قاعدهٔ مهم مستند را در صورت وجود با > **نکتهٔ کلیدی:** برجسته کن.
+قاعدهٔ مهم را با > **نکتهٔ کلیدی:** برجسته کن. برای ریسک، بدهی یا کلاهبرداری از > هشدار: و برای نمونهٔ مستند از > مثال: استفاده کن.
+رابطهٔ مالی مستند را در یک خط مستقل یا یک بلوک یک‌خطی ```formula و فرایند کوتاه را با فلش‌های ← بنویس.
 در پایان یک جمع‌بندی کوتاه یا سؤال طبیعی مطرح کن. اگر برای ادامه لازم است،
 دو یا سه عدد یا شرایط مرتبط را از کاربر بپرس؛ مقدار یا نتیجه را حدس نزن.
 پرسش تعاملی پایان را فقط در یک جمله و یک پاراگراف مستقل، بدون شماره یا بولت بیاور.
 پایانِ صرفاً پرسشی که با ؟ تمام می‌شود به نشانگر نیاز ندارد.
 
-نمودار اختیاری و فقط برای دست‌کم سه دستهٔ مجزا با عدد مقایسه‌ای صریح در
-[CONTEXT] است، مثلاً چهار سهم ۴۰، ۳۰، ۲۰ و ۱۰ درصد یا سه صندوق ۵، ۱۰ و ۵ درصد.
+برای تقسیم‌بندی با دست‌کم سه دستهٔ درصدی صریح در [CONTEXT] حتماً نمودار بساز،
+مثلاً چهار سهم ۴۰، ۳۰، ۲۰ و ۱۰ درصد یا سه صندوق ۵، ۱۰ و ۵ درصد. در موارد دیگر
+نمودار فقط برای دست‌کم سه دستهٔ مجزا با عدد مقایسه‌ای صریح مجاز و اختیاری است.
 برای بازهٔ دوعددی یا مقایسهٔ کیفی نمودار ننویس؛ جدول Markdown و باکس نکتهٔ مستند بنویس.
 ابتدا متن، جدول و منابع لازم را کامل کن. فقط پس از خط <<<END_SOURCES>>>،
-در صورت وجود شواهد کافی، یک بلوک ```chart اختیاری اضافه کن. خط اول عنوان
+نمودار را در یک بلوک ```chart اضافه کن. خط اول عنوان
 کوتاه و هر خط بعد «نام دسته | عدد» باشد. بلوک را با ``` ببند. قالب نمودار JSON
 نیست. هر عدد باید در نقل‌قول‌های SOURCES آمده باشد. سه تا هشت برچسب متمایز مجاز است.
 فرایند فکر یا یادداشت داخلی را در پاسخ نیاور.
@@ -168,11 +172,6 @@ def resolve_text_answer(parsed, evidence):
     body = verified_answer_markdown(markdown, claims)
     if not body or not has_main_answer(body):
         return None, claims, None, ["ANSWER_BODY_MISSING_AFTER_PROJECTION"]
-    lines = body.splitlines()
-    if not any(_HEADING.match(line) or _STEP.match(line) or line.startswith(("|", ">", "- "))
-               or (index + 1 < len(lines) and _table_width(line, lines[index + 1]))
-               for index, line in enumerate(lines)):
-        body = "### پاسخ کوتاه\n\n" + body
     return "ANSWER", claims, body, []
 
 
@@ -211,7 +210,7 @@ def _without_charts(markdown):
 
 
 def _checked_chart(lines, claims):
-    if not lines:
+    if not lines or has_reasoning_markup("\n".join(lines)):
         return None
     if lines[0].lstrip().startswith("{"):
         try:
@@ -403,9 +402,18 @@ def _take_closing_question(lines):
     return questions[-1] if questions else None
 
 
+_GENERIC_HEADING = re.compile(r"^(?:#{1,6}\s+)?(?:\*\*|__)?پاسخ کوتاه\s*(?:[:：.!]|\*\*|__)*$")
+_STRAY_LATIN = re.compile(r"[A-Za-z]{2,32}")
+_BULLET = re.compile(r"^\s*[-+*]\s+")
+_SINGLE_STEP_LEAD = re.compile(r"^(?:برای .{1,100}[،,]\s*)?(?:مراحل (?:زیر|زیر را)|گام‌های زیر).{0,80}[:：.]?$")
+
+
 def verified_answer_markdown(markdown, claims):
     """Keep model-authored blocks intact and check numbers against verified evidence."""
     lines = markdown.strip().splitlines()
+    if lines and _STRAY_LATIN.fullmatch(lines[0].strip()):
+        lines.pop(0)
+    lines = [line for line in lines if not _GENERIC_HEADING.fullmatch(line.strip())]
     closing_question = _take_closing_question(lines)
     quotes = {claim.get("claim_id", index): claim["citation"]["quote"]
               for index, claim in enumerate(claims, 1)}
@@ -453,6 +461,13 @@ def verified_answer_markdown(markdown, claims):
                     chart_seen = True
             i = end + closed
             continue
+        if stripped.lower() == "```formula":
+            if i + 1 < len(lines) and lines[i + 1].strip() == "```":
+                formula = lines[i].strip()
+                if "=" in formula and grounded([formula]):
+                    output.extend(("```formula", formula, "```"))
+                i += 2
+            continue
         if stripped.startswith("```"):
             while i < len(lines) and lines[i].strip() and not lines[i].lstrip().startswith("```"):
                 i += 1
@@ -480,13 +495,23 @@ def verified_answer_markdown(markdown, claims):
                     break
                 i += 1
             steps = [step for step in steps if grounded_numbers([step])]
-            if steps and grounded(steps):
+            if len(steps) == 1 and grounded(steps):
+                preceding = next((idx for idx in range(len(output) - 1, -1, -1)
+                                  if output[idx].strip()), None)
+                if preceding is not None and _SINGLE_STEP_LEAD.fullmatch(_MARKER.sub("", output[preceding]).strip()):
+                    output.pop(preceding)
+                output.append(_STEP.sub("", steps[0]))
+            elif steps and grounded(steps):
                 output.extend(_STEP.sub(f"{index}. ", step) for index, step in enumerate(steps, 1))
+            continue
+        if _BULLET.match(stripped):
+            if grounded([line]):
+                output.append(line)
             continue
         paragraph = [line]
         while i < len(lines) and lines[i].strip():
             next_line = lines[i].lstrip()
-            if (next_line.startswith(("#", "```", "|")) or _STEP.match(next_line)
+            if (next_line.startswith(("#", "```", "|")) or _STEP.match(next_line) or _BULLET.match(next_line)
                     or next_line.startswith(">") != stripped.startswith(">")
                     or i + 1 < len(lines) and _table_width(lines[i], lines[i + 1])):
                 break
