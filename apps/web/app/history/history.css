@@ -350,7 +350,7 @@
 .answer-markdown .answer-markdown-note--example{background:#edf8f2;border-inline-start-color:#27815e;color:#185641}
 .answer-markdown-alert{flex:none;color:#a33d36;font-size:.95em}
 .answer-markdown-formula{padding:.75rem 1rem;text-align:center;border:1px solid #d8e4ef;border-radius:10px;
-  background:#f4f8fc;color:#183252;font-weight:650;unicode-bidi:isolate}
+  background:#f4f8fc;color:#183252;font-weight:650;direction:rtl;unicode-bidi:isolate}
 .answer-markdown .answer-markdown-stepper{list-style:none;padding-inline-start:0}
 .answer-markdown-stepper > li{position:relative;display:grid;grid-template-columns:1.75rem minmax(0,1fr);
   align-items:start;gap:.65rem;isolation:isolate}

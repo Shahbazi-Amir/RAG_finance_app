@@ -66,6 +66,8 @@ CHUNK_ID | نقل‌قول دقیق منبع
 برای یک تک‌نکته، مستقیم همان را بگو و عبارت «مراحل زیر را دنبال کنید» را ننویس.
 برای توضیح مفهومی از زیرتیتر ### و بولت کوتاه با واژه‌های کلیدی بولد استفاده کن.
 قاعدهٔ مهم را با > **نکتهٔ کلیدی:** برجسته کن. برای ریسک، بدهی یا کلاهبرداری از > هشدار: و برای نمونهٔ مستند از > مثال: استفاده کن.
+ترتیب عملوندهای تفریق را از معنی منبع بگیر و وارونگی متن استخراج‌شدهٔ PDF را تکرار نکن.
+برای نمونه، ثروت خالص = دارایی‌ها − بدهی‌ها.
 رابطهٔ مالی مستند را در یک خط مستقل یا یک بلوک یک‌خطی ```formula و فرایند کوتاه را با فلش‌های ← بنویس.
 در پایان یک جمع‌بندی کوتاه یا سؤال طبیعی مطرح کن. اگر برای ادامه لازم است،
 دو یا سه عدد یا شرایط مرتبط را از کاربر بپرس؛ مقدار یا نتیجه را حدس نزن.
@@ -298,6 +300,11 @@ def _table_width(header, divider):
 
 
 _INTERNAL_TAG = re.compile(r"<{2,3}[^<>\r\n]{1,100}>{1,3}")
+_TRUNCATED_INTERNAL_TAG = re.compile(
+    r"^[ \t]*<{2,3}[ \t]*(?:END[ _-]+)?(?:ANSWER|SOURCES|CITATIONS(?:[ _-]+JSON)?)(?![A-Z_])[^\r\n]*",
+    re.I | re.M,
+)
+_INTERNAL_STATUS = re.compile(r"\[\s*(?:NO_ANSWER|READY)\s*\]|(?<![\w\[])NO_ANSWER(?![\w\]])", re.I)
 _SOURCE_LABEL = re.compile(r"(?:chunk(?:[_:-][a-z0-9._:-]*)?|c[0-9]+|[a-f0-9]{16,})", re.I)
 
 
@@ -320,9 +327,13 @@ def _table_end(lines, start, width, chunk_ids=()):
     return end
 
 
+def _strip_internal_labels(text):
+    return _INTERNAL_STATUS.sub("", _INTERNAL_TAG.sub("", text))
+
+
 def split_answer_artifacts(markdown, chunk_ids=()):
     """Separate leaked citation rows while leaving real Markdown tables intact."""
-    lines = _INTERNAL_TAG.sub("", markdown).splitlines()
+    lines = markdown.splitlines()
     kept, sources = [], []
     i = 0
     while i < len(lines):
@@ -331,14 +342,18 @@ def split_answer_artifacts(markdown, chunk_ids=()):
         if _CHART_FENCE.match(stripped):
             end, closed = _chart_end(lines, i + 1)
             if closed:
-                kept.extend(lines[i:end + 1])
+                kept.extend(map(_strip_internal_labels, lines[i:end + 1]))
             i = end + closed
             continue
+        if _TRUNCATED_INTERNAL_TAG.match(line):
+            break
+        line = _strip_internal_labels(line)
+        stripped = line.strip()
         width = _table_width(line, lines[i + 1]) if i + 1 < len(lines) else 0
         if width:
             end = _table_end(lines, i, width, chunk_ids)
             if end > i + 2:
-                kept.extend(lines[i:end])
+                kept.extend(map(_strip_internal_labels, lines[i:end]))
             i = end
             continue
         if stripped.startswith(("|", "｜")) or _looks_like_source(line, chunk_ids):
@@ -351,8 +366,9 @@ def split_answer_artifacts(markdown, chunk_ids=()):
 
 def has_main_answer(markdown):
     lines = _without_charts(markdown).strip().splitlines()
-    _take_closing_question(lines)
+    closing = _take_closing_question(lines)
     in_quote = False
+    body = []
     for line in lines:
         stripped = line.lstrip()
         if not stripped:
@@ -361,8 +377,16 @@ def has_main_answer(markdown):
             in_quote = True
         elif (not in_quote and not stripped.startswith(("#", "```", "در منابع فعلی"))
               and re.search(r"[\u0621-\u06cc]{2}", stripped)):
-            return True
-    return False
+            body.append(stripped)
+    if not body:
+        return False
+    if not closing or any(_STEP.match(line) or _BULLET.match(line) or "|" in line or "=" in line for line in body):
+        return True
+    # A single narrative lead followed by a question is a shell, even with a
+    # heading or a note. Internal decimal points are not sentence boundaries.
+    paragraphs = " ".join(_MARKER.sub("", line).strip() for line in body)
+    return bool(re.search(r'[.!؟?…][»"*]*\s+[^.!؟?…\s]', paragraphs))
+
 
 
 def _remove_empty_headings(lines):

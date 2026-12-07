@@ -260,6 +260,17 @@ try {
   assert.match(await rich.locator('.answer-markdown-note--example').textContent(),/مثال واقعی/);
   assert.deepEqual(await rich.locator('.answer-markdown-formula').allTextContents(),
     ['ثروت خالص = دارایی‌ها − بدهی‌ها','درآمد خالص = درآمد ناخالص − کسورات']);
+  assert.ok(await rich.locator('.answer-markdown-formula').first().evaluate(formula=>{
+    const text=formula.firstChild;
+    const position=term=>{
+      const start=text.textContent.indexOf(term);
+      const range=document.createRange();
+      range.setStart(text,start);
+      range.setEnd(text,start+term.length);
+      return range.getBoundingClientRect().left;
+    };
+    return position('دارایی‌ها')>position('−')&&position('−')>position('بدهی‌ها');
+  }), 'the asset operand precedes subtraction and liabilities in RTL reading order');
   assert.deepEqual(await rich.locator('.answer-markdown-flow-chip').allTextContents(),
     ['درآمد ناخالص','کسر بیمه و مالیات','درآمد خالص']);
   assert.equal(await rich.locator('figcaption').textContent(),'سهم مسکن');
@@ -278,6 +289,8 @@ try {
         table.bottom<=quote.top&&quote.bottom<=chart.top&&getComputedStyle(el).direction==='rtl'&&
         getComputedStyle(el.querySelector('.answer-markdown-flow')).flexWrap==='wrap'&&
         getComputedStyle(el.querySelector('.answer-markdown-formula')).textAlign==='center'&&
+        getComputedStyle(el.querySelector('.answer-markdown-formula')).direction==='rtl'&&
+        getComputedStyle(el.querySelector('.answer-markdown-formula')).unicodeBidi==='isolate'&&
         getComputedStyle(el.querySelector('.answer-markdown-note--warning')).backgroundColor!==
           getComputedStyle(el.querySelector('.answer-markdown-note--example')).backgroundColor&&
         document.documentElement.scrollWidth<=innerWidth+2;

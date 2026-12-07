@@ -41,9 +41,11 @@ from src.phase3.rag_runtime.product_manifesto import (
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
     "\nدر اصلاح هم فقط <<<ANSWER>>> و <<<SOURCES>>> با نشانگر پایان هر بخش را بده. "
-    "ابتدا یک جملهٔ کوتاه و پیوسته "
-    "را عیناً کپی کن و شناسهٔ همان قطعه را ثبت کن. سپس فقط ادعایی را بنویس که "
-    "همان نقل‌قول پشتیبانی می‌کند. نکته‌های مستند دیگر، جدول، عنوان‌ها، شروع و جمع‌بندی را حفظ کن. در تلاش اصلاحی نمودار اختیاری و اعداد بی‌شاهد را حذف کن. اگر پاسخ قبلی فقط تیتر یا باکس داشت، توضیح اصلی را کامل بنویس. برای مقایسه جدول کیفی با هر دو گزینه و نکتهٔ مستند بنویس. "
+    "ابتدا برای هر نکتهٔ مستقل، شاهد پیوستهٔ آن را عیناً از قطعه‌های بازیابی‌شده انتخاب کن. "
+    "تمام نکته‌های مرتبط دارای شاهد را نگه دار. پاسخ را به نخستین نقل‌قول یا یک مقدمه و یک سؤال محدود نکن. "
+    "در پرسش دربارهٔ نشانه‌های خطر یا کلاهبرداری، پس از مقدمه هر نشانهٔ دارای شاهد را "
+    "با یک بولت Markdown و توضیح کوتاه بیاور. اگر فقط بخشی از نشانه‌ها پوشش داده شده، همان‌ها را توضیح بده. "
+    "در مقایسه، جدول کیفی و نکتهٔ مستند را نگه دار. نمودار اختیاری و اعداد بی‌شاهد را حذف کن. "
     "در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن "
     "یا یک گام عملی مستند را توضیح بده و کمبود شاهد برای مثال را روشن بگو. "
     "جملهٔ نمونه، عدد یا نقل‌قول از تاریخچه نساز. اگر شواهد هیچ ادعایی را پشتیبانی "
@@ -461,7 +463,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         version = hashlib.sha256(worker_version.encode() +
                                  (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v24").hexdigest()
+                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v25").hexdigest()
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

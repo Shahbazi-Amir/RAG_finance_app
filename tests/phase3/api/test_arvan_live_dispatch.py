@@ -494,6 +494,36 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("پرداخت کل را با قیمت نقد مقایسه کنید.", result["answer_markdown"])
         self.assertNotIn(quote, result["answer_markdown"])
 
+    def test_repeated_truncated_answer_boundary_and_statuses_do_not_leak(self):
+        quote = "ارزش خالص برابر با دارایی منهای بدهی است."
+        for marker in ("<<<ANSWER", "<<<ANSWER>>>"):
+            with self.subTest(marker=marker):
+                wire = (f"<<<ANSWER>>>\n{quote} [1] [READY] NO_ANSWER [NO_ANSWER]\n"
+                        f"{marker}\nپاراگراف تکراری مدل\n<<<SOURCES>>>\nc1 | {quote}")
+                outcome, _, markdown, issues = resolve_text_answer(
+                    parse_answer_content(wire), {1: ({"chunk_id": "c1"}, quote)})
+                self.assertEqual((outcome, issues, markdown), ("ANSWER", [], quote))
+        self.assertEqual(parse_answer_content("<<<ANSWER>>>\n[NO_ANSWER]")["outcome"], "NO_ANSWER")
+
+    def test_fraud_intro_and_followup_without_signs_is_held_and_not_cached(self):
+        quote = "وعدهٔ سود تضمینی و فشار برای تصمیم فوری از نشانه‌های خطر است."
+        citation = {"text": quote, "citation": {"quote": quote, "chunk_id": "c1"}}
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        opening = "نشانه‌های کلاهبرداری را جدی بگیرید."
+        closing = "می‌خواهید این نشانه‌ها را با هم بررسی کنیم؟"
+        shell = f"{opening} [1]\n\n{closing}"
+        wire = f"<<<ANSWER>>>\n{shell}\n<<<SOURCES>>>\nc1 | {quote}"
+        self.assertEqual(resolve_text_answer(parse_answer_content(wire), evidence)[-1],
+                         ["ANSWER_BODY_MISSING_AFTER_PROJECTION"])
+        with TemporaryDirectory() as folder:
+            cache = ResponseCache(Path(folder), 60, "v25")
+            producer = {"outcome": "ANSWER", "answer_markdown": shell, "claims": [citation], "issues": []}
+            self.assertIsNone(cache.save("نشانه‌های کلاهبرداری؟", producer, contextual=False))
+        complete = shell.replace(closing, "- وعدهٔ سود تضمینی [1]\n- فشار برای تصمیم فوری [1]\n\n" + closing)
+        result = resolve_text_answer(parse_answer_content(wire.replace(shell, complete)), evidence)
+        self.assertEqual(result[-1], [])
+        self.assertIn("- فشار برای تصمیم فوری", result[2])
+
     def test_single_angle_source_boundary_with_no_end_answer(self):
         quote = "دارایی‌ها را با بدهی‌ها مقایسه کنید."
         wire = f"<<<ANSWER>>\n### روش\n\nابتدا دارایی‌ها را ثبت کنید. [1]\n<<< SOURCES >\nc1 | {quote}\n<<<END_SOURCES>"
@@ -506,7 +536,7 @@ class ArvanGatewayTests(unittest.TestCase):
 
     def test_implicit_source_rows_after_closing_question_do_not_leak(self):
         quote = "قیمت نقد و مجموع اقساط را با هم مقایسه کنید."
-        body = "مجموع اقساط را بررسی کنید. [1]\n\nقیمت نقد چقدر است؟"
+        body = "مجموع اقساط را بررسی کنید. آن را با قیمت نقد مقایسه کنید. [1]\n\nقیمت نقد چقدر است؟"
         parsed = parse_answer_content(f"<<<ANSWER>>>\n{body}\n| {quote}\n<<<END_SOURCES>")
         outcome, claims, markdown, issues = resolve_text_answer(parsed, {1: ({"chunk_id": "c1"}, quote)})
         self.assertEqual((outcome, issues), ("ANSWER", []))

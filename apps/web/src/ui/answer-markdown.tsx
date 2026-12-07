@@ -68,7 +68,7 @@ function flowParts(line: string) {
 }
 
 function FormulaCard({text}: {text: string}) {
-  return <div className="answer-markdown-formula" dir="auto">{inline(text)}</div>;
+  return <div className="answer-markdown-formula" dir="rtl">{inline(text)}</div>;
 }
 
 // All source text is passed to React as text children. Markdown never supplies

@@ -37,8 +37,10 @@ def answer_message(message, *, finish_reason=None):
     return clean
 
 
+_TAG_NAME = r"(?:END[ _-]+)?(?:ANSWER|SOURCES|CITATIONS(?:[ _-]+JSON)?)"
 _ANSWER_TAG = re.compile(
-    r"<{2,3}\s*(?P<tag>(?:END[ _-]+)?(?:ANSWER|SOURCES|CITATIONS(?:[ _-]+JSON)?))\s*>{1,3}"
+    rf"<{{2,3}}[ \t]*(?P<tag>{_TAG_NAME})[ \t]*>{{1,3}}"
+    rf"|^[ \t]*<{{2,3}}[ \t]*(?P<incomplete>{_TAG_NAME})(?=[ \t\r\n]|$)"
     r"|^[ \t]*(?:#{1,6}[ \t]+)?(?P<heading>SOURCES|منابع)[ \t]*[:：]?[ \t]*(?:\r?\n|$)",
     re.I | re.M,
 )
@@ -47,7 +49,7 @@ _OUTER_FENCE = re.compile(r"```(?:markdown|md|text)?[ \t]*\r?\n(.*?)\r?\n```", r
 
 
 def _tag(marker):
-    tag = re.sub(r"[ _-]+", "_", (marker["tag"] or "SOURCES").upper())
+    tag = re.sub(r"[ _-]+", "_", (marker["tag"] or marker["incomplete"] or "SOURCES").upper())
     return re.sub(r"CITATIONS(?:_JSON)?$", "SOURCES", tag)
 
 
@@ -129,8 +131,12 @@ def parse_answer_content(content, chunk_ids=()):
     limit = source.start() if source else len(text)
     answer_end = next((marker for marker in markers
                        if start <= marker.start() < limit and _tag(marker) == "END_ANSWER"), None)
-    markdown, leaked = split_answer_artifacts(
-        _unfence(text[start:answer_end.start() if answer_end else limit]), chunk_ids)
+    restart = next((marker for marker in markers
+                    if start <= marker.start() < limit and _tag(marker) in {"ANSWER", "END_SOURCES"}), None)
+    boundaries = [marker.start() for marker in (answer_end, restart) if marker is not None]
+    answer_text = _unfence(text[start:min(boundaries, default=limit)])
+    abstention = bool(re.fullmatch(r"NO_ANSWER|\[\s*NO_ANSWER\s*\]", answer_text, re.I))
+    markdown, leaked = split_answer_artifacts(answer_text, chunk_ids)
     citations = []
     chart = ""
     if source:
@@ -139,13 +145,11 @@ def parse_answer_content(content, chunk_ids=()):
         citations = _source_lines(text[source.end():closing.start() if closing else len(text)])
         chart = _trailing_chart(text, closing)
     if not citations:
-        trailing = text[answer_end.end():limit] if answer_end else ""
+        trailing = text[answer_end.end():limit] if answer_end is not None and restart is None else ""
         citations = _source_lines("\n".join([*leaked, trailing]))
 
-    if markdown == "NO_ANSWER" and not citations:
+    if abstention and not citations:
         return {"outcome": "NO_ANSWER", "citations": []}
-    if markdown == "NO_ANSWER":
-        markdown = ""
     if chart:
         before, boundary, last = markdown.rpartition("\n\n")
         if boundary and last.rstrip().endswith(("؟", "?")):

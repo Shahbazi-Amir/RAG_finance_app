@@ -30,7 +30,8 @@ test('answer Markdown renders typed notes, formulas, steps and flow as safe RTL 
   ].join('\n')}));
   assert.match(html, /dir="rtl"/);
   for (const tone of ['tip', 'warning', 'example']) assert.match(html, new RegExp(`answer-markdown-note--${tone}`));
-  assert.equal((html.match(/class="answer-markdown-formula"/g) ?? []).length, 2);
+  assert.equal((html.match(/class="answer-markdown-formula" dir="rtl"/g) ?? []).length, 2);
+  assert.match(html, /ارزش خالص = دارایی − بدهی/);
   assert.match(html, /<ol[^>]+answer-markdown-stepper/);
   assert.match(html, /answer-markdown-step-number[^>]*>۲/);
   assert.equal((html.match(/class="answer-markdown-flow-chip"/g) ?? []).length, 3);
