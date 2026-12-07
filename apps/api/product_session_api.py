@@ -316,6 +316,24 @@ def session_conversations(request: Request):
                         coherent_read=True)
 
 
+@app.post("/v1/conversations")
+async def session_create_conversation(request: Request):
+    query = request.scope.get("query_string", b"")
+    if not re.fullmatch(rb"folder=[0-9a-f]{32}", query):
+        return _err(422, "INVALID_REQUEST")
+    folder = query[7:].decode("ascii")
+    try:
+        payload, raw = await history._read_body(request, "create_conversation_request", include_raw=True)
+        _, receipt = await run_in_threadpool(
+            _signed_history, request, raw, _HISTORY_PATH,
+            lambda ctx: history.create_conversation(ctx["conn"], ctx["owner"], payload,
+                ctx["request_id"], ctx["trace_id"], folder=folder),
+        )
+        return history._send_success(receipt, 201 if receipt["disposition"] == "created" else 200)
+    except _HISTORY_ERRORS as exc:
+        return _history_error(exc)
+
+
 @app.post("/v1/conversations/{conversation_id}/soft-delete")
 async def session_soft_delete(conversation_id: str, request: Request):
     if not _CONVERSATION_ID.fullmatch(conversation_id):
@@ -410,7 +428,7 @@ def session_messages(conversation_id: str, request: Request):
         return _history_error(history.NotFound())
     path = _HISTORY_PATH + b"/" + conversation_id.encode("ascii") + b"/messages"
     def read(ctx):
-        response = history.messages(conversation_id, request, ctx)
+        response = history.messages(conversation_id, request, {**ctx, "signed_sidebar": True})
         service = _arvan_service()
         if service is None:
             return response

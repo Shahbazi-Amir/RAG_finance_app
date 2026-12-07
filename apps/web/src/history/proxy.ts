@@ -66,9 +66,8 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     const sources=path.length===2&&path[0]==='message-requests'&&
       path[1]==='retrieved-sources'&&request.method==='GET';
     const send=path.length===1&&path[0]==='messages'&&request.method==='POST';
-    // The pinned #53 signed API has no POST create-conversation endpoint.
-    // A new draft becomes a server conversation only with its first Send.
-    if(!(folders||listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting||sidebar||cancelling))
+    const create=stagingRequested()&&path.length===1&&path[0]==='conversations'&&request.method==='POST';
+    if(!(create||folders||listed||thread||status||engineStatus||sources||liveResult||send||quota||deleting||sidebar||cancelling))
       return Response.json({error:'PRODUCT_ROUTE_NOT_AVAILABLE'},{status:503,headers:noStore});
     if(send&&(stagingRequested()?!stagingSendEnabled():
       process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY'))
@@ -104,8 +103,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         return new Response(null,{status:422,headers:noStore});
       signedQuery='?requested_conversation_id='+original+
         '&client_message_id='+client+'&idempotency_key='+key;
-    }else if(deleting||sidebar||folderMutation){
-      if(query.size!==0||!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
+    }else if(deleting||sidebar||folderMutation||create){
+      const folder=query.get('folder');
+      if((create?(query.size!==1||!folder||!/^[0-9a-f]{32}$/.test(folder)):query.size!==0)||!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
         return new Response(null,{status:403,headers:noStore});
       if(deleting){
         if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
@@ -116,6 +116,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
         try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
         catch{return new Response(null,{status:422,headers:noStore});}
+        if(create)signedQuery='?folder='+folder;
       }
     }else if(quota||folders){
       if(query.size!==0)return new Response(null,{status:422,headers:noStore});
@@ -137,7 +138,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       if(retry)signedQuery='?retry='+retry;
     }
     try{
-      const operation=folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':quota?'daily-quota':listed?'history':thread?'messages':
+      const operation=folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send';
       const actual=await productRequest(
         operation,active,signedQuery,thread||deleting||sidebar?path[1]:'',rawBody);

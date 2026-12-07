@@ -476,9 +476,14 @@ def messages(conversation_id: str, request: Request, ctx=Depends(_session)):
         anchor = _initial_anchor(ctx["conn"], ctx["owner"], "messages", conversation_id)
     response = list_messages(ctx["conn"], ctx["owner"], conversation_id,
                              limit=limit, anchor=anchor, last=last,
-                             session_transaction=ctx.get("session_transaction", False))
-    return _page("conversation_messages_page", ctx, response, limit, anchor,
+                             session_transaction=ctx.get("session_transaction", False),
+                             include_sidebar=ctx.get("signed_sidebar", False))
+    sidebar = response.pop("conversation_sidebar", None)
+    page = _page("conversation_messages_page", ctx, response, limit, anchor,
                  "messages", conversation_id)
+    if sidebar is None:
+        return page
+    return JSONResponse({**json.loads(page.body), "conversation_sidebar": sidebar})
 
 
 @app.get("/v1/message-requests/status",

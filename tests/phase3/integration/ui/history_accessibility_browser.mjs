@@ -27,6 +27,7 @@ let acceptedSend = null;
 let historyReady = false;
 let engineBusy = false;
 let expectedRetry = null;
+let detailSidebar = false;
 try {
   const page = await context.newPage();
   page.setDefaultTimeout(10000);
@@ -84,6 +85,9 @@ try {
           message_id:'msg_scroll_fixture_'+index,text:('متن آزمایشی برای بررسی اسکرول. ').repeat(18)});
       }
       doc.answers = [];
+      if(id===ids[1]&&detailSidebar)doc.conversation_sidebar={
+        title:'۱۳',folder_id:'1'.repeat(32),pinned_at:null,
+      };
       doc.staging_live_answers = {[doc.items[0].message_id]:{
         state:id===ids[0]?'REVIEW_REQUIRED':'UNKNOWN',outcome:null,claims:[]
       }};
@@ -344,15 +348,102 @@ try {
   assert.equal(await log.getByTestId('history-message-'+expectedRetry).count(),1);
   assert.equal(await log.getByRole('button',{name:'تلاش مجدد',exact:true}).count(),0);
   assert.equal(new URL(page.url()).searchParams.get('chat'),ids[1]);
+  detailSidebar=true;
   await page.reload();
   await log.getByText('پاسخ پس از تلاش مجدد',{exact:true}).waitFor();
-  assert.equal(await log.getByTestId('history-message-'+expectedRetry).count(),1);
+  await page.getByRole('heading',{name:'۱۳',exact:true}).waitFor();
+  const questionBubble=log.getByTestId('history-message-'+expectedRetry);
+  const answerBubble=log.getByTestId('arvan-live-result');
+  for(const bubble of [questionBubble,answerBubble]){
+    const copy=bubble.locator('xpath=following-sibling::button');
+    assert.equal(await bubble.locator('.message-copy').count(),0);
+    const bubbleBox=await bubble.boundingBox(), copyBox=await copy.boundingBox();
+    assert.ok(copyBox.y>=bubbleBox.y+bubbleBox.height-1);
+    assert.ok(copyBox.width>=28&&copyBox.height>=28);
+  }
   availability = 'revoked';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await page.getByTestId('history-login-required').waitFor();
   assert.equal(await log.getByText(/پیام گفت‌وگوی دوم/).count(), 0);
   assert.equal(writes, 5);
   console.log(engine + ' revoked: History purged after 401 without another write');
+  if(process.env.HISTORY_BROWSER_FOLDER_FIXTURE){
+    await context.addCookies([{name:'__Host-rag-session',value:'a'.repeat(43),url:base.origin.replace('http:','https:'),secure:true}]);
+    const folderPage=await context.newPage();
+    folderPage.setDefaultTimeout(10000);
+    const folder='1'.repeat(32),destination='2'.repeat(32);
+    let activeFolder=folder,created=false,rejectCreate=true;
+    const owner=fixture('valid_conversation').owner_user_id;
+    await folderPage.route('**/history?chat=*',route=>route.continue({headers:{
+      ...route.request().headers(),'x-auth-ci-proxy-proof':process.env.HISTORY_BROWSER_FOLDER_FIXTURE,
+    }}));
+    await folderPage.route('**/api/product-capabilities',route=>route.fulfill({json:{
+      kind:'ui_runtime_capabilities',contract_version:'ui.runtime_capabilities.v2',
+      send_mode:'LIVE_DISPATCH',engine_available:true,generation_available:true,
+    }}));
+    await folderPage.route('**/api/history/**',route=>{
+      const req=route.request(),url=new URL(req.url()),path=url.pathname;
+      if(path.endsWith('/daily-quota'))return route.fulfill({json:{limit:100,remaining:99}});
+      if(path.endsWith('/folders'))return route.fulfill({json:{owner_user_id:owner,items:[
+        {id:folder,name:'طراحی پرامپت',active_count:1},{id:destination,name:'پوشهٔ مقصد',active_count:0},
+      ]}});
+      if(path.endsWith('/sidebar')){
+        activeFolder=req.postDataJSON().value;
+        return route.fulfill({json:{updated:true}});
+      }
+      if(path.endsWith('/conversations')&&req.method()==='POST'){
+        assert.equal(url.searchParams.get('folder'),destination);
+        assert.ok(req.headers()['x-csrf-token']);
+        if(rejectCreate)return route.fulfill({status:503});
+        created=true;
+        const request=req.postDataJSON();
+        const receipt=fixture('valid_history_create_receipt');
+        return route.fulfill({status:201,json:{...receipt,client_conversation_id:request.client_conversation_id,
+          idempotency_key:request.idempotency_key,conversation:{...fixture('valid_conversation'),
+            conversation_id:'created-in-folder',title:null}}});
+      }
+      if(path.endsWith('/conversations')){
+        const doc=fixture('valid_paginated_conversations');
+        doc.items=[];
+        if(url.searchParams.get('folder')==='-')doc.items.push({...fixture('valid_conversation'),
+          conversation_id:ids[1],title:'گفت‌وگوی دیگر'});
+        if(created&&url.searchParams.get('folder')===destination)doc.items.push({...fixture('valid_conversation'),
+          conversation_id:'created-in-folder',title:null});
+        doc.page={limit:20,has_more:false,next_cursor:null};
+        return route.fulfill({json:doc});
+      }
+      const id=path.split('/').at(-2);
+      const doc=fixture('valid_history_messages_page');
+      return route.fulfill({json:{...doc,conversation_id:id,items:[],answers:[],
+        page:{limit:30,has_more:false,next_cursor:null},conversation_sidebar:{
+          title:id===ids[0]?'۱۳':null,folder_id:id===ids[0]?activeFolder:id==='created-in-folder'?destination:null,pinned_at:null,
+        }}});
+    });
+    await folderPage.goto(new URL('/history?chat='+ids[0],base).href);
+    const original=folderPage.locator('#folder-'+folder).getByTestId('conversation-'+ids[0]);
+    await original.waitFor();
+    assert.equal(await original.getAttribute('aria-current'),'page');
+    await folderPage.getByRole('heading',{name:'۱۳',exact:true}).waitFor();
+    await folderPage.getByRole('button',{name:'گزینه‌های ۱۳',exact:true}).click();
+    await folderPage.getByRole('menuitem',{name:'انتقال به پوشه'}).click();
+    await folderPage.getByRole('combobox',{name:'پوشهٔ مقصد'}).selectOption(destination);
+    await folderPage.getByRole('button',{name:'انتقال',exact:true}).click();
+    const moved=folderPage.locator('#folder-'+destination).getByTestId('conversation-'+ids[0]);
+    await moved.waitFor();
+    assert.equal(await moved.getAttribute('aria-current'),'page');
+    const plus=folderPage.getByRole('button',{name:'گفت‌وگوی جدید در پوشهٔ پوشهٔ مقصد'});
+    await plus.click();
+    const error=folderPage.getByText('ایجاد گفت‌وگو در پوشه کامل نشد.',{exact:true});
+    await error.waitFor();
+    await folderPage.getByTestId('conversation-'+ids[1]).click();
+    await error.waitFor({state:'hidden'});
+    rejectCreate=false;
+    await plus.click();
+    const newRow=folderPage.locator('#folder-'+destination).getByTestId('conversation-created-in-folder');
+    await newRow.waitFor();
+    assert.equal(await newRow.getAttribute('aria-current'),'page');
+    console.log(engine+' folder creation, refresh and move: passed');
+  }
 } finally {
   await context.close();
   await browser.close();

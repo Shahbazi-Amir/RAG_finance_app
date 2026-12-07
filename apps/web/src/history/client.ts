@@ -7,12 +7,13 @@ import type { SendRequest, Answer } from '../mock/transport';
 import { conformsToProductV1 } from './product-validation.ts';
 
 export type ConversationView = { id:string; title:string|null; state:string; pinnedAt?:string|null };
+export type ConversationSidebar = {title:string|null;folderId:string|null;pinnedAt:string|null};
 export type ConversationListView = 'active'|'archived';
 export type SidebarMutation = {action:'pin'|'archive';value:boolean}|{action:'rename';value:string}|{action:'move';value:string|null};
 export type MessageView = { id:string; conversationId:string; role:'user'|'assistant'; text:string; answerId:string|null };
 export type AnswerView = { id:string; conversationId:string; messageId:string; payload:Answer };
 export type HistoryPage<T> = { items:T[]; next:string|null; more:boolean; owner:string };
-export type MessagePage = HistoryPage<MessageView> & { answers:AnswerView[]; liveAnswers:Record<string,StagingLiveResult>; conversationId:string };
+export type MessagePage = HistoryPage<MessageView> & { answers:AnswerView[]; liveAnswers:Record<string,StagingLiveResult>; conversationId:string; sidebar?:ConversationSidebar };
 export type CreateOperation = { kind:'create_conversation_request'; contract_version:'product.v1'; client_conversation_id:string; idempotency_key:string; title:string|null };
 export type PendingSend = { request:SendRequest; phase:'sending'|'unknown'|'unconfirmed'|'persisted'|'conflict'|'unauthorized'; messageId:string|null; serverId:string|null };
 export type HistoryStatus = 'not_found'|'persisted'|'attempt_pending'|'attempt_unknown'|'answer_committed'|'failed'|'cancelled';
@@ -140,13 +141,13 @@ export function mergeUnique<T>(left:T[],right:T[],key:(value:T)=>string):T[]{
   const ids=new Set(left.map(key));
   return [...left,...right.filter(value=>{const id=key(value);if(ids.has(id))return false;ids.add(id);return true;})];
 }
-async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signal?:AbortSignal):Promise<unknown>{
+async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signal?:AbortSignal,csrf?:string):Promise<unknown>{
   const timeout=AbortSignal.timeout(method==='GET'?8_000:240_000);
   let response:Response;
   try{
     response=await fetch('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
       signal:signal?AbortSignal.any([signal,timeout]):timeout,
-      headers:payload===undefined?undefined:{'Content-Type':'application/json'},
+      headers:payload===undefined?undefined:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
       body:payload===undefined?undefined:JSON.stringify(payload)});
   }catch{
     const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
@@ -292,7 +293,7 @@ export async function conversations(limit=20,cursor:string|null=null,view:Conver
   return {...pagination(o,limit,items.length),items,owner};
 }
 export async function messages(conversationId:string,limit=2,cursor:string|null=null):Promise<MessagePage>{
-  const {staging_live_answers,...page}=object(await api('conversations/'+encodeURIComponent(conversationId)+'/messages?'+
+  const {staging_live_answers,conversation_sidebar,...page}=object(await api('conversations/'+encodeURIComponent(conversationId)+'/messages?'+
     params({limit,cursor})));
   const o=doc(page,'conversation_messages_page');
   const owner=text(o.owner_user_id);
@@ -331,10 +332,18 @@ export async function messages(conversationId:string,limit=2,cursor:string|null=
       liveAnswers[id]=result;
     }
   }
-  return {...pagination(o,limit,items.length),items,answers,liveAnswers,conversationId,owner};
+  let sidebar:ConversationSidebar|undefined;
+  if(conversation_sidebar!==undefined){
+    const value=object(conversation_sidebar);
+    const folderId=maybeText(value.folder_id);
+    if(folderId!==null&&!/^[0-9a-f]{32}$/.test(folderId))invalid();
+    sidebar={title:maybeText(value.title),folderId,pinnedAt:maybeText(value.pinned_at)};
+  }
+  return {...pagination(o,limit,items.length),items,answers,liveAnswers,conversationId,owner,sidebar};
 }
-export async function createConversation(original:CreateOperation):Promise<string>{
-  const o=doc(await api('conversations','POST',original),'create_conversation_receipt');
+export async function createConversation(original:CreateOperation,folder?:{id:string;csrf:string}):Promise<string>{
+  const path=folder?'conversations?'+params({folder:folder.id}):'conversations';
+  const o=doc(await api(path,'POST',original,undefined,folder?.csrf),'create_conversation_receipt');
   if(o.client_conversation_id!==original.client_conversation_id||
      o.idempotency_key!==original.idempotency_key)invalid();
   const c=doc(o.conversation,'conversation');

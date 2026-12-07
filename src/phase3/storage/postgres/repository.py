@@ -129,9 +129,11 @@ def update_conversation_sidebar(conn, owner, conversation_id, action, value):
         raise NotFound("NOT_FOUND")
 
 
-def create_conversation(conn, owner, request, request_id, trace_id, *, rollback=False):
+def create_conversation(conn, owner, request, request_id, trace_id, *, rollback=False, folder=None):
     check_wire(request,"create_conversation_request")
     fp = fingerprint(request, ("client_conversation_id","title"))
+    if folder is not None:
+        fp = fingerprint({"payload": fp, "folder": folder}, ("payload", "folder"))
     scope = json.dumps([owner,"create_conversation",request["client_conversation_id"],
                         request["idempotency_key"]],ensure_ascii=False)
     with conn.transaction():
@@ -153,6 +155,8 @@ def create_conversation(conn, owner, request, request_id, trace_id, *, rollback=
         cid = uid()
         row = conn.execute("""INSERT INTO history_l1.conversations(owner_id,id,title)
             VALUES(%s,%s,%s) RETURNING *""",(owner,cid,request["title"])).fetchone()
+        if folder is not None:
+            update_conversation_sidebar(conn, owner, cid, "move", folder)
         snapshot = _conv(row)
         conn.execute("""INSERT INTO history_l1.create_receipts
           (owner_id,client_conversation_id,idempotency_key,payload_sha256,conversation_id,created_snapshot)
@@ -436,14 +440,14 @@ def list_conversations(conn,owner,limit=20,anchor=None,last=None, *, derive_titl
                 result["last"] = (items[-1]["pinned_at"], *result["last"])
         return result
 
-def list_messages(conn,owner,conversation_id,limit=20,anchor=None,last=None, *, session_transaction=False):
+def list_messages(conn,owner,conversation_id,limit=20,anchor=None,last=None, *, session_transaction=False, include_sidebar=False):
     if not 1<=limit<=100:
         raise ValueError("limit")
     with conn.transaction():
         if not session_transaction:
             conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
         scoped(conn,owner)
-        _fetch_conversation(conn,owner,conversation_id)
+        conversation = _fetch_conversation(conn,owner,conversation_id)
         q="""SELECT m.*,ans.payload AS answer_payload FROM history_l1.messages m
           LEFT JOIN history_l1.answers ans
           ON ans.owner_id=m.owner_id AND ans.id=m.answer_id AND ans.message_id=m.id
@@ -466,7 +470,11 @@ def list_messages(conn,owner,conversation_id,limit=20,anchor=None,last=None, *, 
                         owner_user_id=owner,message_id=r["id"],conversation_id=conversation_id,
                         role=r["role"],text=r["body"],created_at=r["created_at"].isoformat(),
                         answer_id=r["answer_id"])
-        return {"items":[_message(r) for r in page],
+        sidebar = ({"conversation_sidebar": {"title": conversation["title"],
+                    "folder_id": conversation.get("folder_id"),
+                    "pinned_at": conversation["pinned_at"].isoformat() if conversation.get("pinned_at") else None}}
+                   if include_sidebar else {})
+        return {**sidebar, "items":[_message(r) for r in page],
                 "answers":[r["answer_payload"] for r in page if r["answer_payload"] is not None],
                 "has_more":len(rows)>limit,
                 "last":(page[-1]["created_at"],page[-1]["id"]) if page else None}

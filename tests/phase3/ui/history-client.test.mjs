@@ -340,3 +340,28 @@ test('chat transport errors keep distinct codes and Persian messages', () => {
  }
  assert.equal(labels.size, cases.length);
 });
+
+test('folder creation sends the folder and CSRF in one request',async()=>{
+ const folder='1'.repeat(32);
+ const request=newCreate(null);
+ const good=valid('valid_history_create_receipt');
+ Object.assign(good,{client_conversation_id:request.client_conversation_id,idempotency_key:request.idempotency_key});
+ good.conversation.title=null;
+ await withFetch(async(path,options)=>{
+  assert.equal(path,'/api/history/conversations?folder='+folder);
+  assert.equal(options.method,'POST');
+  assert.equal(options.headers['X-CSRF-Token'],'fixture-csrf');
+  assert.deepEqual(JSON.parse(options.body),request);
+  return reply(good,201);
+ },async()=>assert.equal(await createConversation(request,{id:folder,csrf:'fixture-csrf'}),good.conversation.conversation_id));
+});
+
+test('owner-validated detail carries the active folder and title outside the base contract',async()=>{
+ const page=answeredPage();
+ const folder='1'.repeat(32);
+ const detail={...page,conversation_sidebar:{title:'۱۳',folder_id:folder,pinned_at:null}};
+ await withFetch(async()=>reply(detail),async()=>{
+  assert.deepEqual((await messages(page.conversation_id,2)).sidebar,{title:'۱۳',folderId:folder,pinnedAt:null});
+ });
+ await reject(()=>messages(page.conversation_id,2),{...detail,conversation_sidebar:{...detail.conversation_sidebar,folder_id:'invalid'}});
+});

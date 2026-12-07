@@ -363,9 +363,12 @@
 .answer-markdown-flow-chip{padding:.2rem .65rem;border-radius:999px;background:#edf4fb;color:#183252;min-inline-size:0}
 .answer-markdown-flow-arrow{flex:none;color:#28677e}
 
-.message-copy{display:block;margin-block-start:.25rem;padding:.1rem .35rem;border:1px solid transparent;
-  border-radius:.35rem;background:transparent;color:inherit;font:inherit;font-size:.85rem;line-height:1.4;cursor:pointer}
-.message-copy:is(:hover,:focus-visible){border-color:currentColor}
+.message-with-copy{display:flex;flex-direction:column;align-self:flex-end;align-items:flex-end;max-inline-size:min(100%,780px)}
+.message-with-copy--user{align-self:flex-start;align-items:flex-start}
+.message-copy{display:grid;place-items:center;inline-size:32px;block-size:32px;padding:0;
+  border:1px solid transparent;border-radius:.45rem;background:transparent;color:inherit;
+  font:inherit;font-size:18px;line-height:1;cursor:pointer}
+.message-copy:is(:hover,:focus-visible){background:#e8f1fa;border-color:#c3d6e8}
 .live-source-notice {
   border-inline-start: 3px solid #33778c;
   background: #edf7fa;

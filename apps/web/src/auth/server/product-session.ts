@@ -17,6 +17,22 @@ export function historyCorrelation(requestId:unknown,traceId:unknown):Readonly<R
   const valid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v);
   return valid(requestId)&&valid(traceId)&&requestId!==traceId?{'X-Request-ID':requestId,'X-Trace-ID':traceId}:undefined;
 }
+// Messages pages carry many answers and quotes. Other signed replies retain
+// their smaller bound. Apply the limit to received bytes, not Content-Length.
+export function productReplyBuffer(messagesPage:boolean){
+  const limit=messagesPage?4*1024*1024:64*1024;
+  const chunks:Buffer[]=[];
+  let size=0;
+  return {
+    add(chunk:Buffer){
+      size+=chunk.length;
+      if(size>limit)return false;
+      chunks.push(chunk);
+      return true;
+    },
+    text:()=>Buffer.concat(chunks).toString('utf8'),
+  };
+}
 const sha=(data:Buffer|string)=>createHash('sha256').update(data).digest('hex');
 const b64=(x:unknown)=>Buffer.from(JSON.stringify(x),'utf8').toString('base64url');
 function deny():never{throw new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE');}
@@ -52,12 +68,15 @@ async function privateConfig(){
     key:contents[3],issuer,audience,kid};
 }
 export async function productRequest(
-  operation:'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
+  operation:'create-conversation'|'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
   query='',operationId='',rawBody=''):Promise<ProductReply>{
   if(!/^[A-Za-z0-9_-]{43,256}$/.test(active.sessionVerifier)||
      !/^[A-Za-z0-9_-]{1,128}$/.test(active.ownerId)||
      !Number.isSafeInteger(active.epoch)||active.epoch<0||
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
+  const isCreate=operation==='create-conversation';
+  if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
+     !rawBody||Buffer.byteLength(rawBody)>1024))deny();
   const isFolders=operation==='folders',isFolderMutation=operation==='folder-mutation';
   if((isFolders||isFolderMutation)&&(query||operationId||
      (isFolderMutation?!rawBody||Buffer.byteLength(rawBody)>1024:Boolean(rawBody))))deny();
@@ -89,7 +108,7 @@ export async function productRequest(
       (stagingRequested()?!stagingSendEnabled():
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
   const c=await privateConfig();
-  const rawPath=isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList?'/v1/conversations':
+  const rawPath=isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -98,10 +117,10 @@ export async function productRequest(
     isEngineStatus?'/v1/message-requests/engine-status':
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
-  const rawQuery=(isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
-  const method=(isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
+  const rawQuery=(isCreate||isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
+  const method=(isCreate||isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
-    isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
+    isCreate||isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,
@@ -140,14 +159,10 @@ export async function productRequest(
         res=response;
         if(finished){response.destroy();return;}
         if((response.statusCode??0)>=300&&(response.statusCode??0)<400){settle();return;}
-        const chunks:Buffer[]=[];
-        let size=0;
-        response.on('data',(chunk:Buffer)=>{
-          size+=chunk.length;
-          if(size>65536)settle();else chunks.push(chunk);
-        });
+        const buffer=productReplyBuffer(isMessages);
+        response.on('data',(chunk:Buffer)=>{if(!buffer.add(chunk))settle();});
         response.on('end',()=>{if(!finished)settle({
-          status:response.statusCode??0,body:Buffer.concat(chunks).toString('utf8'),
+          status:response.statusCode??0,body:buffer.text(),
           ...(response.statusCode===401&&response.headers['x-product-session-invalid']==='1'
             ?{sessionInvalid:true as const}:{}),
           ...(response.statusCode===503&&typeof response.headers['retry-after']==='string'&&

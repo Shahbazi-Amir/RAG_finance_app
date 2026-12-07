@@ -68,3 +68,30 @@ class SoftDeleteRouteTests(unittest.TestCase):
                         send_t1(conn, "verified-owner", payload, "request", "trace")
                     self.assertFalse(any("INSERT" in call.args[0]
                                          for call in conn.execute.call_args_list))
+
+
+class FolderCreateRouteTests(unittest.TestCase):
+    def test_signed_create_binds_folder_and_rejects_an_unsigned_owner(self):
+        client = TestClient(api.app)
+        folder = "a" * 32
+        path = "/v1/conversations?folder=" + folder
+        payload = {"kind": "create_conversation_request", "contract_version": "product.v1",
+                   "client_conversation_id": "client", "idempotency_key": "idempotency",
+                   "title": None}
+        self.assertEqual(client.post(path, json=payload).status_code, 401)
+        self.assertEqual(client.post(path + "&owner=foreign", json=payload).status_code, 422)
+        conn = Mock()
+        receipt = {"disposition": "created"}
+
+        def run_signed(request, body, raw_path, action):
+            self.assertEqual(raw_path, b"/v1/conversations")
+            self.assertEqual(request.scope["query_string"], ("folder=" + folder).encode())
+            self.assertEqual(api.json.loads(body), payload)
+            return None, action(dict(conn=conn, owner="verified-owner",
+                                     request_id="request", trace_id="trace"))
+
+        with (patch.object(api, "_signed_history", side_effect=run_signed),
+              patch.object(api.history, "create_conversation", return_value=receipt) as create,
+              patch.object(api.history, "_send_success", return_value=api.JSONResponse(receipt, 201))):
+            self.assertEqual(client.post(path, json=payload).status_code, 201)
+            create.assert_called_once_with(conn, "verified-owner", payload, "request", "trace", folder=folder)
