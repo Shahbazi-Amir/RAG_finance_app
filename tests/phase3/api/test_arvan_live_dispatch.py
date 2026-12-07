@@ -660,6 +660,24 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("- فشار برای تصمیم فوری", rendered)
         self.assertNotIn("۹۹", rendered)
 
+    def test_net_worth_keeps_cited_prose_around_formula_when_example_is_rejected(self):
+        claims = [{"citation": {"quote": "برای محاسبه ثروت خالص، بدهی‌ها را از دارایی‌ها کم کنید."}}]
+        markdown = (
+            "### محاسبه ثروت خالص\n"
+            "ابتدا کل دارایی‌هایتان را مشخص کنید. [1]\n"
+            "فرض کنید دارایی شما ۲٫۵ میلیون تومان است. [1]\n"
+            "بدهی‌ها را از مجموع دارایی‌ها کم کنید. [1]\n"
+            "این جمله شاهد مستقلی ندارد. [2]\n\n"
+            "```formula\nثروت خالص = دارایی‌ها − بدهی‌ها [1]\n```"
+        )
+
+        rendered = verified_answer_markdown(markdown, claims)
+        self.assertIn("ابتدا کل دارایی‌هایتان را مشخص کنید.", rendered)
+        self.assertIn("بدهی‌ها را از مجموع دارایی‌ها کم کنید.", rendered)
+        self.assertIn("```formula\nثروت خالص = دارایی‌ها − بدهی‌ها\n```", rendered)
+        self.assertNotIn("۲٫۵", rendered)
+        self.assertNotIn("شاهد مستقلی ندارد", rendered)
+
     def test_single_step_has_no_list_lead_and_financial_formula_survives(self):
         claims = [{"citation": {"quote": "ارزش خالص برابر با دارایی‌ها منهای بدهی‌هاست."}}]
         text = ("مراحل زیر را دنبال کنید: [1]\n\n۱. کل بدهی را از دارایی کم کنید. [1]\n\n"

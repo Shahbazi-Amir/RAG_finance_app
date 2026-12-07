@@ -727,3 +727,10 @@ asserted.
 - Stop releases admission immediately after durable cancellation. Late results do not publish. Existing error fields remain readable alongside the new chat codes.
 - Tested the Python turn-policy, live-dispatch and cache-migration suites (108 passed, 2 skipped, 86 subtests). The API quota integration test could not import local `psycopg` and was deselected on rerun. Ran `npm run lint`, `npm run typecheck`, `TMPDIR=/tmp npm test` (164 passed), `npm run build` and `git diff --check`. The build emitted existing auth tracing warnings.
 - Implementation and local verification recorded. Production verification and supervisor acceptance are pending.
+
+### Chat UX and runtime, milestone 3 — P3M10-A02 (Module 10)
+
+- Baseline is milestone 2 (`a55b58f`) on `fix/chat-ux-and-runtime`. Prompt and cache remain at `prompt-v20` and `grounded-cache-v29`.
+- Reproduced a formula-only output locally. `verified_answer_markdown` could remove an entire prose paragraph for one unsupported figure while retaining the separately validated formula card. It now recovers independently cited sentences and still excludes the unsupported example. Changed `src/phase3/rag_runtime/answer_presentation.py` and `tests/phase3/api/test_arvan_live_dispatch.py`.
+- Re-ran the Python turn-policy, live-dispatch and cache-migration suites (109 passed, 2 skipped, 86 subtests). One API quota test remained deselected because local `psycopg` was unavailable. `git diff --check` and the frozen constant comparison against baseline passed.
+- Production payload for the historical Q-008 was unavailable to this check. Local reproduction and verification are complete. Production verification and supervisor acceptance are pending.

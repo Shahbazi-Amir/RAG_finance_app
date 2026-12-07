@@ -432,6 +432,19 @@ _BULLET = re.compile(r"^\s*[-+*]\s+")
 _SINGLE_STEP_LEAD = re.compile(r"^(?:برای .{1,100}[،,]\s*)?(?:مراحل (?:زیر|زیر را)|گام‌های زیر).{0,80}[:：.]?$")
 
 
+_SENTENCE_END = re.compile(
+    rf"[.!؟?](?:[^\S\n]*(?:{_MARKER.pattern}))*\s+(?=\S)(?!{_MARKER.pattern})"
+)
+
+
+def _paragraph_sentences(lines):
+    paragraph = "\n".join(lines)
+    start = 0
+    for boundary in _SENTENCE_END.finditer(paragraph):
+        yield paragraph[start:boundary.end()].rstrip()
+        start = boundary.end()
+    yield paragraph[start:]
+
 def verified_answer_markdown(markdown, claims):
     """Keep model-authored blocks intact and check numbers against verified evidence."""
     lines = markdown.strip().splitlines()
@@ -543,6 +556,12 @@ def verified_answer_markdown(markdown, claims):
             i += 1
         if grounded(paragraph):
             output.extend(paragraph)
+        elif not stripped.startswith(">") and indexed:
+            # Keep independently cited prose around a rejected example. Do
+            # not carry a citation from a discarded sentence to its neighbors.
+            for sentence in _paragraph_sentences(paragraph):
+                if _references(sentence) & quotes.keys() and grounded_numbers(sentence.splitlines()):
+                    output.extend(sentence.splitlines())
 
     cleaned = [_clean_citation_punctuation(line) for line in output]
     body = _close_dangling_introductions(_remove_empty_headings(cleaned)).strip()
