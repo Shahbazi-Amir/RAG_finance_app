@@ -669,6 +669,33 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertIn("```formula\nارزش خالص = دارایی‌ها − بدهی‌ها\n```", rendered)
         self.assertNotIn("مراحل زیر", rendered)
 
+    def test_stopped_late_answer_has_one_short_evidence_repair_inside_existing_cutoff(self):
+        from src.phase3.rag_runtime.provider_generation import (
+            generate_with_bounded_retry, provider_request_context,
+        )
+        quote = "نیاز چیزی است که برای زندگی ضروری است."
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        wire = f"<<<ANSWER>>>\n{quote} [1]\nخواسته انتخابی است. [1]\n<<<SOURCES>>>\nc1 | {quote}"
+        outcome, claims, markdown, issues = resolve_text_answer(parse_answer_content(wire), evidence)
+        recovered = {"outcome": outcome, "claims": claims, "answer_markdown": markdown, "issues": issues}
+        for issue in ("ANSWER_TEXT_MISSING", "VERIFIED_SOURCE_MISSING"):
+            with self.subTest(issue=issue):
+                now = 40
+                calls = []
+                def call(timeout, repair):
+                    nonlocal now
+                    calls.append((timeout, repair))
+                    if not repair:
+                        now = 46
+                        return {"outcome": None, "claims": [], "issues": [issue]}
+                    now = 50
+                    return recovered
+                with provider_request_context("a" * 32, "b" * 32, deadline=150, evidence_deadline=56):
+                    result = generate_with_bounded_retry(call, (), producer_issue_category, clock=lambda: now)
+                self.assertEqual(calls, [(55, False), (10, True)])
+                self.assertEqual(public_result(result)["state"], "READY")
+                self.assertEqual(result["outcome"], "ANSWER")
+
     def test_late_evidence_miss_abstains_without_repair(self):
         from src.phase3.rag_runtime.provider_generation import (
             generate_with_bounded_retry, provider_request_context,

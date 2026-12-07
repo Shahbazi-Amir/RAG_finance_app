@@ -139,11 +139,13 @@ def overlay_provider_usage(source):
     return source
 
 
+_MIN_EVIDENCE_REPAIR_SECONDS = 8
 _EVIDENCE_MISSES = frozenset({"ANSWER_TEXT_MISSING", "VERIFIED_SOURCE_MISSING", PROVIDER_CONTENT_EMPTY})
 
 
-def _evidence_abstention():
-    _log_provider_event(event="ARVAN_EVIDENCE_ABSTAIN", reason="INSUFFICIENT_VERIFIED_ANSWER")
+def _evidence_abstention(issue_codes):
+    _log_provider_event(event="ARVAN_EVIDENCE_ABSTAIN", reason="INSUFFICIENT_VERIFIED_ANSWER",
+                        issue_codes=list(dict.fromkeys(issue_codes)))
     return {"outcome": "NO_ANSWER", "claims": [], "issues": []}
 
 
@@ -161,7 +163,7 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
         remaining = deadline - clock()
         if remaining <= 0:
             if evidence_repair:
-                return _evidence_abstention()
+                return _evidence_abstention(["EVIDENCE_REPAIR_TIMEOUT"])
             raise TimeoutError()
         try:
             result = call(min(RETRY_TIMEOUT_SECONDS if attempt else FIRST_CALL_TIMEOUT_SECONDS,
@@ -171,7 +173,7 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             if issue == PROVIDER_REFUSAL:
                 if clock() >= deadline:
                     raise TimeoutError() from None
-                return (_evidence_abstention() if evidence_deadline is not None else
+                return (_evidence_abstention([PROVIDER_REFUSAL]) if evidence_deadline is not None else
                         {"outcome": None, "claims": [], "issues": [PROVIDER_REFUSAL]})
             result = {"outcome": None, "claims": [],
                       "issues": [issue if issue in PROVIDER_ENVELOPE_ISSUES else PROVIDER_RESPONSE_INVALID]}
@@ -180,7 +182,7 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             if type(status) is int and 100 <= status <= 599:
                 _log_provider_event(provider_http_status=status)
             if evidence_repair and status == 504:
-                return _evidence_abstention()
+                return _evidence_abstention(["EVIDENCE_REPAIR_TIMEOUT"])
             delay = 0.5
             if (exc.code not in TEMPORARY_PROVIDER_STATUSES or attempt == 1
                     or deadline - clock() < delay + 15):
@@ -191,21 +193,25 @@ def generate_with_bounded_retry(call, retryable_issues, issue_category, *,
             continue
         except (TimeoutError, URLError) as exc:
             if evidence_repair and isinstance(getattr(exc, "reason", exc), TimeoutError):
-                return _evidence_abstention()
+                return _evidence_abstention(["EVIDENCE_REPAIR_TIMEOUT"])
             raise
         if evidence_repair and clock() >= deadline:
-            return _evidence_abstention()
+            return _evidence_abstention(["EVIDENCE_REPAIR_TIMEOUT"])
         remaining = deadline - clock()
         if remaining <= 0:
             raise TimeoutError()
         issues = result.get("issues")
         if (evidence_deadline is not None and isinstance(issues, list) and issues
                 and all(isinstance(issue, str) and issue in _EVIDENCE_MISSES for issue in issues)):
-            if attempt == 1 or evidence_deadline - clock() < 15:
-                return _evidence_abstention()
-            deadline = min(deadline, evidence_deadline)
+            # A stopped response with unusable text or witnesses can often be
+            # repaired quickly. Keep the same absolute evidence cutoff.
+            minimum = 15 if PROVIDER_CONTENT_EMPTY in issues else _MIN_EVIDENCE_REPAIR_SECONDS
+            repair_deadline = min(deadline, evidence_deadline)
+            if attempt == 1 or repair_deadline - clock() < minimum:
+                return _evidence_abstention(issues)
+            deadline = repair_deadline
             evidence_repair = True
-        if (attempt == 1 or remaining < 15
+        if (attempt == 1 or (remaining < 15 and not evidence_repair)
                 or not isinstance(issues, list) or not issues):
             return result
         reasons = []
