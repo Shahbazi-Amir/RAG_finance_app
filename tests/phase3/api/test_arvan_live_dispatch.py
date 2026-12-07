@@ -188,7 +188,7 @@ class PersianQuoteTests(unittest.TestCase):
         self.assertTrue(is_follow_up("برای این مورد یک مثال بزن"))
         self.assertIn("در درخواست مثال، از نمونهٔ موجود در قطعه استفاده کن",
                       CITATION_REPAIR_GUIDANCE)
-        self.assertIn("نقل‌قول از تاریخچه نساز", CITATION_REPAIR_GUIDANCE)
+        self.assertIn("جمله، عدد یا نقل‌قول از تاریخچه نساز", CITATION_REPAIR_GUIDANCE)
         source = "برای مدیریت بدهی ابتدا بدهی‌ها را فهرست کنید."
         invalid = "برای مدیریت بدهی ابتدا بدهی‌های کوچک را پرداخت کنید."
 

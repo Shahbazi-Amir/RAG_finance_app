@@ -550,9 +550,9 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
     from src.phase3.rag_runtime.arvan_live_dispatch import _parse_scope_route
 
     prompt = " ".join(ANSWER_SYSTEM_PROMPT.split())
-    assert "مربی سواد مالی فارسی‌زبان، صمیمی" in prompt
-    assert "جملهٔ مستقیم و گرم" in prompt and "فرایند فکر" in prompt
-    assert "عیناً کپی‌شدهٔ همان قطعه" in prompt and "NO_ANSWER" in prompt
+    assert "مشاور مالی حرفه‌ای، آموزش‌دیده" in prompt
+    assert "بازصورت‌بندی کن" in prompt and "فرایند فکر" in prompt
+    assert "یک نقل‌قول پیوسته و بدون تغییر از همان قطعه" in prompt and "NO_ANSWER" in prompt
     assert _parse_scope_route('{"route":"OUT_OF_SCOPE"}') == "OUT_OF_SCOPE"
     assert _parse_scope_route('```json\n{"route":"GREETING"}\n```') == "FINANCIAL"
     assert _parse_scope_route('{"route":"GREETING","route":"IDENTITY"}') == "FINANCIAL"
