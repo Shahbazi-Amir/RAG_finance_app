@@ -145,7 +145,11 @@ def parse_answer_content(content, chunk_ids=()):
         citations = _source_lines(text[source.end():closing.start() if closing else len(text)])
         chart = _trailing_chart(text, closing)
     if not citations:
-        trailing = text[answer_end.end():limit] if answer_end is not None and restart is None else ""
+        trailing = ""
+        if answer_end is not None and (restart is None or answer_end.start() < restart.start()):
+            # An omitted SOURCES opener can still leave source rows between
+            # END_ANSWER and END_SOURCES. Do not recover text after a restart.
+            trailing = text[answer_end.end():restart.start() if restart else limit]
         citations = _source_lines("\n".join([*leaked, trailing]))
 
     if abstention and not citations:

@@ -67,7 +67,9 @@ CHUNK_ID | نقل‌قول دقیق منبع
 برای توضیح مفهومی از زیرتیتر ### و بولت کوتاه با واژه‌های کلیدی بولد استفاده کن.
 قاعدهٔ مهم را با > **نکتهٔ کلیدی:** برجسته کن. برای ریسک، بدهی یا کلاهبرداری از > هشدار: و برای نمونهٔ مستند از > مثال: استفاده کن.
 ترتیب عملوندهای تفریق را از معنی منبع بگیر و وارونگی متن استخراج‌شدهٔ PDF را تکرار نکن.
-برای نمونه، ثروت خالص = دارایی‌ها − بدهی‌ها.
+برای نمونه، ثروت خالص = دارایی‌ها − بدهی‌ها. در SOURCES عبارت اصلی منبع را بیاور و شاهد را به فرمول بازنویسی نکن.
+در سؤال روش محاسبهٔ ثروت خالص، رابطهٔ مستند را در یک خط جداگانه بیاور و اجزای
+محاسبه را به گام‌های شماره‌دار تفکیک کن، اگر تعریف در منابع هر گام را پشتیبانی می‌کند.
 رابطهٔ مالی مستند را در یک خط مستقل یا یک بلوک یک‌خطی ```formula و فرایند کوتاه را با فلش‌های ← بنویس.
 در پایان یک جمع‌بندی کوتاه یا سؤال طبیعی مطرح کن. اگر برای ادامه لازم است،
 دو یا سه عدد یا شرایط مرتبط را از کاربر بپرس؛ مقدار یا نتیجه را حدس نزن.
@@ -126,6 +128,30 @@ def _body_witnesses(prose):
                 yield refs, sentence.strip(" «»\"")
 
 
+_NET_WORTH = r"(?:ثروت خالص|ارزش خالص(?: دارایی[‌ ]ها)?|دارایی خالص)"
+_ASSETS = r"(?:ارزش )?(?:کل |مجموع )?دارایی(?:[‌ ]ها)?"
+_LIABILITIES = r"(?:کل |مجموع )?بدهی(?:[‌ ]ها)?"
+_NET_WORTH_EQUATION = re.compile(
+    rf"{_NET_WORTH}\s*=\s*{_ASSETS}\s*[-−]\s*{_LIABILITIES}(?![\w‌])"
+)
+_NET_WORTH_WITNESS = re.compile(
+    rf"{_NET_WORTH}\s*(?:(?:برابر\s+(?:با|است با)|یعنی|عبارت است از)\s*|[=:]\s*)"
+    rf"{_ASSETS}\s*(?:منهای|[-−])\s*{_LIABILITIES}(?![\w‌])"
+    rf"|{_ASSETS}\s*(?:منهای|[-−])\s*{_LIABILITIES}\s*=\s*{_NET_WORTH}(?![\w‌])"
+)
+
+
+def _net_worth_witness(prose, evidence):
+    """Match the displayed equation only to an explicit equivalent definition."""
+    if not _NET_WORTH_EQUATION.search(prose.replace("**", "")):
+        return None
+    for number, (_, text) in evidence.items():
+        match = _NET_WORTH_WITNESS.search(text)
+        if match:
+            return _source_claim(evidence, number, match[0], 1)
+    return None
+
+
 def resolve_text_answer(parsed, evidence):
     """Resolve native source lines without the notebook's legacy claims schema."""
     if parsed["outcome"] == "NO_ANSWER":
@@ -169,6 +195,10 @@ def resolve_text_answer(parsed, evidence):
                 claims.append(claim)
             if len(claims) == MAX_ANSWER_CLAIMS:
                 break
+    if not claims:
+        formula_claim = _net_worth_witness(prose, evidence)
+        if formula_claim:
+            claims.append(formula_claim)
     if not claims:
         return None, [], None, ["VERIFIED_SOURCE_MISSING"]
     body = verified_answer_markdown(markdown, claims)

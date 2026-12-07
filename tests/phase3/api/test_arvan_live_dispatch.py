@@ -505,6 +505,32 @@ class ArvanGatewayTests(unittest.TestCase):
                 self.assertEqual((outcome, issues, markdown), ("ANSWER", [], quote))
         self.assertEqual(parse_answer_content("<<<ANSWER>>>\n[NO_ANSWER]")["outcome"], "NO_ANSWER")
 
+    def test_net_worth_recovers_implicit_source_before_end_sources_without_tag_leak(self):
+        quote = "ثروت خالص = دارایی‌ها - بدهی‌ها"
+        markdown = "ثروت خالص = دارایی‌ها − بدهی‌ها\n\n1. دارایی‌ها را جمع کنید. [1]\n2. بدهی‌ها را کم کنید. [1]"
+        wire = f"<<<ANSWER>>>\n{markdown}\n<<<END_ANSWER>>>\nc1 | ثروت خالص = دارایی‌ها − بدهی‌ها\n<<<END_SOURCES>"
+        outcome, claims, body, issues = resolve_text_answer(
+            parse_answer_content(wire), {1: ({"chunk_id": "c1"}, quote)})
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertEqual(claims[0]["citation"]["quote"], quote)
+        self.assertIn("دارایی‌ها − بدهی‌ها", body)
+        self.assertIn("2. بدهی‌ها را کم کنید.", body)
+        self.assertNotIn("<<<", body)
+
+    def test_net_worth_equation_requires_equivalent_source_definition_in_order(self):
+        quote = "ثروت خالص برابر است با کل دارایی‌ها منهای کل بدهی‌ها"
+        evidence = {1: ({"chunk_id": "c1"}, "تعریف: " + quote + ".")}
+        wire = "<<<ANSWER>>>\nثروت خالص = دارایی‌ها − بدهی‌ها\n\n1. دارایی‌ها را ثبت کنید.\n2. بدهی‌ها را کم کنید."
+        outcome, claims, body, issues = resolve_text_answer(parse_answer_content(wire), evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertEqual(claims[0]["citation"]["quote"], quote)
+        self.assertIn("دارایی‌ها − بدهی‌ها", body)
+        bad = wire.replace("دارایی‌ها − بدهی‌ها", "بدهی‌ها − دارایی‌ها")
+        self.assertEqual(resolve_text_answer(parse_answer_content(bad), evidence)[-1],
+                         ["VERIFIED_SOURCE_MISSING"])
+        self.assertEqual(resolve_text_answer(parse_answer_content(wire), {})[-1],
+                         ["VERIFIED_SOURCE_MISSING"])
+
     def test_fraud_intro_and_followup_without_signs_is_held_and_not_cached(self):
         quote = "وعدهٔ سود تضمینی و فشار برای تصمیم فوری از نشانه‌های خطر است."
         citation = {"text": quote, "citation": {"quote": quote, "chunk_id": "c1"}}
