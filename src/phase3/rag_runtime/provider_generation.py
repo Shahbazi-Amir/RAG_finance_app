@@ -119,6 +119,63 @@ def answer_profile(model, *, completion_parameter="max_tokens", temperature=0):
     return profile
 
 
+def recover_answer_envelope(content, chunk_ids, parse):
+    """Accept an accidental JSON wrapper and leave all evidence checks in place."""
+    if isinstance(content, str):
+        text = content.strip()
+        fence = re.fullmatch(r"```json[ \t]*\r?\n(.*?)\r?\n```", text, re.I | re.S)
+        if fence:
+            text = fence[1].strip()
+        if text.startswith("{"):
+            try:
+                envelope = json.loads(text)
+            except (ValueError, RecursionError):
+                envelope = None
+            if (isinstance(envelope, dict) and isinstance(envelope.get("answer_markdown"), str)
+                    and isinstance(envelope.get("citations"), list)):
+                from src.phase3.rag_runtime.answer_presentation import MAX_ANSWER_CLAIMS, split_answer_artifacts
+                markdown, _ = split_answer_artifacts(envelope["answer_markdown"], chunk_ids)
+                citations = [
+                    entry if isinstance(entry, dict) and all(isinstance(entry.get(k), str)
+                           for k in ("chunk_id", "quote")) else None
+                    for entry in envelope["citations"][:MAX_ANSWER_CLAIMS]
+                ]
+                return {"outcome": "ANSWER", "answer_markdown": markdown, "citations": citations}
+    return parse(content, chunk_ids)
+
+
+def review_answer_finish(message, reason, review):
+    if (reason == "length" and message.get("role") == "assistant"
+            and isinstance(message.get("content"), str)):
+        lines = message["content"].strip().splitlines()
+        tags = [line.strip() for line in lines if line.lstrip().startswith("<<<")]
+        if (lines and lines[-1].strip() == "<<<END_SOURCES>>>"
+                and tags == ["<<<ANSWER>>>", "<<<END_ANSWER>>>", "<<<SOURCES>>>", "<<<END_SOURCES>>>"]):
+            return False
+    return review(message, reason)
+
+
+def overlay_answer_recovery(source):
+    anchors = {
+        '    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n': (
+            '    from src.phase3.rag_runtime.provider_generation import (decode_provider_completion, '
+            'recover_answer_envelope, review_answer_finish)\n'
+        ),
+        'finish_review_required(message, choice.get("finish_reason"))': (
+            'review_answer_finish(message, choice.get("finish_reason"), finish_review_required)'
+        ),
+        'parse_answer_content(message.get("content"), {row["chunk_id"] for row, _ in evidence.values()})': (
+            'recover_answer_envelope(message.get("content"), '
+            '{row["chunk_id"] for row, _ in evidence.values()}, parse_answer_content)'
+        ),
+    }
+    for old, new in anchors.items():
+        if source.count(old) != 1:
+            raise ValueError("ARVAN_ANSWER_RECOVERY_OVERLAY_ANCHOR_MISMATCH")
+        source = source.replace(old, new, 1)
+    return source
+
+
 def overlay_provider_usage(source):
     anchors = {
         '    }, "C340_PROFILE_MISMATCH")\n': (

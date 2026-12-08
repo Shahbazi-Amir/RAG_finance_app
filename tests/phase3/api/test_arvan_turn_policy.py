@@ -486,7 +486,7 @@ def test_generation_classifies_provider_transport_failure(tmp_path, wrapped_reas
         service.close()
 
 
-def test_contract_review_telemetry_stores_only_allowlisted_reason(tmp_path):
+def test_contract_review_telemetry_stores_only_allowlisted_reason(tmp_path, caplog):
     import sqlite3
     from contextlib import closing
 
@@ -512,6 +512,11 @@ def test_contract_review_telemetry_stores_only_allowlisted_reason(tmp_path):
             assert db.execute("SELECT outcome,review_reason FROM telemetry").fetchone() == (
                 "CONTRACT_GATE_HELD", "RETURNED_MODEL_REVIEW")
         assert b"untrusted-provider-data" not in service.telemetry.path.read_bytes()
+        event = next(json.loads(record.message.split(" ", 1)[1]) for record in caplog.records
+                     if record.message.startswith("ARVAN_ANSWER_REVIEW "))
+        assert event["code"] == "UNUSABLE_RESPONSE"
+        assert event["stage"] == "provider_output"
+        assert event["reason"] == "RETURNED_MODEL_REVIEW"
     finally:
         service.close()
 
@@ -571,7 +576,7 @@ def test_scope_router_fast_reply_and_fail_safe_to_rag(tmp_path):
         permit1 = CommittedDispatchPermit("owner", AttemptBinding(
             binding.attempt_id, binding.attempt_request_id, binding.attempt_trace_id), uuid4())
         assert service.reserve_slot("owner")
-        service.enqueue(permit1, binding, "پایتخت ژاپن کجاست؟", "m1", on_complete=lambda *_: done1.set())
+        service.enqueue(permit1, binding, "درباره تاریخ ژاپن اطلاعات بده", "m1", on_complete=lambda *_: done1.set())
         assert done1.wait(5)
         res1 = service.read(binding, "m1")
         assert res1["outcome"] == "CONVERSATIONAL"
@@ -640,3 +645,13 @@ def test_stop_releases_only_the_cancelled_chat_slot(tmp_path):
         service.release_slot(first)
         service.release_slot(other)
         service.close()
+
+
+def test_non_rag_intents_have_distinct_guidance_and_keep_financial_definition_grounded():
+    from src.phase3.rag_runtime.arvan_live_dispatch import conversational_reply
+
+    replies = [conversational_reply(text) for text in
+               ("سلام", "چه طروی؟", "من می‌خوام", "این دستیار هوشمند سواد مالی چیست؟", "پایتخت ژاپن کجاست؟")]
+    assert all(replies) and len(set(replies)) == 5
+    assert "دستیار هوشمند سواد مالی" in replies[3]
+    assert conversational_reply("سواد مالی چیست؟") is None

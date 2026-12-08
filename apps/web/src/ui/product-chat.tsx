@@ -848,8 +848,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     return ()=>{active=false;};
   },[selected,loadThread,listState]);
   const refreshHistory=useCallback(async (forceThread=false)=>{
-    if(await loadList()&&(forceThread||threadWarning===selected))
-      await loadThread(selected);
+    if(await loadList()){
+      setError('');setErrorCode(undefined);
+      if(forceThread||threadWarning===selected)await loadThread(selected);
+    }
   },[loadList,loadThread,selected,threadWarning]);
   useEffect(()=>{
     // A read-only identity heartbeat detects a revoked session or account
@@ -1089,6 +1091,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   async function submitQuestion(question:string,retryMessage?:string){
     if(lost.current||listState!=='ready'||!canSend)return;
     if(!question)return;
+    if(navigator.onLine===false){
+      const failure=new HistoryFailure(0,'offline');
+      setErrorCode(historyErrorCode(failure));setError(failureLabel(failure));
+      return;
+    }
     // A draft is a UI-only ID. The API allocates a real conversation on T1.
     const original=selected.startsWith('draft:')?null:selected;
     if(Object.values(attemptsRef.current).some(a=>
@@ -1119,6 +1126,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(controller.signal.aborted||lost.current)return;
       const receipt=await sendMessage(request,controller.signal,retryMessage);
       if(lost.current||controller.signal.aborted)return;
+      setError('');setErrorCode(undefined);
       void refreshQuota();
       setAttempts(all=>{const prev=all[record.client_message_id];return prev?
         {...all,[record.client_message_id]:{
@@ -1136,7 +1144,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       void probe(record); // GET only
     }catch(e){
       if(controller.signal.aborted||invalidate(e)||lost.current)return;
-      if(e instanceof HistoryFailure&&(e.reason==='busy'||e.reason==='quota'||e.reason==='offline'||
+      if(e instanceof HistoryFailure&&(e.reason==='busy'||e.reason==='quota'||
          (retryMessage&&[404,409,422].includes(e.status)))){
         forgetCheckpoint(s,record.client_message_id);
         setAttempts(all=>{
@@ -1588,11 +1596,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             'فقط ثبت و بازیابی فنی NO_DISPATCH_ONLY مجاز است؛ تولید پاسخ و موتور زنده فعال نیست.'}
         </p>
       {listState==='unauthorized'&&<p role="alert" data-testid="history-login-required" data-error-code="QUOTA_OR_SESSION_EXPIRED">
-        برای مشاهدهٔ گفت‌وگوها باید <Link href="/login">وارد حساب شوید</Link>.
+        نشست پایان یافته است. برای مشاهدهٔ گفت‌وگوها دوباره <Link href="/login">وارد حساب شوید</Link>.
       </p>}
       {error&&<p className="history-error" role="alert" data-error-code={errorCode}>{error}</p>}
       {(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
-        data-testid="history-owner-revalidation-required" className="history-note history-read-warning">
+        data-testid="history-owner-revalidation-required" className="history-note history-read-warning" data-error-code="TEMPORARY_UNAVAILABLE">
         بازخوانی گفت‌وگو موقتاً انجام نشد.{' '}
         <button type="button" onClick={()=>void refreshHistory(true)}>تلاش مجدد</button>
       </p>}

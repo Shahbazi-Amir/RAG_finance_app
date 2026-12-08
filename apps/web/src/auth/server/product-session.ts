@@ -12,7 +12,7 @@ import {stagingRequested,stagingProfile,stagingSecret,stagingSendEnabled} from '
 
 export type TrustedActive=Readonly<{ownerId:string;epoch:number;generation:number;
   sessionVerifier:string;accountKeys?:string[]}>;
-export type ProductReply=Readonly<{status:number;body:string;stream?:ReadableStream<Uint8Array>;sessionInvalid?:true;retryAfter?:string;correlation?:Readonly<Record<string,string>>}>;
+export type ProductReply=Readonly<{status:number;body:string;errorCode?:string;stream?:ReadableStream<Uint8Array>;sessionInvalid?:true;retryAfter?:string;correlation?:Readonly<Record<string,string>>}>;
 // Only an exact pair from the verified private peer, never browser input.
 export function historyCorrelation(requestId:unknown,traceId:unknown):Readonly<Record<string,string>>|undefined{
   const valid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v);
@@ -154,6 +154,9 @@ export async function productRequest(
         if((response.statusCode??0)>=300&&(response.statusCode??0)<400){settle();return;}
         const metadata={
           status:response.statusCode??0,
+          ...(typeof response.headers['x-chat-error-code']==='string'&&
+            /^(TIMEOUT|UNUSABLE_RESPONSE|TEMPORARY_UNAVAILABLE|QUOTA_OR_SESSION_EXPIRED|NOT_IN_SOURCES)$/.test(response.headers['x-chat-error-code'])
+            ?{errorCode:response.headers['x-chat-error-code']}:{}),
           ...(response.statusCode===401&&response.headers['x-product-session-invalid']==='1'
             ?{sessionInvalid:true as const}:{}),
           ...(response.statusCode===503&&typeof response.headers['retry-after']==='string'&&

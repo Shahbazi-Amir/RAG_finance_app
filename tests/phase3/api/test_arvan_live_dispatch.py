@@ -424,8 +424,10 @@ class ArvanGatewayTests(unittest.TestCase):
             self.skipTest("local pinned upstream artifact absent")
         source = file.read_bytes()
         self.assertEqual(hashlib.sha256(source).hexdigest(), ENGINE_SHA)
+        from src.phase3.rag_runtime.provider_generation import overlay_answer_recovery, overlay_provider_usage
         ns = {"__name__": "arvan_engine_test", "metadata_issues": metadata_issues}
-        exec(compile(overlay_generation(source.decode()), str(file), "exec"), ns)
+        patched = overlay_answer_recovery(overlay_provider_usage(overlay_generation(source.decode())))
+        exec(compile(patched, str(file), "exec"), ns)
         self.assertIn("diagnostic_root", inspect.signature(ns["generate"]).parameters)
         with self.assertRaisesRegex(ValueError, "ANCHOR_MISMATCH"):
             overlay_generation(source.decode().replace("RETURNED_MODEL_REVIEW", "CHANGED"))
@@ -773,6 +775,24 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertNotIn("```chart", result)
         self.assertNotIn("چیز نامعتبر", result)
 
+    def test_accidental_json_envelope_still_requires_verified_sources(self):
+        from src.phase3.rag_runtime.provider_generation import recover_answer_envelope
+
+        quote = "درآمدتان را برای هزینه‌های ماهانه تقسیم کنید."
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        envelope = {"answer_markdown": quote, "citations": [{"chunk_id": "c1", "quote": quote}]}
+        parsed = recover_answer_envelope(json.dumps(envelope), {"c1"}, parse_answer_content)
+        self.assertEqual(resolve_text_answer(parsed, evidence)[0], "ANSWER")
+        self.assertEqual(resolve_text_answer(parsed, {})[-1], ["VERIFIED_SOURCE_MISSING"])
+
+    def test_exactly_completed_answer_at_token_limit_reaches_evidence_gate(self):
+        from src.phase3.rag_runtime.provider_generation import review_answer_finish
+
+        core = "<<<ANSWER>>>\nپاسخ مستند\n<<<END_ANSWER>>>\n<<<SOURCES>>>\nc1 | شاهد\n<<<END_SOURCES>>>"
+        message = {"role": "assistant", "content": core}
+        self.assertFalse(review_answer_finish(message, "length", finish_review_required))
+        self.assertTrue(review_answer_finish({**message, "content": core[:-5]}, "length", finish_review_required))
+
     def test_provider_length_on_optional_trailing_chart_preserves_complete_answer(self):
         quote = "درآمدتان را تقسیم کنید."
         core = f"<<<ANSWER>>>\n{quote}〔1〕\n<<<END_ANSWER>>>\n<<<SOURCES>>>\n1 | {quote}\n<<<END_SOURCES>>>\n"
@@ -918,8 +938,7 @@ class ArvanScopeRoutingTests(unittest.TestCase):
         for question in ("سلام، درباره فوتبال توضیح بده", "طرز تهیه کیک", "رییس جمهور ایران کیه؟"):
             with self.subTest(question=question):
                 self.assert_dispatch_route(question, Mock(), expected=OUT_OF_SCOPE_REPLY)
-        self.assert_dispatch_route("پایتخت ژاپن کجاست؟", Mock(return_value="OUT_OF_SCOPE"),
-                                   expected=OUT_OF_SCOPE_REPLY, uses_router=True)
+        self.assert_dispatch_route("پایتخت ژاپن کجاست؟", Mock(), expected=OUT_OF_SCOPE_REPLY)
 
     def test_ambiguous_or_invalid_scope_results_fall_back_to_rag(self):
         question = "سلام، می‌شود راهنمایی‌ام کنی؟"

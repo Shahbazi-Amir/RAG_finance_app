@@ -51,9 +51,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     const handle=cookie(request,SESSION);
     const active=handle?await getActive(handle).catch(()=>undefined):null;
     if(active===undefined)
-      return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
+      return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});
     if(!active)
-      return Response.json({error:'AUTH_REQUIRED'},{status:401,headers:noStore});
+      return Response.json({error:'AUTH_REQUIRED'},{status:401,headers:{...noStore,'X-Chat-Error-Code':'QUOTA_OR_SESSION_EXPIRED'}});
     if(!stagingRequested()&&process.env.AUTH_CI_DEMO_MODE!=='true')
       return Response.json({error:'SIGNED_PRODUCT_API_NOT_WIRED'},
         {status:503,headers:noStore});
@@ -143,10 +143,10 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const actual=await productRequest(
         operation,active,signedQuery,thread||deleting||sidebar?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
-        return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
+        return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});
       const response=new Response(actual.stream??actual.body,{
         status:actual.status,
-        headers:{...noStore,'Content-Type':'application/json; charset=utf-8',...actual.correlation,...(actual.retryAfter?{'Retry-After':actual.retryAfter}:{})},
+        headers:{...noStore,'Content-Type':'application/json; charset=utf-8',...actual.correlation,...(actual.errorCode?{'X-Chat-Error-Code':actual.errorCode}:{}),...(actual.retryAfter?{'Retry-After':actual.retryAfter}:{})},
       });
       if(handle&&actual.status===401){
         await revokeAlias(handle);
@@ -158,7 +158,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       return response;
     }catch{
       return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},
-        {status:503,headers:noStore});
+        {status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});
     }
   }
   // Historical actor-selected CI proxy is not a product/staging fallback.

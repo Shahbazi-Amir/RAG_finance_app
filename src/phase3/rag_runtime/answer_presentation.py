@@ -371,7 +371,7 @@ def has_main_answer(markdown):
     body = []
     for line in lines:
         stripped = line.lstrip()
-        if not stripped:
+        if not stripped or _HEADING.match(stripped):
             in_quote = False
         elif stripped.startswith(">"):
             in_quote = True

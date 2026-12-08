@@ -255,7 +255,7 @@ test('message page requires exactly one related Answer for each assistant Messag
 test('401 unauthorized and network unknown never become Mock success',async()=>{
  await withFetch(async()=>reply({kind:'error_response',contract_version:'product.v1'},401),
    async()=>assert.rejects(conversations(),e=>e instanceof HistoryFailure&&e.reason==='unauthorized'));
- await withFetch(async()=>{throw new TypeError('offline');},
+ await withFetch(async()=>{throw new Error('transport result unknown');},
    async()=>assert.rejects(sendMessage(newSend('متن','conv_1')),
     e=>e instanceof HistoryFailure&&e.reason==='unknown'));
  assert.match(failureLabel(new HistoryFailure(401,'unauthorized')),/ورود/);
@@ -364,4 +364,18 @@ test('owner-validated detail carries the active folder and title outside the bas
   assert.deepEqual((await messages(page.conversation_id,2)).sidebar,{title:'۱۳',folderId:folder,pinnedAt:null});
  });
  await reject(()=>messages(page.conversation_id,2),{...detail,conversation_sidebar:{...detail.conversation_sidebar,folder_id:'invalid'}});
+});
+
+test('private chat timeout, unusable and service failures keep their wire codes',async()=>{
+ const question=newSend('پرسش مالی چیست؟',null);
+ for(const [status,code] of [[504,'TIMEOUT'],[502,'UNUSABLE_RESPONSE'],[503,'TEMPORARY_UNAVAILABLE']]){
+  await withFetch(async()=>new Response('{}',{status,headers:{'X-Chat-Error-Code':code}}),
+   async()=>assert.rejects(()=>sendMessage(question),error=>historyErrorCode(error)===code));
+ }
+});
+
+test('browser fetch network rejection is distinct from an HTTP service outage',async()=>{
+ const question=newSend('پرسش مالی چیست؟',null);
+ await withFetch(async()=>{throw new TypeError('network error');},
+  async()=>assert.rejects(()=>sendMessage(question),error=>historyErrorCode(error)==='NETWORK_OFFLINE'));
 });

@@ -377,3 +377,14 @@
   padding: 10px 13px;
   border-radius: 8px;
 }
+
+.history-feedback [data-error-code],.live-technical-error[data-error-code]{
+  border-inline-start:3px solid var(--chat-error-edge,#849db8);
+  background:var(--chat-error-bg,#f1f5f9);
+}
+[data-error-code="TIMEOUT"]{--chat-error-edge:#6b86ac;--chat-error-bg:#edf3fa}
+[data-error-code="UNUSABLE_RESPONSE"]{--chat-error-edge:#887aa8;--chat-error-bg:#f5f1fb}
+[data-error-code="TEMPORARY_UNAVAILABLE"]{--chat-error-edge:#718096;--chat-error-bg:#f1f5f9}
+[data-error-code="NETWORK_OFFLINE"]{--chat-error-edge:#527d96;--chat-error-bg:#eaf4f9}
+[data-error-code="QUOTA_OR_SESSION_EXPIRED"]{--chat-error-edge:#4d76b0;--chat-error-bg:#eaf1ff}
+.history-feedback [data-testid="history-login-required"]{padding:.55rem .8rem;border-radius:8px}

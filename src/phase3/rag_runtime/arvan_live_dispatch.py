@@ -28,7 +28,7 @@ from src.phase3.rag_runtime.attempt_telemetry import (
 from src.phase3.rag_runtime.provider_generation import (
     ARVAN_ANSWER_MODEL, COMPLETION_TOKEN_LIMIT, NON_REASONING_REVIEW, USAGE_REVIEW_REASONS,
     answer_profile, generate_with_bounded_retry,
-    overlay_provider_usage, provider_request_context, provider_usage_issue,
+    overlay_answer_recovery, overlay_provider_usage, provider_request_context, provider_usage_issue,
 )
 from src.phase3.rag_runtime.result_contract_gate import (
     has_reasoning_markup, staging_display_text,
@@ -97,6 +97,13 @@ def rewrite_follow_up(question, turns):
     raise DispatchClaimDenied()
 
 
+def _log_unusable(reason, stage, binding=None):
+    event = {"code": "UNUSABLE_RESPONSE", "reason": reason, "stage": stage}
+    if binding is not None:
+        event.update(request_id=binding.attempt_request_id, trace_id=binding.attempt_trace_id)
+    logging.getLogger(__name__).warning("ARVAN_ANSWER_REVIEW %s", json.dumps(event))
+
+
 def user_live_result(result):
     if result["state"] == "REVIEW_REQUIRED":
         return public_terminal_result("LIVE_REVIEW_REQUIRED")
@@ -111,6 +118,7 @@ def user_live_result(result):
     if result["outcome"] == "ANSWER" and isinstance(result.get("answer_markdown"), str):
         markdown, _ = split_answer_artifacts(result["answer_markdown"], {c["chunk_id"] for c in result["claims"]})
         if not has_main_answer(markdown):
+            _log_unusable("ANSWER_BODY_MISSING_AFTER_PROJECTION", "history_projection")
             return public_terminal_result("LIVE_REVIEW_REQUIRED")
         return {**result, "answer_markdown": markdown}
     return result
@@ -137,8 +145,12 @@ _THANKS = r"(?:مرسی|ممنونم?|متشکرم|سپاس(?:گزارم)?|خی�
 _SOCIAL = rf"(?:{_GREETING}|{_SMALLTALK}|{_THANKS})"
 
 
+_INCOMPLETE_REPLY = "برای پرسش‌های سواد مالی اینجا هستم. لطفاً پرسش مالی خود را کامل‌تر بنویسید. مثلاً بپرسید چگونه برای هزینه‌های ماهانه بودجه تنظیم کنید."
+_CHITCHAT_REPLY = "ممنون که پرسیدید! من دستیار هوشمند سواد مالی‌ام. اگر پرسش مالی دارید، در خدمتم."
+
+
 def conversational_reply(question):
-    """Keep local routing limited to complete, recognized standalone prompts."""
+    """Handle recognized non-RAG intents while preserving complete financial questions."""
     clean = re.sub(r"[^\w\s]", " ", normalized_query(question))
     words = " ".join(clean.split())
     if len(words) > 160:
@@ -151,7 +163,12 @@ def conversational_reply(question):
         r"(?:مشاور مالی|(?:دستیار|مشاور)(?: هوشمند)? سواد مالی|دستیار مالی) "
         r"(?:هستی|هستید|استی)"
     )
-    if re.fullmatch(rf"{identity}|{financial_identity}", subject):
+    assistant_help = (
+        r"(?:(?:این|شما) )?دستیار(?: هوشمند)? سواد مالی "
+        r"(?:چیست|چیه|کیست|چه کمکی می کند|چه کاری انجام می دهد)"
+        r"(?: و (?:چه کمکی می کند|چطور کمک می کند))?"
+    )
+    if re.fullmatch(rf"{identity}|{financial_identity}|{assistant_help}", subject):
         return IDENTITY_REPLY
     for pattern, reply in (
         (r"هدفت (?:چیه|چیست|چیه دقیقا)|(?:هدف|مأموریت|ماموریت) (?:تو|شما) چیست", MISSION),
@@ -161,8 +178,12 @@ def conversational_reply(question):
     ):
         if re.fullmatch(pattern, subject):
             return reply
-    if len(subject.split()) <= 1 and not re.fullmatch(_SOCIAL, words) and not is_follow_up(question):
-        return "من به پرسش‌های سواد مالی پاسخ می‌دهم. لطفاً پرسش مالی خود را کامل‌تر بنویسید."
+    if re.fullmatch(rf"{_SMALLTALK}", re.sub(rf"^(?:{_GREETING} )+", "", words)):
+        return "سلام! " + _CHITCHAT_REPLY if re.match(rf"{_GREETING} ", words) else _CHITCHAT_REPLY
+    if not is_follow_up(question) and (
+            len(subject.split()) <= 1 and not re.fullmatch(_SOCIAL, words)
+            or re.fullmatch(r"(?:می شه|می شود|میشه|امکان داره|لطفا|لطفاً|من می خوام|یه سوال|یک سوال|برای اینکه)(?: (?:که|یه|یک))?", subject)):
+        return _INCOMPLETE_REPLY
     if _has_financial_cue(question):
         return None
     if re.fullmatch(r"(?:رییس|رئیس) جمهور ایران (?:کیه|کیست|چه کسی است)", subject):
@@ -170,7 +191,7 @@ def conversational_reply(question):
     if _TOPIC_REQUEST.fullmatch(subject) or re.fullmatch(
         rf"{_NON_FINANCIAL_TOPICS} (?:چیست|چیه|یعنی چی)", subject,
     ) or re.fullmatch(
-        r"(?:طرز تهیه (?:کیک|پیتزا|املت)(?: خانگی)?|چطور (?:کیک|پیتزا|املت) (?:بپزم|درست کنم)|"
+        r"(?:پایتخت [^ ]+ (?:کجاست|کجاستش|چیست|کجاست دقیقا)|طرز تهیه (?:کیک|پیتزا|املت)(?: خانگی)?|چطور (?:کیک|پیتزا|املت) (?:بپزم|درست کنم)|"
         r"(?:هوای|آب و هوای) (?:امروز|فردا)(?: تهران)? (?:چطوره|چطور است)|"
         r"نتیجه (?:بازی|مسابقه) (?:فوتبال|والیبال) (?:چی شد|چه شد))", subject,
     ):
@@ -431,7 +452,7 @@ class ArvanLiveDispatch:
                      "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
                      "provider_usage_issue": provider_usage_issue}
-        generation_source = overlay_provider_usage(overlay_generation(source.decode()))
+        generation_source = overlay_answer_recovery(overlay_provider_usage(overlay_generation(source.decode())))
         exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
         def generate(source, attempt_id, turns=()):
@@ -786,10 +807,12 @@ class ArvanLiveDispatch:
                          error_kind=kind, provider_http_status=status)
             return
         if review_reason is not None:
-            logging.getLogger(__name__).warning("ARVAN_ANSWER_REVIEW %s", json.dumps({
-                "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
-                "reason": review_reason,
-            }))
+            stage = ("presentation" if review_reason == "ANSWER_BODY_MISSING_AFTER_PROJECTION"
+                     else "wire_projection" if review_reason == "INVALID_PROJECTION"
+                     else "evidence_validation" if review_reason in {
+                         "VERIFIED_SOURCE_MISSING", "QUOTE_NOT_IN_REFERENCED_CHUNK"}
+                     else "provider_output")
+            _log_unusable(review_reason, stage, binding)
         if self.store and self.cache and share and result["outcome"] == "ANSWER":
             try:
                 if self.cache.save(source["question"], producer, contextual=False):

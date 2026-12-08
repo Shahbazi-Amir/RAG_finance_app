@@ -149,9 +149,10 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signa
       signal:signal?AbortSignal.any([signal,timeout]):timeout,
       headers:payload===undefined?undefined:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
       body:payload===undefined?undefined:JSON.stringify(payload)});
-  }catch{
-    const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
-    throw new HistoryFailure(0,offline?'offline':timeout.aborted?'timeout':'unknown');
+  }catch(error){
+    const transportLost=typeof navigator!=='undefined'&&
+      (navigator.onLine===false||(error instanceof TypeError&&!signal?.aborted));
+    throw new HistoryFailure(0,timeout.aborted?'timeout':transportLost?'offline':'unknown');
   }
   if(!response.ok){
     if(response.status===401||(method==='GET'&&response.status===403))
@@ -171,12 +172,16 @@ async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signa
           retryAfter&&/^[1-9][0-9]{0,3}$/.test(retryAfter)&&Number(retryAfter)<=3600?Number(retryAfter):undefined);
       }
     }
-    if(response.status===504)throw new HistoryFailure(504,'timeout');
+    const code=response.headers.get('X-Chat-Error-Code');
+    if(code==='UNUSABLE_RESPONSE')throw new HistoryFailure(response.status,'invalid');
+    if(code==='TEMPORARY_UNAVAILABLE')throw new HistoryFailure(response.status,'unavailable');
+    if(response.status===504||code==='TIMEOUT')throw new HistoryFailure(504,'timeout');
     throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
   }
   try{return await response.json();}
   catch(error){
-    throw new HistoryFailure(0,error instanceof SyntaxError?'invalid':'unknown');
+    const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
+    throw new HistoryFailure(0,offline?'offline':timeout.aborted?'timeout':error instanceof SyntaxError?'invalid':'unknown');
   }
 }
 export async function retryHistoryRead<T>(
@@ -596,10 +601,10 @@ export function failureLabel(err:unknown):string{
     const wait=seconds>=60?`حدود ${Math.ceil(seconds/60).toLocaleString('fa-IR')} دقیقهٔ دیگر`:'چند دقیقهٔ دیگر';
     return `سامانه در حال حاضر شلوغ است؛ لطفاً ${wait} دوباره تلاش کنید.`;
   }
-  if(err.reason==='offline')return 'اتصال اینترنت قطع است. پس از برقراری اتصال دوباره تلاش کنید.';
+  if(err.reason==='offline')return 'اتصال اینترنت قطع است یا ارتباط با سامانه برقرار نمی‌شود. پس از برقراری اتصال دوباره تلاش کنید.';
   if(err.reason==='timeout')return 'زمان پاسخ‌دهی سرویس به پایان رسید. وضعیت ثبت پیام هنوز مشخص نیست.';
   if(err.reason==='conflict')return 'تعارض درخواست؛ این پیام ثبت موفق جدید نیست.';
   if(err.reason==='unknown')return 'نتیجهٔ شبکه نامعلوم است؛ ثبت پیام تأیید نشده است.';
-  if(err.reason==='unavailable')return 'ارتباط تاریخچه با API در دسترس نیست؛ به Mock منتقل نمی‌شوید.';
+  if(err.reason==='unavailable')return 'سامانه موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.';
   return 'درخواست تاریخچه معتبر نیست یا پاسخ سرور قابل تأیید نیست.';
 }

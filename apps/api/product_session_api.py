@@ -205,13 +205,12 @@ def _live_result_wire(result):
 
 
 def _history_error(exc):
-    if isinstance(exc, (PreflightDenied, sqlite3.Error)):
-        return history._safe_error(
-            503, "ENGINE_STATUS_UNAVAILABLE", "technical",
-            "History unavailable.")
-    if isinstance(exc, AdmissionSerializationUnavailable):
-        return history._safe_error(503, "TEMPORARILY_UNAVAILABLE", "technical",
-                                   "History unavailable.")
+    if isinstance(exc, (PreflightDenied, sqlite3.Error, AdmissionSerializationUnavailable)):
+        code = ("TEMPORARILY_UNAVAILABLE" if isinstance(exc, AdmissionSerializationUnavailable)
+                else "ENGINE_STATUS_UNAVAILABLE")
+        response = history._safe_error(503, code, "technical", "History unavailable.")
+        response.headers["X-Chat-Error-Code"] = "TEMPORARY_UNAVAILABLE"
+        return response
     if isinstance(exc, TrustRejected):
         response = history._safe_error(401, "AUTH_REQUIRED", "authorization",
                                        "Authentication required.")
