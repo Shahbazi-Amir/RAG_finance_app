@@ -24,8 +24,8 @@ type ListData={items:ConversationView[];next:string|null;more:boolean};
 type ThreadData={items:MessageView[];answers:AnswerView[];liveAnswers:Record<string,StagingLiveResult>;next:string|null;more:boolean};
 type FolderMenuAnchor={folder:Folder;trigger:HTMLButtonElement};
 
-function FolderMenu({anchor,onClose,onAction}:{
-  anchor:FolderMenuAnchor;onClose:()=>void;onAction:(action:'rename'|'delete')=>void;
+function FolderMenu({anchor,onClose,onAction,canCreate}:{
+  anchor:FolderMenuAnchor;onClose:()=>void;onAction:(action:'new'|'rename'|'delete')=>void;canCreate:boolean;
 }){
   const panel=useRef<HTMLDivElement>(null);
   useLayoutEffect(()=>{
@@ -52,7 +52,7 @@ function FolderMenu({anchor,onClose,onAction}:{
       if(openBelow)menu.style.top=(row.bottom+gap)+'px';
       else menu.style.bottom=(viewportHeight-row.top+gap)+'px';
     }
-    menu.querySelector('button')?.focus({preventScroll:true});
+    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true});
     const outside=(event:PointerEvent)=>{
       if(event.target instanceof Node&&!menu.contains(event.target)&&!trigger.contains(event.target))onClose();
     };
@@ -81,6 +81,9 @@ function FolderMenu({anchor,onClose,onAction}:{
     onBlur={event=>{
       if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==anchor.trigger)onClose();
     }}>
+    <button type="button" role="menuitem" disabled={!canCreate} onClick={()=>onAction('new')}>
+      گفت‌وگوی جدید
+    </button>
     <button type="button" role="menuitem" onClick={()=>onAction('rename')}>تغییر نام پوشه</button>
     <button type="button" role="menuitem" className="folder-delete" onClick={()=>onAction('delete')}>حذف پوشه</button>
   </div>,document.body);
@@ -151,7 +154,13 @@ function CopyMessage({text}:{text:string}){
         window.clearTimeout(timer.current);
         timer.current=window.setTimeout(()=>setCopied(false),1500);
       }catch{setCopied(false);}
-    }}><span aria-hidden="true">{copied?'✓':'⧉'}</span></button>;
+    }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
+      stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+      {copied?<path d="m5 12 4 4L19 6"/>:<>
+        <rect x="8" y="8" width="12" height="12" rx="2"/>
+        <path d="M16 5V4H6a2 2 0 0 0-2 2v10h1"/>
+      </>}
+    </svg></button>;
 }
 
 function AnswerPanel({answer}:{answer:Answer}){
@@ -1290,7 +1299,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           setFolderError('');setFolderEdit({action:'create',id:'',name:''});folderDialog.current?.showModal();
         }}>+ پوشهٔ جدید</button>
         {folderList.map(folder=><div key={folder.id}>
-          <div className="conversation-row">
+          <div className="conversation-row folder-row">
             <button type="button" className="nav-thread" aria-expanded={Boolean(openFolders[folder.id])}
               aria-controls={'folder-'+folder.id} onClick={()=>{
                 const open=!openFolders[folder.id];setOpenFolders(old=>({...old,[folder.id]:open}));
@@ -1302,9 +1311,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
                 const trigger=event.currentTarget;
                 setFolderMenu(current=>current?.folder.id===folder.id?null:{folder,trigger});
               }}>⋯</button>
-            <button type="button" className="conversation-more" disabled={sidebarBusy||!canSend}
-              aria-label={'گفت‌وگوی جدید در پوشهٔ '+folder.name}
-              onClick={()=>void newConversationInFolder(folder.id)}>＋</button>
+
           </div>
           <div className="history-list folder-threads" id={'folder-'+folder.id} hidden={!openFolders[folder.id]}>
             {folderConversations(folder.id).map(conversationRow)}
@@ -1364,11 +1371,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </>:<Link href="/login" className="history-link">حساب کاربری</Link>}
       </div>
     </aside>
-    {folderMenu&&<FolderMenu key={folderMenu.folder.id} anchor={folderMenu} onClose={closeFolderMenu}
+    {folderMenu&&<FolderMenu key={folderMenu.folder.id} anchor={folderMenu} onClose={closeFolderMenu} canCreate={canSend&&!sidebarBusy}
       onAction={action=>{
         const {folder,trigger}=folderMenu;
         trigger.focus({preventScroll:true});
         closeFolderMenu();
+        if(action==='new'){void newConversationInFolder(folder.id);return;}
         setFolderError('');setFolderEdit({action,id:folder.id,name:folder.name});
         folderDialog.current?.showModal();
       }}/>}

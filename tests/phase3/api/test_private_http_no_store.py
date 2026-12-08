@@ -20,7 +20,7 @@ class ProductAPICacheSafetyTests(unittest.TestCase):
         self.assertEqual(response.headers["cache-control"], "no-store")
 
     def test_framework_405_is_never_cacheable(self):
-        response = self.client.post("/v1/conversations")
+        response = self.client.delete("/v1/conversations")
         self.assertEqual(response.status_code, 405)
         self.assertEqual(response.headers["cache-control"], "no-store")
 

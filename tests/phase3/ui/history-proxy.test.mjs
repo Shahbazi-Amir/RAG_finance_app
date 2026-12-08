@@ -161,13 +161,25 @@ test('empty signed mutations accept a real zero-byte stream and reject all nonem
   assert.equal(await hasEmptyBody(streamRequest(['{}'],{length:2}).request),false);
 });
 
-test('private history accepts a full 150KB message page and keeps bounds on other replies',async()=>{
-  const {productReplyBuffer}=await import('../../../apps/web/src/auth/server/product-session.ts');
-  const bytes=Buffer.from(JSON.stringify({items:Array.from({length:30},()=>('پاسخ مستند ').repeat(250))}));
-  assert.ok(bytes.length>65_536);
-  const history=productReplyBuffer(true);
-  for(let offset=0;offset<bytes.length;offset+=8192)assert.equal(history.add(bytes.subarray(offset,offset+8192)),true);
-  assert.equal(history.text(),bytes.toString());
-  assert.equal(history.add(Buffer.alloc(4*1024*1024)),false);
-  assert.equal(productReplyBuffer(false).add(bytes),false);
+test('private history streams multiple oversized pages without a total byte cap',async()=>{
+  const {Readable}=await import('node:stream');
+  const {streamProductHistory}=await import('../../../apps/web/src/auth/server/product-session.ts');
+  for(let page=0;page<3;page++){
+    const items=Array.from({length:40},(_,index)=>({id:page*40+index,answer:'پاسخ مستند '.repeat(6000)}));
+    const pageBody={items,page:{has_more:page<2,next_cursor:page<2?'next_'+page:null}};
+    const bytes=Buffer.from(JSON.stringify(pageBody));
+    assert.ok(bytes.length>4*1024*1024);
+    function* chunks(){
+      for(let offset=0;offset<bytes.length;offset+=8192)yield bytes.subarray(offset,offset+8192);
+    }
+    const response=new Response(streamProductHistory(Readable.from(chunks(),{objectMode:false})));
+    const decoded=await response.json();
+    assert.equal(decoded.items.length,40);
+    assert.equal(decoded.items[39].id,page*40+39);
+    assert.equal(decoded.items[0].answer,items[0].answer);
+    assert.deepEqual(decoded.page,pageBody.page);
+  }
+  const input=new Readable({read(){}});
+  await streamProductHistory(input).cancel();
+  assert.ok(input.destroyed);
 });

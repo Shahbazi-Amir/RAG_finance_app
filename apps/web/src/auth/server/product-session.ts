@@ -5,33 +5,26 @@
  */
 import {createHash,createPrivateKey,randomBytes,sign} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
+import {Readable} from 'node:stream';
 import {request as httpsRequest} from 'node:https';
 import type {IncomingMessage,ClientRequest} from 'node:http';
 import {stagingRequested,stagingProfile,stagingSecret,stagingSendEnabled} from './private-staging.ts';
 
 export type TrustedActive=Readonly<{ownerId:string;epoch:number;generation:number;
   sessionVerifier:string;accountKeys?:string[]}>;
-export type ProductReply=Readonly<{status:number;body:string;sessionInvalid?:true;retryAfter?:string;correlation?:Readonly<Record<string,string>>}>;
+export type ProductReply=Readonly<{status:number;body:string;stream?:ReadableStream<Uint8Array>;sessionInvalid?:true;retryAfter?:string;correlation?:Readonly<Record<string,string>>}>;
 // Only an exact pair from the verified private peer, never browser input.
 export function historyCorrelation(requestId:unknown,traceId:unknown):Readonly<Record<string,string>>|undefined{
   const valid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v);
   return valid(requestId)&&valid(traceId)&&requestId!==traceId?{'X-Request-ID':requestId,'X-Trace-ID':traceId}:undefined;
 }
-// Messages pages carry many answers and quotes. Other signed replies retain
-// their smaller bound. Apply the limit to received bytes, not Content-Length.
-export function productReplyBuffer(messagesPage:boolean){
-  const limit=messagesPage?4*1024*1024:64*1024;
-  const chunks:Buffer[]=[];
-  let size=0;
-  return {
-    add(chunk:Buffer){
-      size+=chunk.length;
-      if(size>limit)return false;
-      chunks.push(chunk);
-      return true;
-    },
-    text:()=>Buffer.concat(chunks).toString('utf8'),
-  };
+// Keep successful history pages backpressured from the private API through
+// the BFF. Releasing the downstream reader also cancels the upstream read.
+export function streamProductHistory(source:Readable):ReadableStream<Uint8Array>{
+  return Readable.toWeb(source,{strategy:{
+    highWaterMark:64*1024,
+    size:(chunk:Buffer)=>chunk.byteLength,
+  }}) as ReadableStream<Uint8Array>;
 }
 const sha=(data:Buffer|string)=>createHash('sha256').update(data).digest('hex');
 const b64=(x:unknown)=>Buffer.from(JSON.stringify(x),'utf8').toString('base64url');
@@ -143,7 +136,7 @@ export async function productRequest(
     const settle=(value?:ProductReply)=>{
       if(finished)return;
       finished=true;clearTimeout(timer);
-      req?.destroy();res?.destroy();
+      if(!value?.stream){req?.destroy();res?.destroy();}
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
     const timer=setTimeout(()=>settle(),isDevices||isDeviceAction?8_000:240_000);
@@ -159,17 +152,27 @@ export async function productRequest(
         res=response;
         if(finished){response.destroy();return;}
         if((response.statusCode??0)>=300&&(response.statusCode??0)<400){settle();return;}
-        const buffer=productReplyBuffer(isMessages);
-        response.on('data',(chunk:Buffer)=>{if(!buffer.add(chunk))settle();});
-        response.on('end',()=>{if(!finished)settle({
-          status:response.statusCode??0,body:buffer.text(),
+        const metadata={
+          status:response.statusCode??0,
           ...(response.statusCode===401&&response.headers['x-product-session-invalid']==='1'
             ?{sessionInvalid:true as const}:{}),
           ...(response.statusCode===503&&typeof response.headers['retry-after']==='string'&&
             /^[1-9][0-9]{0,3}$/.test(response.headers['retry-after'])&&
             Number(response.headers['retry-after'])<=3600?{retryAfter:response.headers['retry-after']}:{}),
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
-        });});
+        };
+        if(metadata.status===200&&(isList||isMessages)){
+          response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
+          settle({...metadata,body:'',stream:streamProductHistory(response)});
+          return;
+        }
+        const chunks:Buffer[]=[];
+        let size=0;
+        response.on('data',(chunk:Buffer)=>{
+          size+=chunk.length;
+          if(size>64*1024)settle();else chunks.push(chunk);
+        });
+        response.on('end',()=>{if(!finished)settle({...metadata,body:Buffer.concat(chunks).toString('utf8')});});
         response.on('error',()=>settle());
         response.on('aborted',()=>settle());
         response.on('close',()=>{if(!response.complete)settle();});

@@ -26,10 +26,10 @@
 .history-user{align-self:flex-start;background:#e7f2ea;color:#203e2d;border-radius:14px;padding:13px 16px;max-width:94%;width:fit-content}
 .history-answer{align-self:flex-end;background:#fff;border:1px solid #dbe7df;border-radius:14px;
   padding:13px 16px;max-width:94%;width:fit-content}
-.history-message-text{font-size:16px;line-height:1.9;white-space:pre-wrap;overflow-wrap:anywhere;margin:0}
+.history-message-text{font-size:16px;line-height:1.9;white-space:pre-wrap;word-break:normal;overflow-wrap:break-word;margin:0}
 .history-note{font-size:13px;line-height:1.8;color:#43584b;margin:8px 0 0}
 .history-recovery{display:flex;gap:9px;flex-wrap:wrap;margin-top:10px}
-.history-error{border:1px solid #e4c4c4;background:#fff4f3;padding:10px 13px;border-radius:8px;
+.history-error{border:1px solid #cbd5e1;background:#fff4f3;padding:10px 13px;border-radius:8px;
   color:#a02a34;margin:12px 0 0;font-size:14px}
 .history-compose{position:sticky;bottom:0;padding:12px 0 18px;background:#f7f8f6}
 .history-compose .composer textarea{font-size:16px;line-height:1.9;max-height:140px;min-height:56px}
@@ -83,7 +83,7 @@
 .product-citation{display:flex;flex-direction:column;align-items:flex-start;gap:4px;
   font-size:12px;line-height:1.7;margin:8px 0;overflow-wrap:anywhere}
 .product-citation a{color:#175b42;text-decoration:underline}
-.product-attempt{border:1px solid #e2d6bd;background:#fffcf6}
+.product-attempt{border:1px solid #dbeafe;background:#f8fbff}
 @media(max-width:767px){
  .product-shell .history-sidebar.is-mobile-open{z-index:49}
  .product-shell .history-mobile-scrim{z-index:48}
@@ -102,8 +102,8 @@
 
 /* UI-11 keyboard visibility across chat and Account/privacy navigation,
    not just inside the chat shell. Inactive privacy controls remain absent. */
-.history-shell button:focus-visible,.history-shell a:focus-visible{
-  outline:3px solid #b45309;outline-offset:3px
+.history-shell :is(button,a,summary,input,select):focus-visible,.folder-menu button:focus-visible{
+  outline:3px solid #3b6ea5;outline-offset:3px
 }
 .product-citation code,.product-answer code{direction:ltr;unicode-bidi:isolate;
   overflow-wrap:anywhere}
@@ -128,19 +128,19 @@
   font-size:15px;font-weight:700;text-decoration:underline;
   transform:translateY(calc(-100% - 22px));
 }
-.history-skip:focus,.history-skip:focus-visible{transform:none;outline:3px solid #b45309;outline-offset:2px}
-.history-heading h1:focus{outline:3px solid #b45309;outline-offset:5px;border-radius:4px}
+.history-skip:focus,.history-skip:focus-visible{transform:none;outline:3px solid #3b6ea5;outline-offset:2px}
+.history-heading h1:focus{outline:3px solid #3b6ea5;outline-offset:5px;border-radius:4px}
 
 /* UI-06/UI-11: mixed Persian + Latin user titles, questions and claim text.
    Isolate direction per visual paragraph, never reverse LTR identifiers. */
 .history-list .nav-thread-text,.history-message-text,.product-claim p{
-  unicode-bidi:plaintext;overflow-wrap:anywhere;
+  unicode-bidi:plaintext;
 }
 
 .product-shell{height:100dvh;min-height:0;overflow:hidden}
 .product-shell .history-main{height:100%;min-height:0;min-width:0;flex:1;margin:0;padding:0}
 .product-shell .history-sidebar{height:100%;min-height:0;overflow:hidden}
-.history-sidebar-scroll{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain}
+.history-sidebar-scroll{flex:1;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
 .history-sidebar-scroll .history-list{overflow:visible}
 .product-shell .history-sidebar-bottom{flex:none;margin-top:0;padding-top:12px}
 .product-shell .history-message-pane{width:100%;flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain}
@@ -198,22 +198,22 @@
 .product-shell .history-sidebar-bottom{border-color:#dbeafe}
 .product-shell .history-brand,.product-shell .nav-section-title{color:#0f172a}
 .advisor-mark{direction:ltr;display:flex;align-items:end;justify-content:center;gap:3px;flex:none;
-  width:34px;height:34px;padding-bottom:8px;background:#fff8d9;border:1px solid #ead58d;border-radius:10px}
+  width:34px;height:34px;padding-bottom:8px;background:#eaf3ff;border:1px solid #bfdbfe;border-radius:10px}
 .advisor-mark i{width:3px;background:#164173;border-radius:2px;height:6px}
 .advisor-mark i:nth-child(2){height:10px}
 .advisor-mark i:nth-child(3){height:15px}
 .product-shell .nav-new-chat,.product-shell .history-compose .primary{background:#dbeafe;color:#12355c}
 .product-shell .nav-new-chat:hover:not(:disabled),.product-shell .history-compose .primary:hover:not(:disabled){background:#bfdbfe}
-.product-shell .history-list .nav-thread.is-current{background:#fff8d9;color:#0f172a;
-  box-shadow:inset -3px 0 #d97706}
+.product-shell .history-list .nav-thread.is-current{background:#eaf3ff;color:#0f172a;
+  box-shadow:inset -3px 0 #6598cf}
 .product-shell .history-list .nav-thread:not(.is-current):hover{background:#dbeafe}
 .product-shell .history-user{background:#e0f2fe;color:#0f172a}
 .product-shell .history-answer,.product-shell .composer{background:#fff;border-color:#dbeafe;color:#0f172a}
 .product-shell :is(.history-link,.history-mobile-close,.secondary){border-color:#bfdbfe;color:#164173}
 .product-shell .history-note,.product-shell .history-empty,.product-shell .history-state,.product-shell .live-waiting{color:#475569}
 .product-shell .live-answer summary{display:list-item;width:fit-content;padding:4px 10px;
-  border:1px solid #ead58d;border-radius:8px;background:#fff8d9;color:#713f12}
-.product-shell .live-answer blockquote{border-color:#ead58d;color:#334155}
+  border:1px solid #bfdbfe;border-radius:8px;background:#eaf3ff;color:#334155}
+.product-shell .live-answer blockquote{border-color:#bfdbfe;color:#334155}
 .product-shell .live-waiting span{border-color:#dbeafe;border-top-color:#2563eb}
 .product-shell button.history-link{cursor:pointer;font-family:inherit}
 
@@ -239,11 +239,12 @@
     flex:0 1 auto;box-shadow:none;padding-block:8px;
   }
 }
-.live-technical-error{border-inline-start:3px solid #a03742;background:#fff2f3}
+.live-technical-error{border-inline-start:3px solid #849db8;background:#fff2f3}
 .live-technical-error .secondary{margin-block-start:8px}
 
 .conversation-row{display:flex;align-items:center;gap:3px;min-width:0}
-.conversation-row .nav-thread{flex:1}
+.conversation-row .nav-thread{flex:1 1 0;min-width:0;width:auto}
+.conversation-row .nav-thread-text{display:block;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .conversation-more{border:0;border-radius:6px;background:transparent;
   color:#334155;font:inherit;cursor:pointer}
 .conversation-more{width:34px;min-height:36px;font-size:19px;flex-shrink:0}
@@ -254,7 +255,7 @@
 .conversation-rename h2,.conversation-rename label{width:100%}
 .conversation-rename input{width:100%;margin-block:4px;padding:8px;font:inherit}
 @media (hover:hover) and (pointer:fine){
-  .conversation-more:not(:focus-visible):not([aria-expanded=true]){opacity:0}
+  .conversation-row:not(.folder-row) .conversation-more:not(:focus-visible):not([aria-expanded=true]){opacity:0}
   .conversation-row:is(:hover,:focus-within) .conversation-more{opacity:1}
 }
 @media (pointer:coarse){.conversation-more{width:44px;min-height:44px}}
@@ -293,9 +294,9 @@
   .settings-layout nav{flex-direction:row;flex-wrap:wrap}
 }
 
-.conversation-folders{display:grid;gap:4px;padding-block-end:8px}
+.conversation-folders{display:grid;grid-template-columns:minmax(0,1fr);gap:4px;padding-block-end:8px}
 .conversation-folders h2{margin:0}
-.folder-threads{padding-inline-start:12px}
+.folder-threads{box-sizing:border-box;min-width:0;padding-inline-start:10px}
 .folder-threads[hidden]{display:none}
 .folder-menu{width:min(12rem,calc(100vw - 16px))}
 .folder-menu [role=menuitem].folder-delete{color:#991b1b}
@@ -312,7 +313,7 @@
   font-variant-numeric:tabular-nums;white-space:nowrap}
 .live-answer>.response-timer{margin-block-start:.35rem;margin-inline-start:0}
 
-.answer-markdown{min-width:0;line-height:1.85;overflow-wrap:anywhere}
+.answer-markdown{min-width:0;line-height:1.85;word-break:normal;overflow-wrap:break-word}
 .answer-markdown > *{margin-block:0 .9rem}
 .answer-markdown > :last-child{margin-block-end:0}
 .answer-markdown .answer-markdown-paragraph{line-height:inherit;margin-block-end:.9rem}
@@ -346,7 +347,7 @@
 .answer-chart-track > span{display:block;block-size:.48rem;background:#26758c;border-radius:inherit}
 
 .answer-markdown .answer-markdown-note{display:flex;align-items:flex-start;gap:.55rem}
-.answer-markdown .answer-markdown-note--warning{background:#fff1ee;border-inline-start-color:#b7473e;color:#702b27}
+.answer-markdown .answer-markdown-note--warning{background:#fff1ee;border-inline-start-color:#849db8;color:#702b27}
 .answer-markdown .answer-markdown-note--example{background:#edf8f2;border-inline-start-color:#27815e;color:#185641}
 .answer-markdown-alert{flex:none;color:#a33d36;font-size:.95em}
 .answer-markdown-formula{padding:.75rem 1rem;text-align:center;border:1px solid #d8e4ef;border-radius:10px;
@@ -363,12 +364,13 @@
 .answer-markdown-flow-chip{padding:.2rem .65rem;border-radius:999px;background:#edf4fb;color:#183252;min-inline-size:0}
 .answer-markdown-flow-arrow{flex:none;color:#28677e}
 
-.message-with-copy{display:flex;flex-direction:column;align-self:flex-end;align-items:flex-end;max-inline-size:min(100%,780px)}
+.message-with-copy{display:flex;flex-direction:column;align-self:flex-end;align-items:flex-end;inline-size:fit-content;max-inline-size:min(100%,780px);min-inline-size:0}
+.message-with-copy :is(.history-user,.history-answer){min-inline-size:min(4.5rem,100%);max-inline-size:100%}
 .message-with-copy--user{align-self:flex-start;align-items:flex-start}
 .message-copy{display:grid;place-items:center;inline-size:32px;block-size:32px;padding:0;
-  border:1px solid transparent;border-radius:.45rem;background:transparent;color:inherit;
+  border:0;border-radius:.45rem;background:transparent;color:#64748b;
   font:inherit;font-size:18px;line-height:1;cursor:pointer}
-.message-copy:is(:hover,:focus-visible){background:#e8f1fa;border-color:#c3d6e8}
+.message-copy:hover{background:#eaf1f8;color:#334155}
 .live-source-notice {
   border-inline-start: 3px solid #33778c;
   background: #edf7fa;

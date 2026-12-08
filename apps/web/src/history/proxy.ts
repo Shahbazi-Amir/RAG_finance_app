@@ -144,7 +144,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         operation,active,signedQuery,thread||deleting||sidebar?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:noStore});
-      const response=new Response(actual.body,{
+      const response=new Response(actual.stream??actual.body,{
         status:actual.status,
         headers:{...noStore,'Content-Type':'application/json; charset=utf-8',...actual.correlation,...(actual.retryAfter?{'Retry-After':actual.retryAfter}:{})},
       });

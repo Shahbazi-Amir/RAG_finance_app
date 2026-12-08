@@ -414,7 +414,8 @@ try {
       }
       const id=path.split('/').at(-2);
       const doc=fixture('valid_history_messages_page');
-      return route.fulfill({json:{...doc,conversation_id:id,items:[],answers:[],
+      const items=id==='created-in-folder'?[{...fixture('valid_user_message'),conversation_id:id,text:'سلام'}]:[];
+      return route.fulfill({json:{...doc,conversation_id:id,items,answers:[],
         page:{limit:30,has_more:false,next_cursor:null},conversation_sidebar:{
           title:id===ids[0]?'۱۳':null,folder_id:id===ids[0]?activeFolder:id==='created-in-folder'?destination:null,pinned_at:null,
         }}});
@@ -431,18 +432,40 @@ try {
     const moved=folderPage.locator('#folder-'+destination).getByTestId('conversation-'+ids[0]);
     await moved.waitFor();
     assert.equal(await moved.getAttribute('aria-current'),'page');
-    const plus=folderPage.getByRole('button',{name:'گفت‌وگوی جدید در پوشهٔ پوشهٔ مقصد'});
-    await plus.click();
+    const trigger=folderPage.getByRole('button',{name:'گزینه‌های پوشهٔ پوشهٔ مقصد'});
+    async function createInFolder(){
+      await trigger.click();
+      await folderPage.getByRole('menuitem',{name:'گفت‌وگوی جدید',exact:true}).click();
+    }
+    assert.equal(await folderPage.getByRole('button',{name:'گفت‌وگوی جدید در پوشهٔ پوشهٔ مقصد'}).count(),0);
+    await createInFolder();
     const error=folderPage.getByText('ایجاد گفت‌وگو در پوشه کامل نشد.',{exact:true});
     await error.waitFor();
     await folderPage.getByTestId('conversation-'+ids[1]).click();
     await error.waitFor({state:'hidden'});
     rejectCreate=false;
-    await plus.click();
+    const folderToggle=folderPage.locator('[aria-controls="folder-'+destination+'"]');
+    await folderToggle.click();
+    assert.equal(await folderToggle.getAttribute('aria-expanded'),'false');
+    await createInFolder();
     const newRow=folderPage.locator('#folder-'+destination).getByTestId('conversation-created-in-folder');
     await newRow.waitFor();
     assert.equal(await newRow.getAttribute('aria-current'),'page');
-    console.log(engine+' folder creation, refresh and move: passed');
+    await folderPage.setViewportSize({width:320,height:780});
+    await folderPage.getByRole('button',{name:'بازکردن فهرست گفت‌وگوها',exact:true}).filter({visible:true}).click();
+    const sidebar=folderPage.locator('.history-sidebar-scroll');
+    assert.ok(await sidebar.evaluate(el=>el.scrollWidth===el.clientWidth));
+    const sidebarBox=await sidebar.boundingBox(), triggerBox=await trigger.boundingBox();
+    assert.ok(triggerBox.x>=sidebarBox.x&&triggerBox.x+triggerBox.width<=sidebarBox.x+sidebarBox.width);
+    const short=folderPage.getByText('سلام',{exact:true});
+    await short.waitFor();
+    assert.deepEqual(await short.evaluate(el=>{
+      const range=document.createRange();
+      range.selectNodeContents(el);
+      const style=getComputedStyle(el);
+      return [range.getClientRects().length,style.wordBreak,style.overflowWrap];
+    }),[1,'normal','break-word']);
+    console.log(engine+' folder menu, narrow sidebar, refresh and move: passed');
   }
 } finally {
   await context.close();
