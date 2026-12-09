@@ -57,7 +57,7 @@ function AnswerChart({chart}: {chart: Chart}) {
   </figure>;
 }
 
-const calloutLabels = /^(?:\*\*|__)?(نکتهٔ? کلیدی|هشدار ریسک|هشدار|تلهٔ? مالی|توجه|مثال واقعی|مثال)(?:\*\*|__)?\s*[:：]/u;
+const calloutLabels = /^(?:\*\*|__)?(نکتهٔ? کلیدی|تلنگر|هشدار ریسک|هشدار|تلهٔ? مالی|توجه|مثال واقعی|مثال)(?:\*\*|__)?\s*[:：]/u;
 const formulaLine = /^[^=<>|\n]{2,100}=[^=<>|\n]{1,140}(?:[+−×÷]|\s-\s)[^=<>|\n]+$/u;
 
 function flowParts(line: string) {
@@ -120,8 +120,12 @@ export function AnswerMarkdown({text}: {text: string}) {
         index++;
       }
       const label = calloutLabels.exec(quoted[0])?.[1];
-      const tone = label?.startsWith('مثال') ? 'example' : label && !label.startsWith('نکته') ? 'warning' : 'tip';
+      let tone = 'tip';
+      if (label === 'تلنگر') tone = 'nudge';
+      else if (label?.startsWith('مثال')) tone = 'example';
+      else if (label && !label.startsWith('نکته')) tone = 'warning';
       blocks.push(<blockquote key={blocks.length} className={`answer-markdown-note answer-markdown-note--${tone}`}>
+        {tone === 'nudge' && <span className="answer-markdown-nudge-icon" aria-hidden="true">✧</span>}
         {tone === 'warning' && <span className="answer-markdown-alert" aria-hidden="true">⚠</span>}
         <span>{inline(quoted.join('\n'))}</span>
       </blockquote>);

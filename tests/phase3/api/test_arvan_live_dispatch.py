@@ -15,8 +15,8 @@ from urllib.error import HTTPError
 from uuid import uuid4
 
 from src.phase3.rag_runtime.arvan_live_dispatch import (
-    ArvanLiveDispatch, CITATION_REPAIR_GUIDANCE, LiveAnswerStore, OUT_OF_SCOPE_REPLY,
-    PROVIDER_RESPONSE_ISSUES, _parse_scope_route,
+    ARVAN_ANSWER_MODEL, ArvanLiveDispatch, CITATION_REPAIR_GUIDANCE, LiveAnswerStore, OUT_OF_SCOPE_REPLY,
+    PROVIDER_RESPONSE_ISSUES, _parse_scope_route, _response_cache_version,
     is_follow_up, public_result, user_live_result,
 )
 from src.phase3.rag_runtime.answer_presentation import (
@@ -651,16 +651,52 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(chunk[offset:offset+len(quote)], quote)
         self.assertEqual(exact_citation_span(chunk, "با نرخ ۱۲۵ درصد")[0], -1)
 
-    def test_final_text_keeps_grounded_warning_list_without_generic_heading_or_stray_word(self):
+    def test_prompt_v21_cache_namespace_does_not_read_prompt_v20_entries(self):
+        worker = "a" * 64
+        gateway = b"gateway"
+        prefix = worker.encode() + gateway + ARVAN_ANSWER_MODEL.encode()
+        old_version = hashlib.sha256(prefix + b"|grounded-cache-v29").hexdigest()
+        new_version = _response_cache_version(worker, gateway)
+        self.assertEqual(new_version, hashlib.sha256(prefix + b"|grounded-cache-v30").hexdigest())
+        question = "نشانه‌های خطر چیست؟"
+        producer = {
+            "outcome": "ANSWER", "issues": [],
+            "claims": [{"text": "نشانهٔ خطر", "citation": {"quote": "نشانهٔ خطر", "chunk_id": "chunk_1"}}],
+            "answer_markdown": "نشانهٔ خطر را بررسی کنید.\n\n> هشدار: پیام پیشین",
+        }
+        with TemporaryDirectory() as folder:
+            previous = ResponseCache(Path(folder), 60, old_version)
+            current = ResponseCache(Path(folder), 60, new_version)
+            previous.save(question, producer, contextual=False)
+            self.assertIsNone(current.read(question, contextual=False))
+            producer["answer_markdown"] = "نشانهٔ خطر را بررسی کنید.\n\n> تلنگر: پیش از تصمیم مکث کنید."
+            current.save(question, producer, contextual=False)
+            self.assertIn("> تلنگر:", current.read(question, contextual=False)["answer_markdown"])
+            self.assertIn("> هشدار:", previous.read(question, contextual=False)["answer_markdown"])
+
+    def test_prompt_v21_keeps_reviewed_structure_and_source_fidelity(self):
+        sections = ("در جملهٔ اول", "قالب متنی", "نکتهٔ کلیدی:", "تلنگر:",
+                    "جمع‌بندی تصمیم‌ساز")
+        for phrase in (*sections, "برای هر مورد جداگانه", "گام‌به‌گام",
+                       "مثال ملموس و تشبیه آشنا", "ترتیب دقیق مراحل", "تعریف هر اصطلاح"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, ANSWER_SYSTEM_PROMPT)
+        self.assertNotIn("هشدار:", ANSWER_SYSTEM_PROMPT)
+
+    def test_final_text_keeps_grounded_callout_without_generic_heading_or_stray_word(self):
         claims = [{"citation": {"quote": "وعدهٔ سود تضمینی و فشار برای تصمیم فوری از نشانه‌های خطر است."}}]
         text = ("personable\n\n### پاسخ کوتاه\n\nبه نشانه‌های خطر توجه کنید. [1]\n\n"
                 "### نشانه‌ها\n- وعدهٔ سود تضمینی [1]\n"
-                "- تضمین سود ۹۹٪\n- فشار برای تصمیم فوری [1]\n\n> هشدار: با عجله تصمیم نگیرید. [1]")
-        rendered = verified_answer_markdown(text, claims)
-        self.assertTrue(rendered.startswith("به نشانه‌های خطر"))
-        self.assertIn("- وعدهٔ سود تضمینی", rendered)
-        self.assertIn("- فشار برای تصمیم فوری", rendered)
-        self.assertNotIn("۹۹", rendered)
+                "- تضمین سود ۹۹٪\n- فشار برای تصمیم فوری [1]")
+        for label in ("تلنگر", "هشدار"):
+            with self.subTest(label=label):
+                rendered = verified_answer_markdown(
+                    text + f"\n\n> **{label}:** با عجله تصمیم نگیرید. [1]", claims)
+                self.assertIn(f"> **{label}:** با عجله تصمیم نگیرید.", rendered)
+                self.assertTrue(rendered.startswith("به نشانه‌های خطر"))
+                self.assertIn("- وعدهٔ سود تضمینی", rendered)
+                self.assertIn("- فشار برای تصمیم فوری", rendered)
+                self.assertNotIn("۹۹", rendered)
 
     def test_net_worth_keeps_cited_prose_around_formula_when_example_is_rejected(self):
         claims = [{"citation": {"quote": "برای محاسبه ثروت خالص، بدهی‌ها را از دارایی‌ها کم کنید."}}]

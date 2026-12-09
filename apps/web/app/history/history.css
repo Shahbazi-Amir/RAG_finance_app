@@ -349,6 +349,8 @@
 .answer-markdown .answer-markdown-note{display:flex;align-items:flex-start;gap:.55rem}
 .answer-markdown .answer-markdown-note--warning{background:#fff1ee;border-inline-start-color:#849db8;color:#702b27}
 .answer-markdown .answer-markdown-note--example{background:#edf8f2;border-inline-start-color:#27815e;color:#185641}
+.answer-markdown .answer-markdown-note--nudge{background:#edf4fb;border-inline-start-color:#527ca4;color:#183252}
+.answer-markdown-nudge-icon{flex:none;color:#315d85;font-weight:700}
 .answer-markdown-alert{flex:none;color:#a33d36;font-size:.95em}
 .answer-markdown-formula{padding:.75rem 1rem;text-align:center;border:1px solid #d8e4ef;border-radius:10px;
   background:#f4f8fc;color:#183252;font-weight:650;direction:rtl;unicode-bidi:isolate}

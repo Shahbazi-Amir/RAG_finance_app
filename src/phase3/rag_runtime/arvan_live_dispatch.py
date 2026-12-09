@@ -381,6 +381,11 @@ class LiveAnswerStore:
         return [row[0] for row in rows]
 
 
+def _response_cache_version(worker_version, gateway_source):
+    return hashlib.sha256(worker_version.encode() + gateway_source +
+                          ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v30").hexdigest()
+
+
 class ArvanLiveDispatch:
     def __init__(self, worker_socket, generate, store=None, *, rewrite=None, scope_router=None):
         self.worker_socket = worker_socket
@@ -482,9 +487,7 @@ class ArvanLiveDispatch:
         worker_version = service._exchange({"version": True}, 5).get("fingerprint")
         if not isinstance(worker_version, str) or not re.fullmatch(r"[0-9a-f]{64}", worker_version):
             raise DispatchClaimDenied()
-        version = hashlib.sha256(worker_version.encode() +
-                                 (infra / "arvan_gateway.py").read_bytes() +
-                                 ARVAN_ANSWER_MODEL.encode() + b"|grounded-cache-v29").hexdigest()
+        version = _response_cache_version(worker_version, (infra / "arvan_gateway.py").read_bytes())
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
         return service

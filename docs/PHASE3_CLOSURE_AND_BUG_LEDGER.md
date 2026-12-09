@@ -26,9 +26,28 @@ These examples are supervisor-reported observations. They were recorded for foll
 | Context-aware follow-ups | «چرا؟» and «چه بکنم؟» can be genuine follow-ups or incomplete standalone turns. | Test each with and without conversation history. Use the preceding turn only when it resolves the reference. Ask for clarification when it does not. |
 | Colloquial identity and greeting leaks | Phrases such as «چه میکنی؟» and «چه کاری بلدی» can evade recognized patterns and invoke the expensive retrieval path. | Broaden conversational intent coverage and prove that these standalone variants bypass retrieval without swallowing financial questions. |
 
+## Dr. Komeil Roudi’s prompt-v20 evaluation
+
+The live evaluation recorded one approved item and four requiring revision. Dr. Roudi approved the response structure: a short restatement that clarifies the question, a structured answer using tables, steps, formulas or other formatting as useful, «نکتهٔ کلیدی» and «تلنگر» callouts, and a concise closing summary.
+
+Prompt-v21 requires full explanations for each listed component, pillar or dimension, and step-by-step calculation, procedural and conceptual explanations with grounded examples and analogies. It uses «تلنگر» for a short reflection cue and requires the precise stage order and definitions from the retrieved evidence. Saved «هشدار» callouts retain their styling.
+
+### Item 5 · پلکان توانمندی مالی
+
+Read-only inspection of all 3,488 points in live Qdrant collection `rag_finance_phase2_dense_v1` confirmed that the immutable corpus SQLite file and the worker's active copy share SHA-256 `2835c3de93140865af5ef25a0b4310d63d573864cb804bec8853a0159ef29125`. The Lesson 2 payload (`book:adult-financial-literacy-course:fa-source`, `chunk:baseline_phase1_char_safe:retrieval:f811b8c35e5522fb48b68efd`) says verbatim:
+
+```text
+ناتوانی مالی؛
+برای گذران زندگی همیشه بدهکارند و بدون قرض نمی‌توانند زندگی کنند.
+نمی‌توانند بدهی‌های خود را پرداخت کنند و در نتیجه دوباره قرض می‌گیرند و قرض را با قرض پس می‌دهند.
+تقلّای مالی؛
+برای گذران زندگی قرض می‌گیرند اما می‌توانند بدهی خود را از درآمد آینده پرداخت کنند. آینده‌خواری می‌کنند.
+```
+
+The same order appears in `website:4A778FDE` (`chunk:baseline_phase1_char_safe:retrieval:a2d866c70399ab02681f24bd`) and `program:uni-tehran:episode-002` (`chunk:baseline_phase1_char_safe:retrieval:7fc03c5e153ef253b05a3f77`), which explicitly calls them levels one and two. The review assigns the loan-funded repayment case to «تقلای مالی» (first) and income-funded repayment to «ناتوانی مالی» (second). The opposite label mapping is present in the indexed source itself. The corpus audit establishes the source discrepancy, and the historical generation's retrieved context was unavailable for attribution of any additional paraphrasing. A corpus terminology update requires a source decision.
+
 ## Deferred to Phase 4 and backlog
 
-- Incorporate Dr. Komeil Roudi’s `prompt-v20` review, referenced as `dr_roudi_review_v20.html`. The HTML was not found in the tracked tree at the checkpoint.
 - Define the Agentic Financial Advisor persona, tone, and tree-based learning progression.
 - Review SMTP password reset from the existing local `wip/spec-v02-7-smtp-reset` branch.
 - Design file upload and parsing, allowed/disallowed links policy, and personalization and support settings.

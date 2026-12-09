@@ -240,6 +240,7 @@ try {
     'گزینه | معیار','--- | --- |','خرید | مبلغ اولیه','| اجاره | مبلغ ماهانه |','',
     '1. **گام اول**','2. **گام دوم**','',
     '> **نکتهٔ کلیدی:** متن نکته','',
+    '> **تلنگر:** پیش از تصمیم مکث کنید','',
     '> **هشدار ریسک:** متن هشدار','',
     '> مثال واقعی: متن مثال','',
     '```formula','ثروت خالص = دارایی‌ها − بدهی‌ها','```','',
@@ -264,6 +265,10 @@ try {
     ['گام اول','گام دوم']);
   assert.deepEqual((await rich.locator('.answer-markdown-step-number').allTextContents()).map(s=>s.trim()),['۱','۲']);
   assert.match(await rich.locator('.answer-markdown-note--tip').textContent(),/نکتهٔ کلیدی/);
+  const nudge=rich.locator('.answer-markdown-note--nudge');
+  assert.match(await nudge.textContent(),/تلنگر/);
+  assert.equal(await nudge.locator('.answer-markdown-alert').count(),0);
+  assert.equal(await nudge.locator('.answer-markdown-nudge-icon').getAttribute('aria-hidden'),'true');
   assert.match(await rich.locator('.answer-markdown-note--warning .answer-markdown-alert').textContent(),/⚠/);
   assert.match(await rich.locator('.answer-markdown-note--example').textContent(),/مثال واقعی/);
   assert.deepEqual(await rich.locator('.answer-markdown-formula').allTextContents(),
