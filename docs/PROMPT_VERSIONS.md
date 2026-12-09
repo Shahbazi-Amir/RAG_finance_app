@@ -24,6 +24,13 @@
 | `prompt-v18` | `grounded-cache-v27` | `ac04b6c7a15ccadab2e6068c4ad9ba5d3d6556f9` | `2026-12-07T08:20:14+03:30` | `src/phase3/rag_runtime/provider_generation.py`، `src/phase3/rag_runtime/arvan_live_dispatch.py` | تلاش اصلاحی کوتاه در همان سقف زمانی و ثبت کد علت امتناع. | `git restore --source=refs/tags/prompt-v18 --worktree -- src/phase3/rag_runtime/answer_presentation.py` |
 | `prompt-v19` | `grounded-cache-v28` | `281977e21daba39fe2e94d95d399e736f7bfe4f4` | `2026-12-07T13:12:34+03:30` | `src/phase3/rag_runtime/answer_presentation.py`، `src/phase3/rag_runtime/arvan_live_dispatch.py` | متن مؤلف برای لحن حرفه‌ای، بازصورت‌بندی، ساختار مستند و پایان تصمیم‌ساز. | `git restore --source=refs/tags/prompt-v19 --worktree -- src/phase3/rag_runtime/answer_presentation.py src/phase3/rag_runtime/arvan_live_dispatch.py` |
 | `prompt-v20` | `grounded-cache-v29` | `3be19044325fdd694bfbe610e18860550e4ca20d` | `2026-12-07T14:04:48+03:30` | `src/phase3/rag_runtime/answer_presentation.py`، `src/phase3/rag_runtime/arvan_live_dispatch.py` | جمع‌بندی مستقل و تصمیم‌ساز در پایان پاسخ. | `git restore --source=refs/tags/prompt-v20 --worktree -- src/phase3/rag_runtime/answer_presentation.py` |
+| `prompt-v21` | `grounded-cache-v30` | `c816c6c2ebd1d6acdd1055233e0ce25649236722` | `2026-12-09T15:11:40+03:30` | `src/phase3/rag_runtime/answer_presentation.py`، `src/phase3/rag_runtime/arvan_live_dispatch.py`، `apps/web/src/ui/answer-markdown.tsx`، `apps/web/app/history/history.css` | توضیح کامل هر جزء، تشریح گام‌به‌گام با مثال و تشبیه مستند، حفظ ترتیب و تعریف مراحل منبع، و نمایش «تلنگر» همراه با پشتیبانی از «هشدار» در پیام‌های پیشین. | `git restore --source=refs/tags/prompt-v20 --worktree -- src/phase3/rag_runtime/answer_presentation.py` |
+
+### ارزیابی زندهٔ دکتر کمیل رودی از prompt-v20
+
+یک مورد تأیید شد و چهار مورد نیاز به اصلاح داشت. ساختار کلی تأیید شد: بازصورت‌بندی کوتاه پرسش، بدنهٔ ساختاریافته، باکس‌های «نکتهٔ کلیدی» و «تلنگر»، و جمع‌بندی کوتاه. نسخهٔ ۲۱ توضیح کامل هر جزء، شرح گام‌به‌گام همراه با مثال و تشبیه مستند، و وفاداری به ترتیب و تعریف مراحل منبع را تصریح می‌کند.
+
+در بررسی فقط‌خواندنی Qdrant، درس ۲ در قطعهٔ `chunk:baseline_phase1_char_safe:retrieval:f811b8c35e5522fb48b68efd` ابتدا «ناتوانی مالی» را برای بازپرداخت قرض با قرض و سپس «تقلّای مالی» را برای بازپرداخت از درآمد آینده به کار می‌برد. جای این دو برچسب در ارزیابی برعکس بود. اختلاف در متن نمایه‌شده وجود دارد. [نقل‌قول دقیق و شواهد قطعه‌ها](PHASE3_CLOSURE_AND_BUG_LEDGER.md#item-5--پلکان-توانمندی-مالی)
 
 ### دامنهٔ بازگردانی
 
