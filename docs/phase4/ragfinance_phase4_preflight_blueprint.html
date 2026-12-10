@@ -1,0 +1,1555 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>بسته مصور پیش‌پرواز فاز ۴ | ragfinance.ir (مبتنی بر کد واقعی مخزن)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-2: #f8fafc;
+      --text: #0f172a;
+      --muted: #475569;
+      --border: #e2e8f0;
+      --border-strong: #cbd5e1;
+      --primary: #1d4ed8;
+      --primary-soft: #eff6ff;
+      --primary-border: #bfdbfe;
+      --emerald: #059669;
+      --emerald-soft: #ecfdf5;
+      --emerald-border: #a7f3d0;
+      --amber: #d97706;
+      --amber-soft: #fffbeb;
+      --amber-border: #fde68a;
+      --rose: #dc2626;
+      --rose-soft: #fef2f2;
+      --rose-border: #fecaca;
+      --purple: #6d28d9;
+      --purple-soft: #f5f3ff;
+      --purple-border: #ddd6fe;
+      --navy: #0f172a;
+      --code-bg: #0f172a;
+      --code-text: #e2e8f0;
+      --shadow: 0 12px 32px rgba(15, 23, 42, 0.06);
+      --radius: 20px;
+    }
+
+    body.dark {
+      --bg: #070b14;
+      --surface: #111827;
+      --surface-2: #182235;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+      --border: #24314a;
+      --border-strong: #334155;
+      --primary: #60a5fa;
+      --primary-soft: #172554;
+      --primary-border: #1e40af;
+      --emerald-soft: #062c22;
+      --emerald-border: #047857;
+      --amber-soft: #2e1f08;
+      --amber-border: #92400e;
+      --rose-soft: #2e1116;
+      --rose-border: #991b1b;
+      --purple-soft: #22153d;
+      --purple-border: #5b21b6;
+      --shadow: 0 14px 36px rgba(0, 0, 0, 0.45);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: 'Vazirmatn', Tahoma, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.8;
+      transition: background 0.25s, color 0.25s;
+    }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      direction: ltr;
+      unicode-bidi: isolate;
+    }
+
+    /* ================= TOP STICKY BAR ================= */
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(255, 255, 255, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    body.dark .topbar { background: rgba(17, 24, 39, 0.92); }
+    .topbar-inner {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 900;
+      font-size: 0.98rem;
+      color: var(--primary);
+    }
+    .brand-badge {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #1d4ed8, #0f766e);
+      color: #fff;
+      display: grid;
+      place-items: center;
+      font-size: 0.86rem;
+      font-weight: 900;
+    }
+    .nav-links {
+      display: flex;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .nav-links a {
+      text-decoration: none;
+      color: var(--muted);
+      font-size: 0.81rem;
+      font-weight: 700;
+      padding: 6px 10px;
+      border-radius: 9px;
+      transition: 0.16s;
+    }
+    .nav-links a:hover {
+      background: var(--primary-soft);
+      color: var(--primary);
+    }
+    .actions { display: flex; gap: 8px; }
+    .btn {
+      font-family: inherit;
+      font-size: 0.79rem;
+      font-weight: 700;
+      padding: 6px 12px;
+      border-radius: 9px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      cursor: pointer;
+      transition: 0.16s;
+    }
+    .btn:hover { border-color: var(--primary); color: var(--primary); }
+    .btn-primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .btn-primary:hover { opacity: 0.92; color: #fff; }
+
+    .container {
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 20px 80px;
+    }
+
+    /* ================= HERO ================= */
+    .hero {
+      background: linear-gradient(135deg, #0b1538 0%, #1e3a8a 52%, #0f766e 100%);
+      color: #fff;
+      border-radius: 26px;
+      padding: 34px 32px;
+      box-shadow: 0 22px 50px rgba(15, 23, 42, 0.24);
+      margin-bottom: 30px;
+      position: relative;
+      overflow: hidden;
+    }
+    .hero::after {
+      content: "";
+      position: absolute;
+      width: 380px;
+      height: 380px;
+      background: radial-gradient(circle, rgba(255,255,255,0.16), transparent 70%);
+      left: -100px;
+      top: -110px;
+      pointer-events: none;
+    }
+    .hero-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(255,255,255,0.15);
+      border: 1px solid rgba(255,255,255,0.28);
+      padding: 4px 14px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: clamp(1.45rem, 2.7vw, 2.15rem);
+      font-weight: 900;
+      line-height: 1.38;
+    }
+    .hero p {
+      margin: 0 0 22px;
+      max-width: 920px;
+      font-size: 0.94rem;
+      color: rgba(255,255,255,0.92);
+    }
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 12px;
+    }
+    .kpi {
+      background: rgba(255,255,255,0.12);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 15px;
+      padding: 13px 15px;
+      backdrop-filter: blur(8px);
+    }
+    .kpi strong {
+      display: block;
+      font-size: 1.15rem;
+      margin-bottom: 2px;
+    }
+    .kpi span {
+      font-size: 0.77rem;
+      color: rgba(255,255,255,0.86);
+    }
+
+    /* ================= SECTIONS & CARDS ================= */
+    section {
+      margin-bottom: 40px;
+      scroll-margin-top: 78px;
+    }
+    .sec-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      margin-bottom: 16px;
+    }
+    .sec-title {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 1.3rem;
+      font-weight: 900;
+      margin: 0;
+    }
+    .sec-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--primary-soft);
+      color: var(--primary);
+      display: grid;
+      place-items: center;
+      font-size: 1.1rem;
+      flex-shrink: 0;
+    }
+    .card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 22px 24px;
+      box-shadow: var(--shadow);
+    }
+
+    /* ================= PILLS & BADGES ================= */
+    .pill {
+      display: inline-block;
+      padding: 2px 9px;
+      border-radius: 999px;
+      font-size: 0.72rem;
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    .pill-green { background: var(--emerald-soft); color: var(--emerald); border: 1px solid var(--emerald-border); }
+    .pill-blue { background: var(--primary-soft); color: var(--primary); border: 1px solid var(--primary-border); }
+    .pill-amber { background: var(--amber-soft); color: var(--amber); border: 1px solid var(--amber-border); }
+    .pill-rose { background: var(--rose-soft); color: var(--rose); border: 1px solid var(--rose-border); }
+    .pill-purple { background: var(--purple-soft); color: var(--purple); border: 1px solid var(--purple-border); }
+
+    /* ================= RADIOLOGY AUDIT GRID ================= */
+    .audit-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 16px;
+      margin-bottom: 18px;
+    }
+    .audit-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px 20px;
+      box-shadow: var(--shadow);
+    }
+    .audit-card.keep { border-top: 4px solid var(--emerald); }
+    .audit-card.upgrade { border-top: 4px solid var(--primary); }
+    .audit-card.quarantine { border-top: 4px solid var(--rose); }
+    .audit-card h3 {
+      margin: 0 0 10px;
+      font-size: 1.02rem;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .path-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.84rem;
+    }
+    .path-list li {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 8px 10px;
+    }
+    .path-list code {
+      display: inline-block;
+      font-size: 0.77rem;
+      font-weight: 700;
+      color: var(--primary);
+      background: var(--primary-soft);
+      padding: 1px 6px;
+      border-radius: 6px;
+      margin-bottom: 3px;
+    }
+    .path-list span {
+      display: block;
+      color: var(--muted);
+      font-size: 0.8rem;
+    }
+
+    /* ================= INTERACTIVE TOGGLE BAR ================= */
+    .toggle-group {
+      display: inline-flex;
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 4px;
+      gap: 4px;
+      flex-wrap: wrap;
+    }
+    .toggle-btn {
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 800;
+      padding: 6px 14px;
+      border-radius: 9px;
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+      transition: 0.16s;
+    }
+    .toggle-btn.active {
+      background: var(--primary);
+      color: #fff;
+      box-shadow: 0 4px 12px rgba(29, 78, 216, 0.25);
+    }
+
+    /* ================= VISUAL ARCHITECTURE SVG WRAPPER ================= */
+    .diagram-canvas {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 18px;
+      overflow-x: auto;
+    }
+    .svg-diagram {
+      width: 100%;
+      min-width: 960px;
+      height: auto;
+      display: block;
+      font-family: 'Vazirmatn', Tahoma, sans-serif;
+    }
+
+    .latency-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .lat-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 12px 15px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .lat-box strong { font-size: 0.85rem; display: block; }
+    .lat-box span { font-size: 0.76rem; color: var(--muted); }
+    .lat-val {
+      font-size: 1rem;
+      font-weight: 900;
+      padding: 4px 10px;
+      border-radius: 10px;
+      white-space: nowrap;
+    }
+
+    /* ================= VISUAL ERD ================= */
+    .erd-grid {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 18px;
+      align-items: start;
+    }
+    @media (max-width: 1020px) {
+      .erd-grid { grid-template-columns: 1fr; }
+    }
+    .schema-col {
+      background: var(--surface-2);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 16px;
+    }
+    .schema-col.existing { border-top: 4px solid #64748b; }
+    .schema-col.existing-hist { border-top: 4px solid var(--primary); }
+    .schema-col.new-p4 { border-top: 4px solid var(--emerald); background: var(--emerald-soft); border-color: var(--emerald-border); }
+
+    .schema-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 12px;
+      padding-bottom: 10px;
+      border-bottom: 1px dashed var(--border-strong);
+    }
+    .schema-head h3 {
+      margin: 0;
+      font-size: 0.98rem;
+      font-weight: 900;
+    }
+    .db-table {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      margin-bottom: 11px;
+      overflow: hidden;
+      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.04);
+    }
+    .db-table:last-child { margin-bottom: 0; }
+    .db-table-title {
+      background: var(--navy);
+      color: #fff;
+      padding: 7px 11px;
+      font-size: 0.8rem;
+      font-weight: 800;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .db-table.p4-tbl .db-table-title {
+      background: #065f46;
+    }
+    .db-table-title code { color: #93c5fd; font-size: 0.76rem; }
+    .db-table.p4-tbl .db-table-title code { color: #a7f3d0; }
+    .db-cols {
+      padding: 8px 11px;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .db-col-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 3px 0;
+      border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+      gap: 8px;
+    }
+    .db-col-row:last-child { border-bottom: none; }
+    .db-col-row code {
+      color: var(--text);
+      font-weight: 700;
+      font-size: 0.74rem;
+    }
+    .fk-note {
+      margin-top: 14px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-right: 4px solid var(--emerald);
+      border-radius: 12px;
+      padding: 12px 15px;
+      font-size: 0.84rem;
+    }
+
+    /* ================= STATE MACHINES ================= */
+    .sm-pane { display: none; }
+    .sm-pane.active { display: block; }
+
+    .cases-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      gap: 12px;
+      margin-top: 14px;
+    }
+    .case-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 13px 15px;
+      font-size: 0.82rem;
+    }
+    .case-card strong {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 5px;
+      font-size: 0.85rem;
+    }
+    .case-card p { margin: 0; color: var(--muted); }
+
+    /* ================= TABLES ================= */
+    .table-wrap {
+      overflow-x: auto;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      box-shadow: var(--shadow);
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.85rem;
+    }
+    th, td {
+      padding: 12px 13px;
+      text-align: right;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-2);
+      font-weight: 800;
+      white-space: nowrap;
+    }
+    tr:last-child td { border-bottom: none; }
+    tr:hover td { background: rgba(29, 78, 216, 0.03); }
+
+    /* ================= INTERACTIVE ZERO-BUG CHECKLIST ================= */
+    .trap-row.checked td {
+      opacity: 0.62;
+      background: var(--emerald-soft);
+    }
+    .trap-check {
+      width: 18px;
+      height: 18px;
+      accent-color: var(--emerald);
+      cursor: pointer;
+    }
+
+    /* ================= DAY-0 COMMANDS & SLICE ROADMAP ================= */
+    .code-block {
+      background: var(--code-bg);
+      color: var(--code-text);
+      border-radius: 14px;
+      padding: 15px 18px;
+      overflow-x: auto;
+      font-size: 0.8rem;
+      line-height: 1.65;
+      direction: ltr;
+      text-align: left;
+      position: relative;
+      margin-top: 10px;
+    }
+    .copy-btn {
+      position: absolute;
+      top: 10px;
+      right: 10px;
+      background: rgba(255,255,255,0.12);
+      color: #fff;
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 8px;
+      padding: 4px 10px;
+      font-family: 'Vazirmatn', sans-serif;
+      font-size: 0.74rem;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: var(--primary); }
+
+    .slices-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
+      gap: 14px;
+      margin-top: 16px;
+    }
+    .slice-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-right: 4px solid var(--primary);
+      border-radius: 15px;
+      padding: 15px 17px;
+      box-shadow: var(--shadow);
+    }
+    .slice-card h4 {
+      margin: 0 0 6px;
+      font-size: 0.94rem;
+      font-weight: 900;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .slice-card p {
+      margin: 0 0 8px;
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .slice-meta {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--emerald);
+      background: var(--emerald-soft);
+      padding: 4px 9px;
+      border-radius: 8px;
+      display: inline-block;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--muted);
+      font-size: 0.82rem;
+      padding-top: 22px;
+      border-top: 1px solid var(--border);
+      margin-top: 34px;
+    }
+
+    @media print {
+      .topbar, .actions, .toggle-group, .copy-btn { display: none !important; }
+      body { background: #fff !important; color: #000 !important; }
+      .card, .audit-card, .db-table, .slice-card { break-inside: avoid; box-shadow: none !important; }
+      .sm-pane { display: block !important; margin-bottom: 20px; }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- TOP NAVIGATION -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-badge">P4</div>
+        <span>بسته مصور پیش‌پرواز فاز ۴ • ragfinance.ir</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#radiology">رادیولوژی کد فعلی</a>
+        <a href="#arch-diagram">دیاگرام معماری و زمان</a>
+        <a href="#erd">نقشه ERD دیتابیس</a>
+        <a href="#state-machines">ماشین‌های حالت</a>
+        <a href="#stack-traps">پشته قفل‌شده و ۱۲ تله</a>
+        <a href="#day0">دستورهای روز صفر و ۶ برش</a>
+      </nav>
+      <div class="actions">
+        <button class="btn" id="themeBtn" onclick="toggleTheme()">🌙 حالت شب</button>
+        <button class="btn btn-primary" onclick="window.print()">🖨️ چاپ / PDF</button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+
+    <!-- HERO -->
+    <section class="hero">
+      <span class="hero-tag">Pre-Flight Architecture Master Pack • 100% منطبق بر اسنپ‌شات واقعی RAG_finance_app</span>
+      <h1>نقشه مصور پیش‌پرواز فاز ۴: مربی هوشمند و سامانه سنجش سلامت مالی</h1>
+      <p>
+        این سند دقیقاً بر پایه فایل‌ها، ۱۷ میگریشن PostgreSQL، دو اسکیمای <code>auth_l1</code> و <code>history_l1</code>، سرویس <code>infra/nb23-v4/worker.py</code> و فرانت‌اند <code>apps/web</code> در مخزن واقعی <strong>RAG_finance_app</strong> (مبنای تگ <code>prompt-v21</code>) طراحی شده تا پیش از نوشتن حتی یک خط کد، کل مسیر، بودجهٔ زمانی سرور، جداول داده، ماشین‌های حالت و ۱۲ تلهٔ مهندسی شفاف و قفل باشند.
+      </p>
+      <div class="kpi-grid">
+        <div class="kpi">
+          <strong>مبنای شاخه: prompt-v21</strong>
+          <span>ساخت شاخه تمیز <code>phase4/main</code> بدون دستکاری نسخه زنده</span>
+        </div>
+        <div class="kpi">
+          <strong>میگریشن‌ها: 001–017 ➔ 018–022</strong>
+          <span>حفظ کامل <code>auth_l1</code> و <code>history_l1</code> + اسکیمای جدید <code>coach_l1</code></span>
+        </div>
+        <div class="kpi">
+          <strong>مسیر سریع: زیر ۱ ثانیه</strong>
+          <span>جداسازی احوال‌پرسی و محاسبات قطعی از مسیر ۱۸ثانیه‌ای Worker</span>
+        </div>
+        <div class="kpi">
+          <strong>۶ برش عمودی + ۱۲ گیت ضدباگ</strong>
+          <span>هر برش قابل دمو، قابل تست خودکار و دارای شواهد دانش‌بنیان</span>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 1: RADIOLOGY OF CURRENT REPO -->
+    <section id="radiology">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-icon">🩻</span> ۱. رادیولوژی کد واقعی مخزن: چه چیزی حفظ، چه چیزی ارتقا و چه چیزی قرنطینه می‌شود؟</h2>
+      </div>
+
+      <div class="audit-grid">
+        <!-- KEEP -->
+        <div class="audit-card keep">
+          <h3><span>✅ حفظ ۱۰۰٪ (دست‌نخورده و سالم)</span><span class="pill pill-green">زیرساخت Production</span></h3>
+          <ul class="path-list">
+            <li>
+              <code>src/phase3/auth/*</code> و <code>apps/web/src/auth/*</code>
+              <span>احراز هویت Keycloak 26.8.2 (PKCE)، مدیریت دستگاه‌ها و Revocation کامل و امن است؛ فراموشی رمز فقط با تنظیم SMTP در Keycloak فعال می‌شود.</span>
+            </li>
+            <li>
+              <code>infra/postgres/migrations/001..017</code>
+              <span>هر دو اسکیمای <code>auth_l1</code> و <code>history_l1</code> با <code>FORCE ROW LEVEL SECURITY</code> و پوشه‌بندی چت‌ها آماده‌اند.</span>
+            </li>
+            <li>
+              <code>infra/nb23-v4/worker.py</code> و <code>infra/arvan-staging/*</code>
+              <span>اتصال به Qdrant (`Frozen V4` با ۳٬۴۸۸ قطعه) و اسکریپت‌های استقرار آروان دست نمی‌خورند.</span>
+            </li>
+            <li>
+              <code>src/phase3/rag_runtime/claim_citation_graph.py</code>
+              <span>گراف استناد، قراردادهای <code>packages/contracts/</code> و <code>answer_presentation.py</code> پایهٔ استناد فاز ۴ می‌مانند.</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- UPGRADE -->
+        <div class="audit-card upgrade">
+          <h3><span>🛠️ ارتقا و ماژولارسازی تمیز در فاز ۴</span><span class="pill pill-blue">قلب فاز ۴</span></h3>
+          <ul class="path-list">
+            <li>
+              <code>apps/api/product_session_api.py</code> (۱۳۳۷+ خط)
+              <span>این فایل فریز می‌شود؛ تمام Endpointهای جدید در <code>apps/api/routers/{profile,assessment,plan,learning,enrichment,hr}.py</code> می‌آیند.</span>
+            </li>
+            <li>
+              <code>src/phase3/rag_runtime/arvan_turn_policy.py</code> ➔ <code>src/phase4/orchestrator/</code>
+              <span>جایگزینی قواعد دستی روتر با <strong>Tool-Calling Orchestrator</strong> (تبدیل Worker به Tool و افزودن Toolهای محاسبه، برنامه و آموزش).</span>
+            </li>
+            <li>
+              <code>apps/web/package.json</code> (فعلاً ۰ کتابخانه UI!)
+              <span>افزودن <code>Tailwind (RTL)</code> + <code>shadcn/ui</code> + <code>TanStack Query</code> + رندر کارت‌های تعاملی وسط چت (الگوی ۳) روی همین <code>Next.js 16 / React 19</code>.</span>
+            </li>
+            <li>
+              <code>src/phase4/calculators/</code> (ماژول جدید)
+              <span>فرمول‌های قطعی دکتر رودی، نمره سلامت مالی و نرمال‌ساز ریال/تومان (زمان اجرا زیر ۱۰ms و بدون عددسازی LLM).</span>
+            </li>
+          </ul>
+        </div>
+
+        <!-- QUARANTINE -->
+        <div class="audit-card quarantine">
+          <h3><span>🧹 قرنطینه روز صفر (نجات ۴ برابری توکن کدکس)</span><span class="pill pill-rose">بحرانی پیش از شروع</span></h3>
+          <ul class="path-list">
+            <li>
+              <code>artifacts/docker-3-codex-report/</code> + <code>nb23-engine-repair-cp45/</code> + <code>nb23-v4-worktree/</code>
+              <span><strong>۳ کپی کامل از کل مخزن</strong> و ۲۰+ پوشه <code>chrome-session-*</code> اینجا جا مانده‌اند و لیمیت کدکس را می‌سوزانند ← انتقال به بکاپ خارج از ریپو.</span>
+            </li>
+            <li>
+              <code>artifacts/nb23-session-product-local/*.key</code> و <code>pg.password</code>
+              <span>فایل‌های کلید خصوصی محلی هستند؛ خروج پوشه <code>artifacts/</code> از کنار کد ریسک خوانده‌شدن توسط ایجنت‌ها را صفر می‌کند.</span>
+            </li>
+            <li>
+              <code>coordination/*</code> و ۴۵ فایل <code>docs/reports/SPEC-*</code>
+              <span>انتقال به <code>docs/archive/phase3/</code> + قفل کردن در <code>AGENTS.md</code> که ایجنت حق خواندن پوشه آرشیو را ندارد.</span>
+            </li>
+            <li>
+              <code>current_prompt_v18_clean.md</code>
+              <span>فایل Trackنشده در ریشه؛ قبل از ساخت شاخه <code>phase4/main</code> پاک یا بایگانی می‌شود.</span>
+            </li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 2: VISUAL ARCHITECTURE & LATENCY BUDGET -->
+    <section id="arch-diagram">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-icon">🗺️</span> ۲. دیاگرام مصور معماری سیستم و بودجهٔ زمان پاسخ (با تفکیک مسیر سریع و مسیر RAG)</h2>
+        <div class="toggle-group">
+          <button class="toggle-btn active" id="btnNoAvx" onclick="setServerMode('no_avx2')">سرور فعلی آروان (4 vCPU بدون AVX2)</button>
+          <button class="toggle-btn" id="btnAvx" onclick="setServerMode('avx2')">سرور ارتقایافته (دارای AVX2 / GPU)</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div class="diagram-canvas">
+          <!-- True Vector SVG Architecture Diagram (RTL-native Persian labels) -->
+          <svg class="svg-diagram" viewBox="0 0 1180 540" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#1d4ed8"/>
+              </marker>
+              <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+              </marker>
+              <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+              </marker>
+              <marker id="arrowGray" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+              </marker>
+              <filter id="softShadow" x="-5%" y="-5%" width="110%" height="115%">
+                <feDropShadow dx="0" dy="4" stdDeviation="5" flood-color="#0f172a" flood-opacity="0.08"/>
+              </filter>
+            </defs>
+
+            <!-- Background lane zones -->
+            <rect x="890" y="14" width="276" height="512" rx="18" fill="#eff6ff" stroke="#bfdbfe" stroke-width="1.5"/>
+            <text x="1028" y="40" text-anchor="middle" font-size="13" font-weight="800" fill="#1e3a8a">لایه ۱: رابط کاربری (apps/web)</text>
+
+            <rect x="570" y="14" width="295" height="512" rx="18" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+            <text x="717" y="40" text-anchor="middle" font-size="13" font-weight="800" fill="#0f172a">لایه ۲: API و ارکستراتور (FastAPI)</text>
+
+            <rect x="275" y="14" width="270" height="512" rx="18" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5"/>
+            <text x="410" y="40" text-anchor="middle" font-size="13" font-weight="800" fill="#065f46">لایه ۳: ابزارها (Tools) و موتور</text>
+
+            <rect x="14" y="14" width="236" height="512" rx="18" fill="#f5f3ff" stroke="#ddd6fe" stroke-width="1.5"/>
+            <text x="132" y="40" text-anchor="middle" font-size="13" font-weight="800" fill="#4c1d95">لایه ۴: داده‌ها و سرویس‌های بیرونی</text>
+
+            <!-- LANE 1: CLIENT & NEXT.JS -->
+            <rect x="910" y="64" width="236" height="125" rx="14" fill="#ffffff" stroke="#1d4ed8" stroke-width="2" filter="url(#softShadow)"/>
+            <text x="1028" y="88" text-anchor="middle" font-size="13" font-weight="900" fill="#0f172a">Next.js 16 + React 19 (الگوی ۳)</text>
+            <text x="1028" y="110" text-anchor="middle" font-size="11" fill="#475569">۴ تب متصل: مربی چت | وضعیت | آموزش | آزمون</text>
+            <text x="1028" y="130" text-anchor="middle" font-size="11" fill="#1d4ed8" font-weight="700">Tailwind RTL + shadcn/ui + TanStack Query</text>
+            <rect x="928" y="144" width="200" height="32" rx="8" fill="#eff6ff" stroke="#bfdbfe"/>
+            <text x="1028" y="164" text-anchor="middle" font-size="10.5" font-weight="700" fill="#1e40af">کارت تعاملی فوری + استریم متن + 100dvh موبایل</text>
+
+            <rect x="910" y="218" width="236" height="92" rx="14" fill="#ffffff" stroke="#64748b" stroke-width="1.5" filter="url(#softShadow)"/>
+            <text x="1028" y="242" text-anchor="middle" font-size="12.5" font-weight="800" fill="#0f172a">BFF Proxy (موجود و سالم)</text>
+            <text x="1028" y="264" text-anchor="middle" font-size="10.5" fill="#475569">/api/auth/*  |  /api/history/*</text>
+            <text x="1028" y="284" text-anchor="middle" font-size="10.5" fill="#059669" font-weight="700">+ /api/coach/* (جدید فاز ۴)</text>
+
+            <rect x="910" y="340" width="236" height="162" rx="14" fill="#0f172a" filter="url(#softShadow)"/>
+            <text x="1028" y="366" text-anchor="middle" font-size="12.5" font-weight="800" fill="#34d399">پنل سازمانی B2B و ادمین دکتر</text>
+            <text x="1028" y="392" text-anchor="middle" font-size="11" fill="#e2e8f0">• داشبورد ناشناس HR (قانون k ≥ 5)</text>
+            <text x="1028" y="416" text-anchor="middle" font-size="11" fill="#e2e8f0">• صف غنی‌سازی ۲۰سؤالی دکتر رودی</text>
+            <text x="1028" y="440" text-anchor="middle" font-size="11" fill="#e2e8f0">• مدیریت نسخه‌های آزمون و فرمول</text>
+            <text x="1028" y="476" text-anchor="middle" font-size="10.5" fill="#93c5fd" font-weight="700">دسترسی با RBAC + Audit Log</text>
+
+            <!-- LANE 2: FASTAPI + ORCHESTRATOR -->
+            <rect x="590" y="64" width="255" height="98" rx="14" fill="#ffffff" stroke="#1d4ed8" stroke-width="2" filter="url(#softShadow)"/>
+            <text x="717" y="88" text-anchor="middle" font-size="12.5" font-weight="900" fill="#0f172a">FastAPI Modular Routers</text>
+            <text x="717" y="109" text-anchor="middle" font-size="10.5" fill="#64748b">product_session_api.py (فریز شده)</text>
+            <text x="717" y="129" text-anchor="middle" font-size="10.5" fill="#1d4ed8" font-weight="700">routers/{profile,assessment,plan,hr}.py</text>
+            <text x="717" y="148" text-anchor="middle" font-size="10" fill="#059669">تزریق زندهٔ RLS + trace_id برای هر درخواست</text>
+
+            <rect x="590" y="190" width="255" height="162" rx="14" fill="#ffffff" stroke="#059669" stroke-width="2.2" filter="url(#softShadow)"/>
+            <text x="717" y="214" text-anchor="middle" font-size="13" font-weight="900" fill="#065f46">Tool-Calling Orchestrator</text>
+            <text x="717" y="233" text-anchor="middle" font-size="10.5" fill="#475569">src/phase4/orchestrator/ (جایگزین روتر دستی)</text>
+            <rect x="606" y="246" width="223" height="28" rx="7" fill="#ecfdf5" stroke="#a7f3d0"/>
+            <text x="717" y="264" text-anchor="middle" font-size="10.5" font-weight="800" fill="#065f46">مسیر سریع (سلام/ناقص/خارج حوزه): &lt; ۱ ثانیه</text>
+            <rect x="606" y="281" width="223" height="28" rx="7" fill="#eff6ff" stroke="#bfdbfe"/>
+            <text x="717" y="299" text-anchor="middle" font-size="10.5" font-weight="800" fill="#1e40af">مسیر محاسباتی + پروفایل: ~ ۱.۵ ثانیه</text>
+            <rect x="606" y="316" width="223" height="28" rx="7" fill="#fffbeb" stroke="#fde68a"/>
+            <text id="svgRagTimeLabel" x="717" y="334" text-anchor="middle" font-size="10.5" font-weight="800" fill="#b45309">مسیر RAG مستند (بدون AVX2): ~ ۱۸–۲۲ ثانیه</text>
+
+            <rect x="590" y="382" width="255" height="120" rx="14" fill="#ffffff" stroke="#6d28d9" stroke-width="1.8" filter="url(#softShadow)"/>
+            <text x="717" y="405" text-anchor="middle" font-size="12" font-weight="900" fill="#4c1d95">لایه ارائه و حاکمیت پاسخ</text>
+            <text x="717" y="426" text-anchor="middle" font-size="10.5" fill="#475569">answer_presentation.py + claim_citation_graph</text>
+            <text x="717" y="447" text-anchor="middle" font-size="10.5" fill="#0f172a">• تفکیک direct_author از editorial_supervision</text>
+            <text x="717" y="467" text-anchor="middle" font-size="10.5" fill="#0f172a">• گیت ارتباط چانک (امتناع صادقانه)</text>
+            <text x="717" y="487" text-anchor="middle" font-size="10.5" fill="#059669" font-weight="700">• Dual-Channel: کارت JSON فوری + متن استریم</text>
+
+            <!-- LANE 3: TOOLS & WORKER -->
+            <rect x="293" y="64" width="234" height="102" rx="14" fill="#ffffff" stroke="#059669" stroke-width="1.8" filter="url(#softShadow)"/>
+            <text x="410" y="87" text-anchor="middle" font-size="12" font-weight="900" fill="#065f46">Tool 1: محاسبه‌گر قطعی</text>
+            <text x="410" y="106" text-anchor="middle" font-size="10.5" fill="#475569">src/phase4/calculators/ (&lt; 10ms)</text>
+            <text x="410" y="126" text-anchor="middle" font-size="10.5" fill="#0f172a">صندوق اضطراری | نسبت بدهی | نمره سلامت</text>
+            <text x="410" y="147" text-anchor="middle" font-size="10" fill="#dc2626" font-weight="800">ممنوعیت مطلق عددسازی توسط LLM</text>
+
+            <rect x="293" y="184" width="234" height="104" rx="14" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.8" filter="url(#softShadow)"/>
+            <text x="410" y="207" text-anchor="middle" font-size="12" font-weight="900" fill="#1e3a8a">Tool 2: آزمون، برنامه و آموزش</text>
+            <text x="410" y="227" text-anchor="middle" font-size="10.5" fill="#475569">src/phase4/{assessments,plans}/</text>
+            <text x="410" y="247" text-anchor="middle" font-size="10.5" fill="#0f172a">ذخیره لحظه‌ای آزمون + چک‌لیست ۳۰روزه</text>
+            <text x="410" y="268" text-anchor="middle" font-size="10.5" fill="#059669" font-weight="700">نگاشت شکاف‌ها به میکرو-درس‌های ۵دقیقه‌ای</text>
+
+            <rect x="293" y="306" width="234" height="196" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="2" filter="url(#softShadow)"/>
+            <text x="410" y="330" text-anchor="middle" font-size="12" font-weight="900" fill="#b45309">Tool 3: search_financial_kb</text>
+            <text x="410" y="349" text-anchor="middle" font-size="10.5" fill="#475569">infra/nb23-v4/worker.py (Frozen V4)</text>
+            <rect x="309" y="362" width="202" height="30" rx="8" fill="#fffbeb" stroke="#fde68a"/>
+            <text x="410" y="381" text-anchor="middle" font-size="10.5" font-weight="700" fill="#92400e">E5 Small (384d) + BM25 ➔ Hybrid100</text>
+            <rect x="309" y="400" width="202" height="30" rx="8" fill="#fffbeb" stroke="#fde68a"/>
+            <text x="410" y="419" text-anchor="middle" font-size="10.5" font-weight="700" fill="#92400e">MiniLM ONNX INT8 + Quota RRF ➔ Top-10</text>
+            <rect x="309" y="438" width="202" height="26" rx="8" fill="#f1f5f9" stroke="#cbd5e1"/>
+            <text id="svgWorkerLat" x="410" y="455" text-anchor="middle" font-size="10" font-weight="800" fill="#dc2626">گلوگاه فعلی (بدون AVX2): ~ ۱۸ ثانیه</text>
+            <text x="410" y="486" text-anchor="middle" font-size="10" fill="#475569">ارتقای موازی آزمایشگاه: BGE-M3 (Recall 0.85)</text>
+
+            <!-- LANE 4: DATA & EXTERNAL -->
+            <rect x="30" y="64" width="204" height="128" rx="14" fill="#ffffff" stroke="#6d28d9" stroke-width="2" filter="url(#softShadow)"/>
+            <text x="132" y="88" text-anchor="middle" font-size="12.5" font-weight="900" fill="#4c1d95">PostgreSQL 17.11</text>
+            <text x="132" y="109" text-anchor="middle" font-size="10.5" fill="#475569">• auth_l1 (RLS کامل)</text>
+            <text x="132" y="129" text-anchor="middle" font-size="10.5" fill="#475569">• history_l1 (چت و پوشه‌ها)</text>
+            <text x="132" y="149" text-anchor="middle" font-size="10.5" fill="#059669" font-weight="800">• coach_l1 (فاز ۴ + HR k≥5)</text>
+            <text x="132" y="172" text-anchor="middle" font-size="9.5" fill="#64748b">منبع حقیقت واحد (بدون کش شخصی)</text>
+
+            <rect x="30" y="210" width="204" height="82" rx="14" fill="#ffffff" stroke="#d97706" stroke-width="1.8" filter="url(#softShadow)"/>
+            <text x="132" y="233" text-anchor="middle" font-size="12.5" font-weight="900" fill="#b45309">Qdrant + Sparse Index</text>
+            <text x="132" y="254" text-anchor="middle" font-size="10.5" fill="#475569">۳٬۴۸۸ قطعه ممیزی‌شده + نسخه KB</text>
+            <text x="132" y="274" text-anchor="middle" font-size="10" fill="#059669">کش عمومی: grounded-cache-v29+</text>
+
+            <rect x="30" y="310" width="204" height="88" rx="14" fill="#ffffff" stroke="#1d4ed8" stroke-width="1.8" filter="url(#softShadow)"/>
+            <text x="132" y="333" text-anchor="middle" font-size="12" font-weight="900" fill="#1e3a8a">Arvan AI Gateway</text>
+            <text x="132" y="353" text-anchor="middle" font-size="10.5" fill="#475569">infra/nb23-v4/arvan_gateway.py</text>
+            <text x="132" y="373" text-anchor="middle" font-size="10.5" fill="#1d4ed8" font-weight="700">Gemini-2.5-Flash-lite (prompt-v21+)</text>
+
+            <rect x="30" y="416" width="204" height="86" rx="14" fill="#ffffff" stroke="#0f172a" stroke-width="1.8" filter="url(#softShadow)"/>
+            <text x="132" y="439" text-anchor="middle" font-size="12" font-weight="900" fill="#0f172a">Keycloak 26.8.2 + SMTP</text>
+            <text x="132" y="460" text-anchor="middle" font-size="10.5" fill="#475569">PKCE SSO + نشست‌های فعال</text>
+            <text x="132" y="481" text-anchor="middle" font-size="10.5" fill="#059669" font-weight="700">فراموشی رمز ایمیل (۰ خط کد جدید)</text>
+
+            <!-- CONNECTORS / ARROWS -->
+            <!-- UI -> BFF -> FastAPI -->
+            <line x1="1028" y1="189" x2="1028" y2="215" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrowBlue)"/>
+            <path d="M 910 264 L 875 264 L 875 113 L 848 113" fill="none" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#arrowBlue)"/>
+            <line x1="717" y1="162" x2="717" y2="187" stroke="#059669" stroke-width="2.2" marker-end="url(#arrowGreen)"/>
+
+            <!-- Orchestrator -> Tools -->
+            <path d="M 590 250 L 560 250 L 560 115 L 530 115" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+            <line x1="590" y1="265" x2="530" y2="236" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrowBlue)"/>
+            <path d="M 590 295 L 560 295 L 560 400 L 530 400" fill="none" stroke="#d97706" stroke-width="2.2" marker-end="url(#arrowAmber)"/>
+
+            <!-- Orchestrator -> Presentation -->
+            <line x1="717" y1="352" x2="717" y2="379" stroke="#6d28d9" stroke-width="2" marker-end="url(#arrowBlue)"/>
+
+            <!-- Tools -> Data Layer -->
+            <path d="M 293 115 L 237 115" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+            <path d="M 293 220 L 260 220 L 260 140 L 237 140" fill="none" stroke="#1d4ed8" stroke-width="1.8" marker-end="url(#arrowBlue)"/>
+            <path d="M 293 380 L 262 380 L 262 252 L 237 252" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arrowAmber)"/>
+            <path d="M 590 442 L 262 442 L 262 354 L 237 354" fill="none" stroke="#1d4ed8" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#arrowBlue)"/>
+          </svg>
+        </div>
+
+        <!-- Dynamic Latency Budget Cards -->
+        <div class="latency-strip">
+          <div class="lat-box">
+            <div>
+              <strong>مسیر ۱: سلام / پیام ناقص («۱») / خارج از حوزه</strong>
+              <span>پاسخ مستقیم روتر بدون درگیری Qdrant یا Worker</span>
+            </div>
+            <div class="lat-val pill-green" id="latFast">۰.۶ – ۱.۲ ثانیه</div>
+          </div>
+          <div class="lat-box">
+            <div>
+              <strong>مسیر ۲: محاسبه وضعیت، آزمون و چک‌لیست اقدام</strong>
+              <span>توابع قطعی پایتون (&lt;10ms) + توضیح کوتاه مدل</span>
+            </div>
+            <div class="lat-val pill-blue" id="latCalc">۱.۰ – ۲.۰ ثانیه</div>
+          </div>
+          <div class="lat-box">
+            <div>
+              <strong>مسیر ۳: پرسش دانشی (کش عمومی فعال)</strong>
+              <span>مطابقت <code>grounded-cache-v29+</code> با کلید نسخه‌دار</span>
+            </div>
+            <div class="lat-val pill-green" id="latCache">۰.۴ ثانیه</div>
+          </div>
+          <div class="lat-box">
+            <div>
+              <strong>مسیر ۴: پرسش دانشی تازه (RAG کامل)</strong>
+              <span id="latRagNote">گلوگاه ONNX روی CPU بدون AVX2 (نمایش گام‌به‌گام در UI)</span>
+            </div>
+            <div class="lat-val pill-amber" id="latRag">۱۸ – ۲۲ ثانیه</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 3: VISUAL ERD (BEFORE & AFTER PHASE 4) -->
+    <section id="erd">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-icon">🗄️</span> ۳. نقشه مصور دیتابیس (PostgreSQL 17.11): اسکیماهای فعلی + اسکیمای جدید فاز ۴</h2>
+        <span class="pill pill-green">🔒 FORCE ROW LEVEL SECURITY روی تمام جدول‌های کاربرمحور</span>
+      </div>
+
+      <div class="erd-grid">
+        <!-- EXISTING AUTH_L1 -->
+        <div class="schema-col existing">
+          <div class="schema-head">
+            <h3>اسکیمای <code>auth_l1</code> (موجود — حفظ ۱۰۰٪)</h3>
+            <span class="pill pill-blue">میگریشن 003–014</span>
+          </div>
+
+          <div class="db-table">
+            <div class="db-table-title"><span>هویت مالک</span><code>auth_l1.owners</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>owner_id (PK)</code><span>کلید اصلی تمام جداول فاز ۳ و ۴</span></div>
+              <div class="db-col-row"><code>identity_links</code><span>اتصال به Keycloak Subject</span></div>
+            </div>
+          </div>
+
+          <div class="db-table">
+            <div class="db-table-title"><span>نشست‌ها و امنیت</span><code>auth_l1.sessions</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>sliding_policy</code><span>سیاست نشست و دستگاه‌ها (012–013)</span></div>
+              <div class="db-col-row"><code>opaque_idp_session_id</code><span>لغو امن نشست در Keycloak (014)</span></div>
+            </div>
+          </div>
+
+          <div class="db-table">
+            <div class="db-table-title"><span>عملیات و بازنشانی</span><code>reset_c1_* / replays</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>service_assertion_replays</code><span>جلوگیری از Replay (005)</span></div>
+              <div class="db-col-row"><code>initial_login_attempts</code><span>پیوند تلاش ورود اولیه (009)</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- EXISTING HISTORY_L1 -->
+        <div class="schema-col existing-hist">
+          <div class="schema-head">
+            <h3>اسکیمای <code>history_l1</code> (موجود — حفظ ۱۰۰٪)</h3>
+            <span class="pill pill-blue">میگریشن 001–017</span>
+          </div>
+
+          <div class="db-table">
+            <div class="db-table-title"><span>پوشه‌ها و مکالمات</span><code>folders / conversations</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>folder_id (FK)</code><span>پوشه‌بندی چت‌ها (میگریشن 017)</span></div>
+              <div class="db-col-row"><code>deleted_at</code><span>حذف نرم مکالمات (میگریشن 015)</span></div>
+              <div class="db-col-row"><code>owner_id (RLS)</code><span>ایزوله‌سازی کامل بین کاربران</span></div>
+            </div>
+          </div>
+
+          <div class="db-table">
+            <div class="db-table-title"><span>پیام‌ها و پاسخ‌ها</span><code>messages / answers</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>send_receipts</code><span>Idempotency ارسال پیام</span></div>
+              <div class="db-col-row"><code>answers</code><span>پاسخ + استنادها + فیلد جدید <code>widget_json</code></span></div>
+            </div>
+          </div>
+
+          <div class="db-table">
+            <div class="db-table-title"><span>تلاش‌های اجرا</span><code>execution_attempts</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>external_dispatch_claims</code><span>هماهنگی Worker و وضعیت اجرا (011)</span></div>
+              <div class="db-col-row"><code>trace_id</code><span>ردیابی کامل روتر تا پاسخ</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- NEW COACH_L1 (PHASE 4) -->
+        <div class="schema-col new-p4">
+          <div class="schema-head">
+            <h3>اسکیمای جدید <code>coach_l1</code> (فاز ۴)</h3>
+            <span class="pill pill-green">میگریشن 018–022</span>
+          </div>
+
+          <div class="db-table p4-tbl">
+            <div class="db-table-title"><span>018 • پروفایل و اسنپ‌شات</span><code>financial_snapshots</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>owner_id (FK ➔ auth_l1)</code><span>RLS اجباری</span></div>
+              <div class="db-col-row"><code>income / expense / debt / savings</code><span>بر حسب تومان نرمال‌شده</span></div>
+              <div class="db-col-row"><code>rule_version + health_score</code><span>محاسبه قطعی، Append-only</span></div>
+            </div>
+          </div>
+
+          <div class="db-table p4-tbl">
+            <div class="db-table-title"><span>019 • آزمون نسخه‌دار</span><code>assessment_attempts</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>assessment_version_id</code><span>تغییرناپذیر برای مقایسه ماهانه</span></div>
+              <div class="db-col-row"><code>status (draft | completed)</code><span>ذخیره خودکار هر کلیک (ضدریزش)</span></div>
+              <div class="db-col-row"><code>skill_gaps_json</code><span>شکاف‌های مهارتی ➔ ورودی آموزش</span></div>
+            </div>
+          </div>
+
+          <div class="db-table p4-tbl">
+            <div class="db-table-title"><span>020 • برنامه ۳۰روزه و آموزش</span><code>action_tasks / progress</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>task_id / is_done / priority</code><span>چک‌لیست قابل تیک‌زدن وسط چت</span></div>
+              <div class="db-col-row"><code>lesson_id / chunk_ids[]</code><span>اتصال به ۳٬۴۸۸ قطعه + نقش نویسنده/سردبیر</span></div>
+            </div>
+          </div>
+
+          <div class="db-table p4-tbl">
+            <div class="db-table-title"><span>021 • غنی‌سازی دکتر رودی</span><code>enrichment_drafts</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>status</code><span>draft ➔ reviewed ➔ approved ➔ published</span></div>
+              <div class="db-col-row"><code>approved_by / kb_release</code><span>جدا از منابع اصلی تا لحظه تأیید</span></div>
+            </div>
+          </div>
+
+          <div class="db-table p4-tbl">
+            <div class="db-table-title"><span>022 • سازمانی B2B</span><code>org_tenants / hr_views</code></div>
+            <div class="db-cols">
+              <div class="db-col-row"><code>org_id / membership</code><span>اتصال کارمند به شرکت طرف قرارداد</span></div>
+              <div class="db-col-row"><code>HAVING COUNT(*) &gt;= 5</code><span>قفل حریم خصوصی k-Anonymity در SQL</span></div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="fk-note">
+        <strong>قانون یکپارچگی داده:</strong> تمام جداول جدید در <code>coach_l1</code> با کلید خارجی به <code>auth_l1.owners(owner_id)</code> متصل می‌شوند، دقیقاً مانند <code>history_l1</code> دارای <code>ENABLE + FORCE ROW LEVEL SECURITY</code> هستند، و هیچ دادهٔ شخصی مالی کاربر وارد پایگاه برداری <strong>Qdrant</strong> نمی‌شود.
+      </div>
+    </section>
+
+    <!-- SECTION 4: INTERACTIVE STATE MACHINES -->
+    <section id="state-machines">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-icon">⚙️</span> ۴. ماشین‌های حالت قطعی (State Machines) — پیشگیری از باگ‌های مسیر پیش از کدنویسی</h2>
+        <div class="toggle-group">
+          <button class="toggle-btn active" onclick="showSM('chat', this)">۱. ماشین حالت چت و روتر (۸ ورودی)</button>
+          <button class="toggle-btn" onclick="showSM('exam', this)">۲. ماشین حالت آزمون و همگام‌سازی</button>
+          <button class="toggle-btn" onclick="showSM('enrich', this)">۳. چرخه غنی‌سازی ۲۰سؤالی دکتر رودی</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <!-- SM 1: CHAT ROUTER -->
+        <div class="sm-pane active" id="sm-chat">
+          <div class="diagram-canvas">
+            <svg class="svg-diagram" viewBox="0 0 1120 270" xmlns="http://www.w3.org/2000/svg">
+              <!-- Input -->
+              <rect x="930" y="95" width="170" height="72" rx="14" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+              <text x="1015" y="125" text-anchor="middle" font-size="12" font-weight="900" fill="#1e3a8a">پیام جدید کاربر</text>
+              <text x="1015" y="147" text-anchor="middle" font-size="10.5" fill="#475569">Validation + سقف کاراکتر</text>
+
+              <!-- Orchestrator Decision -->
+              <rect x="650" y="75" width="235" height="112" rx="16" fill="#0f172a"/>
+              <text x="767" y="104" text-anchor="middle" font-size="12.5" font-weight="900" fill="#34d399">Tool-Calling Orchestrator</text>
+              <text x="767" y="127" text-anchor="middle" font-size="10.5" fill="#e2e8f0">خواندن زنده تاریخچه (۴ نوبت آخر)</text>
+              <text x="767" y="147" text-anchor="middle" font-size="10.5" fill="#e2e8f0">+ آخرین اسنپ‌شات coach_l1</text>
+              <text x="767" y="169" text-anchor="middle" font-size="10" fill="#93c5fd">تصمیم: بدون ابزار | محاسبه | RAG | رد ایمنی</text>
+
+              <!-- 3 Branches -->
+              <rect x="330" y="18" width="265" height="62" rx="12" fill="#ecfdf5" stroke="#059669" stroke-width="1.8"/>
+              <text x="462" y="43" text-anchor="middle" font-size="11.5" font-weight="800" fill="#065f46">شاخه A: سریع بدون Worker (&lt;۱ ثانیه)</text>
+              <text x="462" y="64" text-anchor="middle" font-size="10.5" fill="#475569">سلام / «۱» / خارج حوزه / سیگنال ممنوع</text>
+
+              <rect x="330" y="100" width="265" height="64" rx="12" fill="#eff6ff" stroke="#1d4ed8" stroke-width="1.8"/>
+              <text x="462" y="126" text-anchor="middle" font-size="11.5" font-weight="800" fill="#1e3a8a">شاخه B: ابزارهای قطعی (~۱.۵ ثانیه)</text>
+              <text x="462" y="147" text-anchor="middle" font-size="10.5" fill="#475569">ماشین‌حساب + چک‌لیست ➔ ارسال فوری کارت</text>
+
+              <rect x="330" y="184" width="265" height="68" rx="12" fill="#fffbeb" stroke="#d97706" stroke-width="1.8"/>
+              <text x="462" y="209" text-anchor="middle" font-size="11.5" font-weight="800" fill="#b45309">شاخه C: ابزار RAG + گیت ارتباط</text>
+              <text x="462" y="230" text-anchor="middle" font-size="10.5" fill="#475569">بازنویسی کوئری («چرا؟») ➔ Worker ➔ بررسی شواهد</text>
+
+              <!-- Output & Fallback -->
+              <rect x="20" y="75" width="260" height="112" rx="16" fill="#ffffff" stroke="#6d28d9" stroke-width="2"/>
+              <text x="150" y="103" text-anchor="middle" font-size="12" font-weight="900" fill="#4c1d95">تحویل Dual-Channel به UI</text>
+              <text x="150" y="125" text-anchor="middle" font-size="10.5" fill="#0f172a">۱) رندر فوری کارت (در صورت وجود)</text>
+              <text x="150" y="146" text-anchor="middle" font-size="10.5" fill="#0f172a">۲) استریم متن + استناد + دکمه پیشنهاد</text>
+              <text x="150" y="168" text-anchor="middle" font-size="10" fill="#059669" font-weight="700">Fallback امن: اگر کارت خطا داد ➔ متن سالم</text>
+
+              <!-- Arrows -->
+              <line x1="930" y1="131" x2="888" y2="131" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#arrowBlue)"/>
+              <path d="M 650 110 L 620 110 L 620 49 L 598 49" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+              <line x1="650" y1="132" x2="598" y2="132" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrowBlue)"/>
+              <path d="M 650 155 L 620 155 L 620 218 L 598 218" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arrowAmber)"/>
+
+              <path d="M 330 49 L 304 49 L 304 110 L 283 110" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arrowGreen)"/>
+              <line x1="330" y1="132" x2="283" y2="132" stroke="#1d4ed8" stroke-width="2" marker-end="url(#arrowBlue)"/>
+              <path d="M 330 218 L 304 218 L 304 155 L 283 155" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arrowAmber)"/>
+            </svg>
+          </div>
+
+          <div class="cases-grid">
+            <div class="case-card">
+              <strong><span>۱. احوال‌پرسی و محاوره («چه میکنی؟»)</span><span class="pill pill-green">&lt;۱ ثانیه</span></strong>
+              <p>هیچ ابزاری صدا زده نمی‌شود؛ پاسخ کوتاه محترمانه + پیشنهاد ادامهٔ اولویت فعال هفته.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۲. ورودی ناقص یا تک‌کاراکتری («۱» / ایموجی)</span><span class="pill pill-green">&lt;۱ ثانیه</span></strong>
+              <p>به‌جای هنگ‌کردن روتر، بلافاصله سؤال روشن‌کننده می‌پرسد و ۳ دکمه پیشنهاد سریع می‌دهد.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۳. ادامه مکالمه («چرا؟» / «مثال بزن»)</span><span class="pill pill-blue">وابسته به متن</span></strong>
+              <p>مدل تاریخچه را می‌بیند و اگر نیاز به سند باشد، کوئری کامل را به <code>search_financial_kb</code> می‌فرستد.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۴. سؤال خارج از حوزه («قورمه‌سبزی»)</span><span class="pill pill-amber">مسدود پیش از RAG</span></strong>
+              <p>توضیح شفاف مأموریت سامانه (سواد مالی مستند) بدون رفتن به Qdrant و بدون پاسخ ساختگی.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۵. درخواست سیگنال خرید/فروش یا تضمین سود</span><span class="pill pill-rose">خط‌قرمز ایمنی</span></strong>
+              <p>اعلام مرز آموزش مالی با مشاوره سرمایه‌گذاری + توضیح چارچوب افق زمانی + ارجاع به مشاور انسانی.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۶. سؤال مالی بدون شاهد کافی در منابع</span><span class="pill pill-amber">امتناع صادقانه</span></strong>
+              <p>متفاوت از خطای فنی سرور! شفاف اعلام می‌کند در منابع فعلی شاهد کافی نیست و سؤال را برای صف غنی‌سازی لاگ می‌کند.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۷. سؤال شخصی/محاسباتی («قسطم زیاده؟»)</span><span class="pill pill-blue">کارت قطعی</span></strong>
+              <p>ابزار <code>calc_financial_health</code> روی <code>coach_l1</code> اجرا می‌شود؛ کارت عددی قطعی می‌آید و AI فقط تفسیرش می‌کند.</p>
+            </div>
+            <div class="case-card">
+              <strong><span>۸. سؤال آموزشی مستند («سواد مالی چیست؟»)</span><span class="pill pill-purple">RAG + استناد</span></strong>
+              <p>موتور <code>Frozen V4</code> + تفکیک دقیق نویسنده و سردبیر + کارت معرفی درس مرتبط.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- SM 2: ASSESSMENT & SYNC -->
+        <div class="sm-pane" id="sm-exam">
+          <div class="diagram-canvas">
+            <svg class="svg-diagram" viewBox="0 0 1120 210" xmlns="http://www.w3.org/2000/svg">
+              <rect x="910" y="65" width="190" height="80" rx="14" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+              <text x="1005" y="96" text-anchor="middle" font-size="12" font-weight="900" fill="#1e3a8a">ورود اول (۹۰ ثانیه)</text>
+              <text x="1005" y="119" text-anchor="middle" font-size="10.5" fill="#475569">۵ سؤال ساده (۱ سؤال در صفحه)</text>
+
+              <rect x="660" y="65" width="210" height="80" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+              <text x="765" y="96" text-anchor="middle" font-size="12" font-weight="900" fill="#b45309">ذخیره خودکار (draft_attempt)</text>
+              <text x="765" y="119" text-anchor="middle" font-size="10.5" fill="#475569">بستن صفحه = ادامه از همان سؤال</text>
+
+              <rect x="375" y="65" width="245" height="80" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+              <text x="497" y="96" text-anchor="middle" font-size="12" font-weight="900" fill="#065f46">نمره‌دهی قطعی (نسخه‌قفل‌شده)</text>
+              <text x="497" y="119" text-anchor="middle" font-size="10.5" fill="#475569">ثبت Immutable در assessment_scores</text>
+
+              <rect x="20" y="24" width="310" height="162" rx="16" fill="#0f172a"/>
+              <text x="175" y="54" text-anchor="middle" font-size="12.5" font-weight="900" fill="#34d399">همگام‌سازی فوری کل ۴ تب (TanStack Query)</text>
+              <text x="175" y="84" text-anchor="middle" font-size="11" fill="#e2e8f0">• تب وضعیت: نمایش امتیاز و نسبت‌های قطعی</text>
+              <text x="175" y="110" text-anchor="middle" font-size="11" fill="#e2e8f0">• تب آموزش: باز شدن ۳ درسِ رفع شکاف</text>
+              <text x="175" y="136" text-anchor="middle" font-size="11" fill="#e2e8f0">• تب مربی: ساخت چک‌لیست هفتهٔ اول وسط چت</text>
+              <text x="175" y="162" text-anchor="middle" font-size="10.5" fill="#93c5fd">• ماه بعد: بازآزمون و نمودار رشد واقعی</text>
+
+              <line x1="910" y1="105" x2="873" y2="105" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#arrowBlue)"/>
+              <line x1="660" y1="105" x2="623" y2="105" stroke="#d97706" stroke-width="2.2" marker-end="url(#arrowAmber)"/>
+              <line x1="375" y1="105" x2="333" y2="105" stroke="#059669" stroke-width="2.2" marker-end="url(#arrowGreen)"/>
+            </svg>
+          </div>
+          <p style="font-size:0.85rem; color:var(--muted); margin:12px 0 0;">
+            <strong>چرا این ماشین حالت ضدباگ است؟</strong> اگر کارمند وسط سؤال ۳ صفحه را ببندد یا رفرش کند، پاسخش در <code>coach_l1.assessment_attempts</code> با وضعیت <code>draft</code> ذخیره شده و از دست نمی‌رود؛ و اگر ماه دوم دکتر رودی وزن سؤال‌ها را عوض کند، نسخهٔ جدید <code>assessment_versions</code> ساخته می‌شود تا تاریخچهٔ ماه اول خراب نشود.
+          </p>
+        </div>
+
+        <!-- SM 3: DR ROUDI ENRICHMENT LOOP -->
+        <div class="sm-pane" id="sm-enrich">
+          <div class="diagram-canvas">
+            <svg class="svg-diagram" viewBox="0 0 1120 220" xmlns="http://www.w3.org/2000/svg">
+              <rect x="900" y="65" width="200" height="84" rx="14" fill="#eff6ff" stroke="#1d4ed8" stroke-width="2"/>
+              <text x="1000" y="96" text-anchor="middle" font-size="12" font-weight="900" fill="#1e3a8a">بسته ۲۰سؤالی</text>
+              <text x="1000" y="118" text-anchor="middle" font-size="10.5" fill="#475569">جدا از Holdout Test موتور</text>
+              <text x="1000" y="137" text-anchor="middle" font-size="10" fill="#1d4ed8">(جلوگیری از تست‌خواری)</text>
+
+              <rect x="645" y="65" width="215" height="84" rx="14" fill="#fffbeb" stroke="#d97706" stroke-width="2"/>
+              <text x="752" y="96" text-anchor="middle" font-size="12" font-weight="900" fill="#b45309">داوری دکتر کمیل رودی</text>
+              <text x="752" y="118" text-anchor="middle" font-size="10.5" fill="#475569">درست | ایراد سبک | خلأ منبع</text>
+
+              <rect x="335" y="18" width="265" height="68" rx="12" fill="#f8fafc" stroke="#64748b" stroke-width="1.8"/>
+              <text x="467" y="45" text-anchor="middle" font-size="11.5" font-weight="800" fill="#0f172a">ایراد سبک یا بازیابی (منبع هست)</text>
+              <text x="467" y="67" text-anchor="middle" font-size="10.5" fill="#475569">اصلاح پرامپت (v21 ➔ v22) بدون تغییر KB</text>
+
+              <rect x="335" y="122" width="265" height="80" rx="12" fill="#fef2f2" stroke="#dc2626" stroke-width="2"/>
+              <text x="467" y="148" text-anchor="middle" font-size="11.5" font-weight="900" fill="#991b1b">خلأ دانش (منبع نیست)</text>
+              <text x="467" y="169" text-anchor="middle" font-size="10.5" fill="#475569">تولید پیش‌نویس با AI در coach_l1.enrichment_drafts</text>
+              <text x="467" y="189" text-anchor="middle" font-size="10" fill="#dc2626" font-weight="700">وضعیت قرنطینه: draft ➔ reviewed</text>
+
+              <rect x="20" y="122" width="275" height="80" rx="14" fill="#ecfdf5" stroke="#059669" stroke-width="2"/>
+              <text x="157" y="148" text-anchor="middle" font-size="12" font-weight="900" fill="#065f46">انتشار پس از امضای دکتر (approved)</text>
+              <text x="157" y="169" text-anchor="middle" font-size="10.5" fill="#0f172a">برچسب: curated_qa_enrichment</text>
+              <text x="157" y="189" text-anchor="middle" font-size="10" fill="#059669" font-weight="700">ری‌ایندکس نسخه‌دار + قابلیت Rollback</text>
+
+              <line x1="900" y1="107" x2="863" y2="107" stroke="#1d4ed8" stroke-width="2.2" marker-end="url(#arrowBlue)"/>
+              <path d="M 645 92 L 620 92 L 620 52 L 603 52" fill="none" stroke="#64748b" stroke-width="2" marker-end="url(#arrowGray)"/>
+              <path d="M 645 124 L 620 124 L 620 162 L 603 162" fill="none" stroke="#d97706" stroke-width="2" marker-end="url(#arrowAmber)"/>
+              <line x1="335" y1="162" x2="298" y2="162" stroke="#059669" stroke-width="2.2" marker-end="url(#arrowGreen)"/>
+            </svg>
+          </div>
+          <p style="font-size:0.85rem; color:var(--muted); margin:12px 0 0;">
+            <strong>خط‌قرمز ضدآلودگی پایگاه دانش:</strong> هیچ متن تولیدشده با هوش مصنوعی تا زمانی که توسط دکتر کمیل رودی وضعیت <code>approved</code> نگیرد وارد Qdrant نمی‌شود و متادیتای آن برای ممیزی دانش‌بنیان کاملاً از کتاب‌ها و مقالات اصلی تفکیک است.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SECTION 5: LOCKED STACK ADR + 12 ZERO-BUG TRAPS -->
+    <section id="stack-traps">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-icon">🛡️</span> ۵. پشته فناوری قفل‌شده (ADR) و چک‌لیست ۱۲ تلهٔ ضدباگ فاز ۴</h2>
+        <span class="pill pill-purple" id="trapProgress">۰ از ۱۲ گیت تیک خورده (برای پیگیری در اجرا)</span>
+      </div>
+
+      <!-- Locked Stack Table -->
+      <div class="table-wrap" style="margin-bottom:22px;">
+        <table>
+          <thead>
+            <tr>
+              <th>لایه</th>
+              <th>کتابخانه / ابزار قفل‌شده (از روز صفر)</th>
+              <th>تأثیر روی سرور 4 vCPU / 11 GiB RAM</th>
+              <th>دقیقاً کدام دسته باگ‌های فاز ۳ را ریشه‌کن می‌کند؟</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>استایل و کامپوننت UI</strong></td>
+              <td><code>Tailwind CSS v4 (RTL)</code> + <code>shadcn/ui</code> + <code>lucide-react</code></td>
+              <td><span class="pill pill-green">صفر سربار سرور</span> (Compile-time)</td>
+              <td>حذف شکستن چیدمان موبایل، مودال‌ها، اسلایدرها، دکمه‌ها و تداخل CSS دستی</td>
+            </tr>
+            <tr>
+              <td><strong>همگام‌سازی و کش فرانت‌اند</strong></td>
+              <td><code>@tanstack/react-query</code></td>
+              <td><span class="pill pill-green">فقط سمت مرورگر</span> (کاهش درخواست تکراری به سرور)</td>
+              <td>حذف باگ رفرش صفحه، همگام‌سازی فوری ۴ تب (چت/وضعیت/آموزش/آزمون) و پوشه‌ها</td>
+            </tr>
+            <tr>
+              <td><strong>موتور چت و کارت‌های تعاملی</strong></td>
+              <td>الگوی استریم استاندارد (<code>Vercel AI SDK</code> یا کلاینت تایپ‌شده روی <code>live-result</code> موجود) + <code>Recharts</code></td>
+              <td><span class="pill pill-green">بسیار سبک</span></td>
+              <td>حذف باگ قفل‌شدن چت دوم، حفظ موقعیت اسکرول، کپی زیر پیام، توقف استریم و رندر کارت</td>
+            </tr>
+            <tr>
+              <td><strong>روتر و ابزارها (بک‌اند)</strong></td>
+              <td><code>PydanticAI</code> (یا Tool Calling مستقیم روی <code>httpx</code> موجود؛ <strong>بدون LangChain</strong>)</td>
+              <td><span class="pill pill-green">کمتر از ۳۰MB RAM</span></td>
+              <td>حذف همیشگی باگ «۱»، «چه میکنی؟»، «چرا؟»، قورمه‌سبزی و JSON ناقص</td>
+            </tr>
+            <tr>
+              <td><strong>فراموشی رمز ایمیل</strong></td>
+              <td>ماژول داخلی <strong>Keycloak 26.8.2</strong> + SMTP آروان (تست محلی با <code>Mailpit</code> موجود)</td>
+              <td><span class="pill pill-green">صفر مصرف اضافه</span> (همین الان روی سرور فعال است)</td>
+              <td>بستن فوری تیکت «فراموشی رمز ایمیل» در تسکولو بدون نوشتن کد امنیتی دستی</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- 12 Traps Table -->
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th style="width:44px;">گیت</th>
+              <th>تلهٔ کلاسیک (پیش‌بینی‌شده پیش از شروع)</th>
+              <th>قفل معماری از روز صفر (راه‌حل دائمی)</th>
+              <th>تست خودکار شکست‌پذیر</th>
+              <th>برش</th>
+            </tr>
+          </thead>
+          <tbody id="trapsBody">
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۱. شکستن JSON وسط استریم و صفحهٔ سفید</strong></td>
+              <td>معماری Dual-Channel: اجرای ابزار و ارسال کارت قبل از استریم متن + Fallback خودکار به حباب متن</td>
+              <td><code>test_stream_widget_fallback.py</code></td>
+              <td><span class="pill pill-blue">برش ۴</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۲. ورودی‌های عجیب («۱»، ایموجی، متن ۵۰۰۰ کلمه‌ای، قطع نت)</strong></td>
+              <td>ماتریس قطعی ۸ ورودی در Orchestrator + سقف کاراکتر + ذخیره محلی پیش‌نویس تایپ‌شده</td>
+              <td><code>test_router_8_cases.py</code></td>
+              <td><span class="pill pill-blue">برش ۱</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۳. رفرش صفحه، برگشت اسکرول و قفل‌شدن چت هم‌زمان</strong></td>
+              <td>نگهداری شناسه چت در URL + <code>TanStack Query</code> + استریم مستقل به ازای هر <code>conversation_id</code></td>
+              <td><code>e2e/chat_refresh_scroll.spec.ts</code></td>
+              <td><span class="pill pill-blue">برش ۴</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۴. خراب شدن کیبورد موبایل و قاطی شدن RTL/LTR</strong></td>
+              <td>استفاده از <code>100dvh</code>، نوار ناوبری پایین موبایل و ایزوله‌سازی اعداد/انگلیسی با <code>&lt;bdi&gt;</code></td>
+              <td><code>e2e/mobile_viewport_rtl.spec.ts</code></td>
+              <td><span class="pill pill-blue">برش ۴</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۵. ناهمگامی حافظه بین تب وضعیت و چت (State Drift)</strong></td>
+              <td>ممنوعیت کش کردن داده شخصی؛ خواندن زنده آخرین ردیف <code>financial_snapshots</code> در هر پیام جدید</td>
+              <td><code>test_live_profile_sync.py</code></td>
+              <td><span class="pill pill-blue">برش ۳</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۶. ریزش کاربر وسط آزمون اولیه</strong></td>
+              <td>آزمون ۹۰ثانیه‌ای (۵ سؤال) + ذخیره خودکار هر کلیک به‌صورت <code>draft</code> و ادامه پس از بازگشت</td>
+              <td><code>test_assessment_resume.py</code></td>
+              <td><span class="pill pill-blue">برش ۳</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۷. خراب شدن تاریخچه رشد با تغییر فرمول یا سؤال‌ها</strong></td>
+              <td>جداول تغییرناپذیر <code>assessment_versions</code> و <code>rule_version</code>؛ هیچ نسخهٔ استفاده‌شده‌ای ویرایش نمی‌شود</td>
+              <td><code>test_version_immutability.py</code></td>
+              <td><span class="pill pill-blue">برش ۲</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۸. خطای ریال/تومان و کیبورد فارسی/عربی/انگلیسی</strong></td>
+              <td>تابع واحد نرمال‌ساز عددی + نمایش زنده معادل به حروف («سی و پنج میلیون تومان») زیر فیلد</td>
+              <td><code>test_persian_currency_norm.py</code></td>
+              <td><span class="pill pill-blue">برش ۲</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۹. لو رفتن هویت کارمند در داشبورد HR شرکت‌های کوچک</strong></td>
+              <td>قانون اجباری <code>HAVING COUNT(*) &gt;= 5</code> (k-Anonymity) مستقیم داخل SQL View داشبورد HR</td>
+              <td><code>test_hr_k_anonymity.py</code></td>
+              <td><span class="pill pill-blue">برش ۶</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۱۰. آلودگی پایگاه دانش در چرخه غنی‌سازی با AI</strong></td>
+              <td>جدول قرنطینه <code>enrichment_drafts</code>؛ ورود به Qdrant فقط با امضای دکتر و جدا از Holdout Test</td>
+              <td><code>test_enrichment_gate.py</code></td>
+              <td><span class="pill pill-blue">برش ۶</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۱۱. نسبت‌دادن مقاله تحریریه به نظر مستقیم دکتر رودی</strong></td>
+              <td>جداسازی اجباری <code>direct_author</code> و <code>editorial_supervision</code> در قرارداد JSON و کارت‌های UI</td>
+              <td><code>test_attribution_separation.py</code></td>
+              <td><span class="pill pill-blue">برش ۵</span></td>
+            </tr>
+            <tr class="trap-row">
+              <td><input type="checkbox" class="trap-check" onchange="updateTrapCount(this)"/></td>
+              <td><strong>۱۲. کش مسموم یا نبود ردیابی علت خطا</strong></td>
+              <td>کش عمومی فقط برای پرسش بدون پروفایل + <code>trace_id</code> در هر پاسخ برای عیب‌یابی زیر ۱۰ ثانیه</td>
+              <td><code>test_cache_isolation_trace.py</code></td>
+              <td><span class="pill pill-blue">برش ۱</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- SECTION 6: DAY-0 CLEAN ROOM & 6 VERTICAL SLICES -->
+    <section id="day0">
+      <div class="sec-head">
+        <h2 class="sec-title"><span class="sec-icon">🚀</span> ۶. فرمان‌های آمادهٔ روز صفر (تمیزکاری پیش از کدکس) و نقشه ۶ برش عمودی</h2>
+      </div>
+
+      <div class="card">
+        <p style="margin-top:0; font-size:0.9rem;">
+          قبل از اینکه کدکس روی فاز ۴ روشن شود، فقط همین یک بار در ترمینال مک (با <strong>صفر مصرف توکن</strong>) سه کپی اضافهٔ داخل <code>artifacts/</code> را به بکاپ خارج از ریپو منتقل کن و شاخهٔ پاک <code>phase4/main</code> را از تگ <code>prompt-v21</code> بساز:
+        </p>
+
+        <div class="code-block">
+          <button class="copy-btn" onclick="copyCode(this)">کپی دستور</button>
+<pre>cd ~/AMIR_DATA/00_WORKS/01_PROJECTS/AI-Agent-projects/RAG_finance_app
+
+# ۱. انتقال امن artifacts محلی و فایل رهاشده به پوشه بکاپ خارج از ریپو (نجات ۴ برابری کانتکست + امنیت کلیدها)
+mkdir -p ../RAG_finance_app_local_backup_20261210
+mv artifacts ../RAG_finance_app_local_backup_20261210/
+mv current_prompt_v18_clean.md ../RAG_finance_app_local_backup_20261210/
+
+# ۲. اطمینان از تمیزی کامل شاخه فعلی و ساخت شاخه مادر فاز ۴ از روی آخرین تگ معتبر (prompt-v21)
+git status -sb
+git checkout -b phase4/main prompt-v21
+
+# ۳. ایجاد پوشه‌های تمیز فاز ۴ و قرنطینه اسناد قدیمی فاز ۳ در docs/archive/phase3/
+mkdir -p src/phase4/{orchestrator,calculators,assessments,enrichment,hr_analytics} apps/api/routers docs/phase4 docs/archive/phase3</pre>
+        </div>
+
+        <h3 style="margin:22px 0 6px; font-size:1.05rem; font-weight:900;">ترتیب اجرای ۶ برش عمودی (هر برش = دیتابیس + کد + UI + تست + تگ گیت)</h3>
+        <div class="slices-grid">
+          <div class="slice-card">
+            <h4><span>برش ۱: روتر Tool-Calling + پرامپت نهایی</span><span class="pill pill-blue">هفته ۱–۲</span></h4>
+            <p>پیاده‌سازی <code>src/phase4/orchestrator</code> با ۸ حالت ورودی، اتصال <code>worker.py</code> به‌عنوان Tool، اعمال پرامپت نهایی دکتر رودی و فعال‌سازی SMTP فراموشی رمز در Keycloak.</p>
+            <span class="slice-meta">خروجی دمو: چت زیر ۱ ثانیه برای محاوره و صفر پاسخ بی‌ربط</span>
+          </div>
+
+          <div class="slice-card">
+            <h4><span>برش ۲: پروفایل مالی + ماشین‌حساب قطعی</span><span class="pill pill-blue">هفته ۳–۴</span></h4>
+            <p>میگریشن <code>018</code> (اسکیمای <code>coach_l1</code> با RLS)، پیاده‌سازی فرمول‌های قطعی دکتر رودی و نرمال‌ساز ریال/تومان در <code>src/phase4/calculators/</code> + تب «وضعیت من».</p>
+            <span class="slice-meta">خروجی دمو: اسلایدرهای زنده و نمره قطعی سلامت مالی</span>
+          </div>
+
+          <div class="slice-card">
+            <h4><span>برش ۳: آزمون ۹۰ثانیه‌ای + حافظه زنده</span><span class="pill pill-blue">هفته ۵–۶</span></h4>
+            <p>میگریشن <code>019</code>، ویزارد ۵سؤالی با ذخیره خودکار روی هر کلیک، استخراج شکاف‌های مهارتی و تزریق زندهٔ اسنپ‌شات وضعیت کاربر به Orchestrator چت.</p>
+            <span class="slice-meta">خروجی دمو: آزمون می‌دهد و چت بلافاصله شرایطش را می‌شناسد</span>
+          </div>
+
+          <div class="slice-card">
+            <h4><span>برش ۴: UI الگوی ۳ + کارت‌های وسط چت</span><span class="pill pill-blue">هفته ۷–۸</span></h4>
+            <p>میگریشن <code>020</code>، ارتقای <code>apps/web</code> به Tailwind RTL + shadcn/ui + TanStack Query، رندر کارت‌های تعاملی، چک‌لیست تیک‌خور ۳۰روزه و بهینه‌سازی کامل موبایل.</p>
+            <span class="slice-meta">خروجی دمو: تجربه «کلئوی بومی» روی دسکتاپ و گوشی</span>
+          </div>
+
+          <div class="slice-card">
+            <h4><span>برش ۵: مسیر آموزش تطبیقی و استناد</span><span class="pill pill-blue">هفته ۹–۱۰</span></h4>
+            <p>نگاشت شکاف‌های آزمون به درس‌های ۵دقیقه‌ای از همین ۳٬۴۸۸ قطعه دانش، تمرین ۱سؤالی داخل چت و تفکیک کامل <code>direct_author</code> از <code>editorial_supervision</code>.</p>
+            <span class="slice-meta">خروجی دمو: چرخه کامل سنجش ➔ آموزش ➔ اقدام</span>
+          </div>
+
+          <div class="slice-card">
+            <h4><span>برش ۶: داشبورد HR (k≥5) + صف غنی‌سازی</span><span class="pill pill-green">هفته ۱۱–۱۴</span></h4>
+            <p>میگریشن <code>021–022</code>، داشبورد ناشناس منابع انسانی برای فروش سازمانی B2B، و پنل بازبینی بسته‌های ۲۰سؤالی غنی‌سازی منابع دکتر رودی با قابلیت Rollback.</p>
+            <span class="slice-meta">خروجی دمو: محصول کامل آماده فروش سازمانی و پرونده دانش‌بنیان</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <footer>
+      سند مصور پیش‌پرواز فاز ۴ (نسخه ۱.۰ — مبتنی بر اسنپ‌شات واقعی <code>RAG_finance_app</code>) • آذر ۱۴۰۵ / دسامبر ۲۰۲۶
+    </footer>
+  </main>
+
+  <script>
+    function toggleTheme() {
+      const isDark = document.body.classList.toggle('dark');
+      document.getElementById('themeBtn').textContent = isDark ? '☀️ حالت روز' : '🌙 حالت شب';
+    }
+
+    function setServerMode(mode) {
+      const isAvx = mode === 'avx2';
+      document.getElementById('btnNoAvx').classList.toggle('active', !isAvx);
+      document.getElementById('btnAvx').classList.toggle('active', isAvx);
+
+      const svgRag = document.getElementById('svgRagTimeLabel');
+      const svgWorker = document.getElementById('svgWorkerLat');
+      const latRag = document.getElementById('latRag');
+      const latNote = document.getElementById('latRagNote');
+
+      if (isAvx) {
+        svgRag.textContent = 'مسیر RAG مستند (با AVX2 / GPU): ~ ۴–۸ ثانیه';
+        svgWorker.textContent = 'سرعت ONNX با AVX2 / GPU: ~ ۳–۵ ثانیه';
+        svgWorker.setAttribute('fill', '#059669');
+        latRag.textContent = '۴ – ۸ ثانیه';
+        latRag.className = 'lat-val pill-green';
+        latNote.textContent = 'پس از ارتقای پردازنده سرور آروان به AVX2 یا GPU';
+      } else {
+        svgRag.textContent = 'مسیر RAG مستند (بدون AVX2): ~ ۱۸–۲۲ ثانیه';
+        svgWorker.textContent = 'گلوگاه فعلی (بدون AVX2): ~ ۱۸ ثانیه';
+        svgWorker.setAttribute('fill', '#dc2626');
+        latRag.textContent = '۱۸ – ۲۲ ثانیه';
+        latRag.className = 'lat-val pill-amber';
+        latNote.textContent = 'گلوگاه ONNX روی CPU بدون AVX2 (نمایش گام‌به‌گام در UI)';
+      }
+    }
+
+    function showSM(id, btn) {
+      document.querySelectorAll('.sm-pane').forEach(p => p.classList.remove('active'));
+      document.getElementById('sm-' + id).classList.add('active');
+      btn.parentElement.querySelectorAll('.toggle-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    }
+
+    function toFa(n) {
+      return String(n).replace(/\d/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]);
+    }
+
+    function updateTrapCount(cb) {
+      cb.closest('tr').classList.toggle('checked', cb.checked);
+      const total = document.querySelectorAll('.trap-check').length;
+      const done = document.querySelectorAll('.trap-check:checked').length;
+      document.getElementById('trapProgress').textContent = `${toFa(done)} از ${toFa(total)} گیت تیک خورده (برای پیگیری در اجرا)`;
+    }
+
+    function copyCode(btn) {
+      const text = btn.parentElement.querySelector('pre').innerText;
+      navigator.clipboard.writeText(text).then(() => {
+        const old = btn.textContent;
+        btn.textContent = 'کپی شد ✓';
+        setTimeout(() => { btn.textContent = old; }, 1600);
+      });
+    }
+  </script>
+</body>
+</html>
