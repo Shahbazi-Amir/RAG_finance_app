@@ -60,13 +60,30 @@ async function privateConfig(){
   return {endpoint,signKey:contents[0],ca:contents[1],cert:contents[2],
     key:contents[3],issuer,audience,kid};
 }
+const coachRoutes={
+  'profile-read':['GET','/v1/profile'],
+  'profile-save':['POST','/v1/profile'],
+  'assessment-active':['GET','/v1/assessments/active'],
+  'assessment-draft':['GET','/v1/assessments/draft'],
+  'assessment-save':['PUT','/v1/assessments/draft'],
+  'assessment-submit':['POST','/v1/assessments/submit'],
+  'actions-read':['GET','/v1/actions'],
+  'actions-create':['POST','/v1/actions'],
+  'actions-update':['PATCH','/v1/actions/'],
+} as const;
+export type CoachOperation=keyof typeof coachRoutes;
+
 export async function productRequest(
-  operation:'create-conversation'|'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action',active:TrustedActive,
+  operation:'create-conversation'|'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action'|CoachOperation,active:TrustedActive,
   query='',operationId='',rawBody=''):Promise<ProductReply>{
   if(!/^[A-Za-z0-9_-]{43,256}$/.test(active.sessionVerifier)||
      !/^[A-Za-z0-9_-]{1,128}$/.test(active.ownerId)||
      !Number.isSafeInteger(active.epoch)||active.epoch<0||
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
+  const coach=Object.hasOwn(coachRoutes,operation)?coachRoutes[operation as CoachOperation]:undefined;
+  const coachWrite=coach&&coach[0]!=='GET';
+  if(coach&&(query||(operation==='actions-update'?!/^[a-f0-9]{32}$/.test(operationId):Boolean(operationId))||
+    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>4096:Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -101,7 +118,7 @@ export async function productRequest(
       (stagingRequested()?!stagingSendEnabled():
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
   const c=await privateConfig();
-  const rawPath=isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const rawPath=coach?coach[1]+operationId:isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -111,9 +128,9 @@ export async function productRequest(
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
   const rawQuery=(isCreate||isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
-  const method=(isCreate||isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET';
+  const method=coach?.[0]??((isCreate||isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET');
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
-    isCreate||isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
+    coachWrite||isCreate||isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,
@@ -139,14 +156,14 @@ export async function productRequest(
       if(!value?.stream){req?.destroy();res?.destroy();}
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
-    const timer=setTimeout(()=>settle(),isDevices||isDeviceAction?8_000:240_000);
+    const timer=setTimeout(()=>settle(),coach||isDevices||isDeviceAction?8_000:240_000);
     try{
       req=httpsRequest({hostname:c.endpoint.hostname,port:c.endpoint.port,
         method,path:rawPath+query,ca:c.ca,cert:c.cert,key:c.key,
         rejectUnauthorized:true,agent:false,minVersion:'TLSv1.2',
         headers:{
           Authorization:'BFF-Assertion '+token,
-          ...(method==='POST'?{'Content-Type':'application/json'}:{}),
+          ...(method!=='GET'?{'Content-Type':'application/json'}:{}),
           'Content-Length':String(body.length),
         }},response=>{
         res=response;

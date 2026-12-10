@@ -1,4 +1,6 @@
 import type {ReactNode} from 'react';
+import {decodeCoachCards,type CoachCard} from '../history/client';
+import {BidiText} from './coach-panels';
 
 const headingPattern = /^ {0,3}([#]{1,6})[ \t]+(.+)$/;
 const tableDivider = /^:?-+:?$/;
@@ -7,7 +9,8 @@ const listPattern = /^ {0,3}(?:(\d{1,9})[.)]|[-+*])[ \t]+(.+)$/;
 
 function inline(text: string) {
   return text.split(/(\*\*[^*\n]+\*\*|__[^_\n]+__)/).map((part, index) =>
-    index % 2 ? <strong key={index}>{part.slice(2, -2)}</strong> : part
+    index % 2 ? <strong key={index}><BidiText text={part.slice(2,-2)}/></strong> :
+      <BidiText key={index} text={part}/>
   );
 }
 
@@ -45,16 +48,16 @@ function readChart(payload: string): Chart | null {
 const persianNumber = new Intl.NumberFormat('fa-IR', {maximumFractionDigits: 8});
 
 function AnswerChart({chart}: {chart: Chart}) {
-  return <figure className="answer-markdown-chart">
-    <figcaption>{chart.title}</figcaption>
+  return <details className="answer-markdown-chart" open>
+    <summary><BidiText text={chart.title}/></summary>
     <ul>{chart.items.map(({label, value}, index) => <li key={index}>
-      <span>{label}</span>
-      <span className="answer-chart-value">{persianNumber.format(value)}٪</span>
+      <span><BidiText text={label}/></span>
+      <bdi className="answer-chart-value">{persianNumber.format(value)}٪</bdi>
       <span className="answer-chart-track" aria-hidden="true">
         <span style={{inlineSize: `${value}%`}} />
       </span>
     </li>)}</ul>
-  </figure>;
+  </details>;
 }
 
 const calloutLabels = /^(?:\*\*|__)?(نکتهٔ? کلیدی|تلنگر|هشدار ریسک|هشدار|تلهٔ? مالی|توجه|مثال واقعی|مثال)(?:\*\*|__)?\s*[:：]/u;
@@ -73,7 +76,14 @@ function FormulaCard({text}: {text: string}) {
 
 // All source text is passed to React as text children. Markdown never supplies
 // element names, HTML, attributes, or URLs.
-export function AnswerMarkdown({text}: {text: string}) {
+export function CoachCards({cards,onNavigate}:{cards:readonly CoachCard[];onNavigate:(target:CoachCard['target'])=>void}){
+  return <div className="coach-message-cards">{cards.map((card,index)=>
+    <button type="button" className="secondary" key={index} onClick={()=>onNavigate(card.target)}>
+      <BidiText text={card.title}/>
+    </button>)}</div>;
+}
+
+export function AnswerMarkdown({text,onNavigate}: {text:string;onNavigate?:(target:CoachCard['target'])=>void}) {
   const lines = text.trim().split(/\r\n?|\n/);
   const blocks: ReactNode[] = [];
   let paragraph: string[] = [];
@@ -93,24 +103,34 @@ export function AnswerMarkdown({text}: {text: string}) {
     if (!line.trim()) {
       flushParagraph();
       index++;
-    } else if (/^\s*```(?:chart|formula)\s*$/i.test(line)) {
+    } else if (/^\s*```(?:chart|formula|coach-card)\s*$/i.test(line)) {
       flushParagraph();
-      const chartFence = line.trim().toLowerCase() === '```chart';
+      const fence = line.trim().toLowerCase();
       const start = ++index;
       let end = start;
       while (end < lines.length && !/^\s*```/.test(lines[end])) end++;
       if (end < lines.length && /^\s*```\s*$/.test(lines[end])) {
         const payload = lines.slice(start, end).join('\n').trim();
-        if (chartFence) {
+        if (fence === '```chart') {
           const chart = readChart(payload);
           if (chart) blocks.push(<AnswerChart key={blocks.length} chart={chart} />);
+        } else if (fence === '```coach-card') {
+          if(onNavigate&&payload.length<=1000){
+            try{
+              const cards=decodeCoachCards([JSON.parse(payload)]);
+              if(cards.length)blocks.push(<CoachCards key={blocks.length} cards={cards} onNavigate={onNavigate}/>);
+            }catch{/* The answer text remains available when the card channel is malformed. */}
+          }
         } else if (payload && payload.length <= 280 && !payload.includes('\n')) {
           blocks.push(<FormulaCard key={blocks.length} text={payload} />);
         }
         index = end + 1;
       } else {
-        while (index < lines.length && lines[index].trim() && !headingPattern.test(lines[index]) &&
-               !blockBoundary.test(lines[index]) && !listPattern.test(lines[index])) index++;
+        // An unfinished metadata fence can arrive while a reply is being assembled.
+        // Leave subsequent prose available to the ordinary text channel.
+        if (fence !== '```formula') {
+          while (index < lines.length && /^\s*[{}[\]",]|^\s*"(?:[^"\\]|\\.)*"\s*:/u.test(lines[index])) index++;
+        }
       }
     } else if (/^\s{0,3}>/.test(line)) {
       flushParagraph();
@@ -143,7 +163,7 @@ export function AnswerMarkdown({text}: {text: string}) {
       let step = Number(list[1]);
       while (item && (item[1] !== undefined) === ordered) {
         items.push(<li key={index}>{ordered && <span className="answer-markdown-step-number" aria-hidden="true">
-          {persianNumber.format(step++)}
+          <bdi>{persianNumber.format(step++)}</bdi>
         </span>}<span>{inline(item[2])}</span></li>);
         index++;
         item = listPattern.exec(lines[index] ?? '');

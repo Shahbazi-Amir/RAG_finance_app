@@ -12,17 +12,20 @@ class AssessmentConflict(Exception):
     """The version, draft revision, or attempt status prevents the operation."""
 
 
-def active_assessment(conn):
+def active_assessment(conn, owner):
     return conn.execute(
-        """SELECT version_code, title, questions_json, created_at
-           FROM coach_l1.assessment_versions
-           WHERE is_active AND owner_id IS NULL""",
+        """SELECT version_code, title, questions_json, created_at,
+                  (SELECT a.computed_result_json FROM coach_l1.assessment_attempts a
+                   WHERE a.user_id = %s AND a.version_id = v.id AND a.status = 'submitted')
+                      AS submitted_result
+           FROM coach_l1.assessment_versions v
+           WHERE is_active AND owner_id IS NULL""", (owner,),
     ).fetchone()
 
 
 def latest_draft(conn, owner):
     return conn.execute(
-        """SELECT v.version_code, a.status, a.revision, a.answers_json, a.updated_at
+        """SELECT v.version_code, v.title, v.questions_json, a.status, a.revision, a.answers_json, a.updated_at
            FROM coach_l1.assessment_attempts a
            JOIN coach_l1.assessment_versions v ON v.id = a.version_id
            WHERE a.user_id = %s AND a.status = 'draft'

@@ -12,7 +12,8 @@ import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
 import ModalShell from './modal-shell';
-import {AnswerMarkdown} from './answer-markdown';
+import {AnswerMarkdown,CoachCards} from './answer-markdown';
+import {BidiText,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
@@ -218,7 +219,8 @@ function QuoteDisclosure({claims}:{claims:StagingLiveResult['claims']}){
   </details>;
 }
 
-function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetry?:()=>void;responseMs?:number}){
+function LiveAnswer({result,onRetry,responseMs,onNavigate}:{result:StagingLiveResult;onRetry?:()=>void;
+  responseMs?:number;onNavigate?:(tab:CoachTab)=>void}){
   if(result.state==='CANCELLED')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(result.state==='REVIEW_REQUIRED'||result.state==='UNKNOWN')return <section
     role="status" className="history-answer live-technical-error" data-testid="live-technical-error"
@@ -232,20 +234,21 @@ function LiveAnswer({result,onRetry,responseMs}:{result:StagingLiveResult;onRetr
     result.reply ?? result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n');
   return <div className="message-with-copy message-with-copy--assistant"><section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
-      ?<AnswerMarkdown text={result.reply ?? ''}/>:
+      ?<AnswerMarkdown text={result.reply ?? ''} onNavigate={onNavigate}/>:
       result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer" className="live-source-notice" data-error-code="NOT_IN_SOURCES">{NO_ANSWER_MESSAGE}</p>:<>
-      <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')}/>
+      <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')} onNavigate={onNavigate}/>
       {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
 
+    {onNavigate&&result.cards?.length?<CoachCards cards={result.cards} onNavigate={onNavigate}/>:null}
     {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"
       data-testid="response-duration">{responseSeconds(responseMs)}</time>}
   </section>{reply&&<CopyMessage text={reply}/>}</div>;
 }
 
-function LiveProgress({attempt,onRetry}:{attempt:Attempt;onRetry?:()=>void}){
+function LiveProgress({attempt,onRetry,onNavigate}:{attempt:Attempt;onRetry?:()=>void;onNavigate?:(tab:CoachTab)=>void}){
   if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer result={attempt.live}
-    onRetry={onRetry} responseMs={attempt.responseMs}/>;
+    onRetry={onRetry} responseMs={attempt.responseMs} onNavigate={onNavigate}/>;
   if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(isTerminal(attempt.phase))
     return <LiveAnswer result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
@@ -267,6 +270,8 @@ type SettingsTab=keyof typeof settingsTabs;
 export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName,initialSupport=false}:{
   logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;
 }){
+  const [coachTab,setCoachTab]=useState<CoachTab>('chat');
+  const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
   const [listState,setListState]=useState<'loading'|'ready'|'error'|'unauthorized'>('loading');
   const [sessionInvalidated,setSessionInvalidated]=useState(false);
@@ -379,6 +384,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const logoutDialog=useRef<HTMLDialogElement>(null);
   const messageLog=useRef<HTMLDivElement>(null);
   const scrollPositions=useRef(new Map<string,number>());
+  const rememberedScroll=useRef<{id:string;top:number;count:number}|null>(null);
   const restoredPane=useRef<HTMLDivElement|null>(null);
   const folderCreate=useRef(false);
   const nearBottom=useRef(true);
@@ -470,6 +476,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     setSessionInvalidated(true);
     ownerFence.current.invalidate();
     scrollPositions.current.clear();
+    rememberedScroll.current=null;
+    try{window.sessionStorage.removeItem('coach-chat-scroll');}catch{/* Storage is optional. */}
     const s=sessionStore();if(s)forgetCheckpoints(s);
     for(const controller of controllers.current.values())controller.abort();
     controllers.current.clear();
@@ -1211,8 +1219,38 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(activeFolder!==id||items.some(item=>item.id===selected))return items;
     return [{id:selected,title:activeSidebar.title,state:'active',pinnedAt:activeSidebar.pinnedAt},...items];
   }
-  useLayoutEffect(()=>{
+  function openCoachTab(tab:CoachTab){
+    if(tab===coachTab)return;
     const pane=messageLog.current;
+    if(coachTab==='chat'&&pane){
+      scrollPositions.current.set(selected,pane.scrollTop);
+      restoredPane.current=null;
+    }
+    setMobileOpen(false);
+    setVisitedTabs(old=>old.has(tab)?old:new Set([...old,tab]));
+    setCoachTab(tab);
+  }
+  useLayoutEffect(()=>{
+    if(coachTab!=='chat')return;
+    const pane=messageLog.current;
+    if(pane&&messagesFor&&restoredPane.current!==pane&&!scrollPositions.current.has(selected)){
+      if(!rememberedScroll.current){
+        try{
+          const saved=JSON.parse(window.sessionStorage.getItem('coach-chat-scroll')??'null');
+          if(saved?.id===selected&&Number.isFinite(saved.top)&&saved.top>=0&&Number.isSafeInteger(saved.count)&&
+             saved.count>0&&saved.count<=1000)rememberedScroll.current=saved;
+        }catch{/* Storage is optional. */}
+      }
+      const saved=rememberedScroll.current;
+      if(saved?.id===selected){
+        if(messagesFor.items.length<saved.count&&messagesFor.more&&messagesFor.next){
+          void loadThread(selected,true,messagesFor.next);
+          return;
+        }
+        scrollPositions.current.set(selected,saved.top);
+        rememberedScroll.current=null;
+      }
+    }
     if(pane&&restoredPane.current!==pane&&(messagesFor||selected.startsWith('draft:'))){
       pane.scrollTop=scrollPositions.current.get(selected)??0;
       nearBottom.current=pane.scrollHeight-pane.clientHeight-pane.scrollTop<96;
@@ -1231,7 +1269,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       nearBottom.current=true;
     }
     jumpOnSend.current=false;
-  },[attempts,selected,messagesFor]);
+  },[attempts,selected,messagesFor,coachTab,loadThread]);
   function conversationRow(c:ConversationView){
     return <div className="conversation-row" key={c.id}><button ref={selected===c.id?activeSidebarRow:undefined} type="button"
           className={'nav-thread'+(selected===c.id?' is-current':'')}
@@ -1441,7 +1479,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       {settingsTab==='usage'&&<section><h3>مصرف روزانه</h3>
         {quota&&quota.limit!==null&&quota.remaining!==null?<div>
           <label>پرسش‌های استفاده‌شده <progress value={quota.limit-quota.remaining} max={Math.max(1,quota.limit)}/></label>
-          <p>{quota.remaining.toLocaleString('fa-IR')} از {quota.limit.toLocaleString('fa-IR')} پرسش باقی مانده است.</p>
+          <p><bdi>{quota.remaining.toLocaleString('fa-IR')}</bdi> از <bdi>{quota.limit.toLocaleString('fa-IR')}</bdi> پرسش باقی مانده است.</p>
         </div>:<p>{quota?'برای حساب شما سقف روزانه تعیین نشده است.':'سهمیهٔ روزانه در دسترس نیست.'}</p>}
       </section>}
       {settingsTab==='archive'&&<section aria-labelledby="archived-conversations-title">
@@ -1580,6 +1618,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           onClick={()=>setSidebarCollapsed(value=>!value)}>{sidebarCollapsed?'←':'→'}</button>
         <h1 id="product-main" tabIndex={-1}>{title}</h1>
       </header>
+      <nav className="coach-nav" aria-label="بخش‌های مشاور مالی">
+        {(Object.keys(coachTabs) as CoachTab[]).map(tab=>
+          <button type="button" key={tab} aria-current={tab===coachTab?'page':undefined}
+            aria-controls={'coach-panel-'+tab} onClick={()=>openCoachTab(tab)}>{coachTabs[tab]}</button>)}
+      </nav>
+      {(['profile','assessment','actions'] as const).map(section=>
+        visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-panel"
+          hidden={coachTab!==section} aria-label={coachTabs[section]}>
+          <CoachPanel section={section} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
+        </section>)}
+      <div id="coach-panel-chat" className="coach-chat-panel" hidden={coachTab!=='chat'}>
       <div className="history-feedback">
         {!liveMode&&<p className="history-note" data-testid="educational-boundary">
           شواهد بازیابی فنی به‌تنهایی پاسخ یا توصیهٔ مالی تأییدشده نیستند.
@@ -1607,7 +1656,16 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </div>
       <div key={selected} ref={messageLog} className="history-message-pane" onScroll={e=>{
         const pane=e.currentTarget;
-        if(restoredPane.current===pane)scrollPositions.current.set(selected,pane.scrollTop);
+        if(coachTab==='chat'&&restoredPane.current===pane){
+          scrollPositions.current.set(selected,pane.scrollTop);
+          if(messagesFor?.items.length){
+            try{
+              window.sessionStorage.setItem('coach-chat-scroll',JSON.stringify({
+                id:selected,top:pane.scrollTop,count:messagesFor.items.length,
+              }));
+            }catch{/* Storage is optional. */}
+          }
+        }
         nearBottom.current=pane.scrollHeight-pane.clientHeight-pane.scrollTop<96;
       }}>
       <div className="history-messages" role="log" aria-label="پیام‌های گفت‌وگوی انتخاب‌شده" aria-live="polite">
@@ -1625,7 +1683,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             <div className={'message-with-copy message-with-copy--'+m.role}>
               <article data-testid={'history-message-'+m.id}
                 className={m.role==='user'?'history-user':'history-answer'}>
-                {m.role==='user'?<p className="history-message-text">{m.text}</p>:
+                {m.role==='user'?<p className="history-message-text"><BidiText text={m.text}/></p>:
                   answer?<AnswerPanel answer={answer}/>:
                   <p role="status" className="history-note">پاسخ فاقد شاهد معتبر است؛ محتوای آن نمایش داده نمی‌شود.</p>}
               </article>
@@ -1633,9 +1691,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             </div>
             {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
               ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
-              attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry}/>:
-              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs}/>:
-              attempt?<LiveProgress attempt={attempt} onRetry={retry}/>:
+              attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry} onNavigate={openCoachTab}/>:
+              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs} onNavigate={openCoachTab}/>:
+              attempt?<LiveProgress attempt={attempt} onRetry={retry} onNavigate={openCoachTab}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
@@ -1643,14 +1701,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         })}
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
           <Fragment key={a.record.client_message_id}>
-            {a.question&&<div className="message-with-copy message-with-copy--user"><article className="history-user"><p className="history-message-text">{a.question}</p></article><CopyMessage text={a.question}/></div>}
-            {a.question&&<LiveProgress attempt={a}/>}
+            {a.question&&<div className="message-with-copy message-with-copy--user"><article className="history-user"><p className="history-message-text"><BidiText text={a.question}/></p></article><CopyMessage text={a.question}/></div>}
+            {a.question&&<LiveProgress attempt={a} onNavigate={openCoachTab}/>}
           </Fragment>)}
         {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
           className="history-answer product-attempt"
           data-testid={'attempt-'+a.record.client_message_id}>
           {a.question&&(!a.messageId||!renderedIds.has(a.messageId))&&
-            <p className="history-message-text">{a.question}</p>}
+            <p className="history-message-text"><BidiText text={a.question}/></p>}
           <p role="status" className="history-note">{phaseLabel(a)}</p>
           {a.engine&&<section className="history-note"
             data-testid={'engine-status-'+a.record.client_message_id}
@@ -1682,7 +1740,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       {listState!=='unauthorized'&&<form className="history-compose" onSubmit={e=>void submit(e)}>
         <div className="composer-meta">
         {liveMode&&listState==='ready'&&quota?.limit!=null&&<p className="history-note" data-testid="daily-quota">
-          {quota.remaining.toLocaleString('fa-IR')} از {quota.limit.toLocaleString('fa-IR')} پرسش روزانه باقی‌مانده
+          <bdi>{quota.remaining.toLocaleString('fa-IR')}</bdi> از <bdi>{quota.limit.toLocaleString('fa-IR')}</bdi> پرسش روزانه باقی‌مانده
         </p>}
         <Link href="/login" className={'composer-account'+(sidebarCollapsed?' is-sidebar-collapsed':'')}>
           حساب کاربری و خروج امن
@@ -1710,6 +1768,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
               !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>ارسال پرسش</button>}
         </div>
       </form>}
+      </div>
     </section>
   </main>;
 }

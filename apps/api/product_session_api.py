@@ -26,6 +26,7 @@ from psycopg.rows import dict_row
 
 from apps.api import history_api as history
 from apps.api.product_message_fixture import answer_from_fixture
+from apps.api.routers.actions import build_actions_router
 from apps.api.routers.assessments import build_assessments_router
 from apps.api.routers.profile import build_profile_router
 from src.phase3.rag_runtime.staging_no_dispatch import prepare_post_commit_no_dispatch
@@ -240,6 +241,7 @@ _HISTORY_ERRORS = (PreflightDenied, sqlite3.Error,
 app.include_router(build_profile_router(_signed_history, _HISTORY_ERRORS, _history_error))
 
 app.include_router(build_assessments_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_actions_router(_signed_history, _HISTORY_ERRORS, _history_error))
 
 
 def _assessment_chat_context(owner):

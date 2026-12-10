@@ -42,7 +42,7 @@ def build_assessments_router(signed_history, history_errors, history_error):
     @router.get("/active")
     async def active(request: Request):
         return await execute(request, b"/v1/assessments/active",
-                             lambda ctx: {"assessment": active_assessment(ctx["conn"])})
+                             lambda ctx: {"assessment": active_assessment(ctx["conn"], ctx["owner"])})
 
     @router.get("/draft")
     async def get_draft(request: Request):

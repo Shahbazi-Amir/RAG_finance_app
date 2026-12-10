@@ -12,3 +12,6 @@ export async function GET(request:NextRequest,ctx:{params:Promise<{path:string[]
 export async function POST(request:NextRequest,ctx:{params:Promise<{path:string[]}>}):Promise<Response>{
   return forwardHistoryProxy(request,(await ctx.params).path);
 }
+
+export const PUT=POST;
+export const PATCH=POST;

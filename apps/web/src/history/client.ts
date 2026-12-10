@@ -141,12 +141,13 @@ export function mergeUnique<T>(left:T[],right:T[],key:(value:T)=>string):T[]{
   const ids=new Set(left.map(key));
   return [...left,...right.filter(value=>{const id=key(value);if(ids.has(id))return false;ids.add(id);return true;})];
 }
-async function api(path:string, method:'GET'|'POST'='GET',payload?:unknown,signal?:AbortSignal,csrf?:string):Promise<unknown>{
+export async function api(path:string, method:'GET'|'POST'|'PUT'|'PATCH'='GET',payload?:unknown,signal?:AbortSignal,csrf?:string):Promise<unknown>{
   const timeout=AbortSignal.timeout(method==='GET'?8_000:240_000);
   let response:Response;
   try{
     response=await fetch('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
       signal:signal?AbortSignal.any([signal,timeout]):timeout,
+      ...(method==='PUT'?{keepalive:true}:{}),
       headers:payload===undefined?undefined:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
       body:payload===undefined?undefined:JSON.stringify(payload)});
   }catch(error){
@@ -390,10 +391,25 @@ export async function cancelMessage(original:StatusCorrelation,csrf:string):Prom
   const doc=await response.json();
   return text(doc.message_id);
 }
+export type CoachCard=Readonly<{kind:'navigate';target:'profile'|'assessment'|'actions';title:string}>;
+
+export function decodeCoachCards(value:unknown):CoachCard[]{
+  if(!Array.isArray(value)||value.length>4)return [];
+  return value.flatMap((item:unknown)=>{
+    if(!item||typeof item!=='object'||Array.isArray(item))return [];
+    const {kind,target,title}=item as Record<string,unknown>;
+    return kind==='navigate'&&(target==='profile'||target==='assessment'||target==='actions')&&
+      typeof title==='string'&&title.trim()&&[...title].length<=120&&
+      !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(title)?
+      [{kind,target,title:title.trim()}]:[];
+  });
+}
+
 export type StagingLiveResult=Readonly<{
   state:'PENDING'|'READY'|'UNKNOWN'|'REVIEW_REQUIRED'|'CANCELLED';
   outcome:'ANSWER'|'NO_ANSWER'|'CLARIFICATION'|'CONVERSATIONAL'|null;
   reply?:string;
+  cards?:readonly CoachCard[];
   answer_markdown?:string;
   error_code?:ChatErrorCode;
   failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR'|'NO_USABLE_RESPONSE';
@@ -417,17 +433,19 @@ function liveResult(value:unknown):StagingLiveResult{
   if(!Array.isArray(o.claims))return invalid();
   const {state,outcome,claims}=o;
   if(state==='READY'){
+    const cards=decodeCoachCards(o.cards);
+    const cardChannel=cards.length?{cards}:{};
     if(o.failure!==undefined)return invalid();
     if((outcome==='CONVERSATIONAL'||outcome==='CLARIFICATION')&&
        claims.length===0&&typeof o.reply==='string'&&
-       o.reply.trim().length>0&&o.reply.length<=800)return {state,outcome,claims:[],reply:o.reply};
+       o.reply.trim().length>0&&o.reply.length<=800)return {state,outcome,claims:[],reply:o.reply,...cardChannel};
     if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[],
       ...(o.error_code==='NOT_IN_SOURCES'?{error_code:o.error_code}:{})};
     if(outcome!=='ANSWER'||claims.length<1||claims.length>10)return invalid();
     const markdown=o.answer_markdown;
     if(markdown!==undefined&&(typeof markdown!=='string'||!markdown.trim()||
        [...markdown].length>23000))return invalid();
-    return {state,outcome,...(markdown===undefined?{}:{answer_markdown:markdown}),claims:claims.map(claim=>{
+    return {state,outcome,...cardChannel,...(markdown===undefined?{}:{answer_markdown:markdown}),claims:claims.map(claim=>{
       if(!claim||typeof claim!=='object'||Array.isArray(claim))return invalid();
       const bounded=(key:string,max:number)=>{
         const value=claim[key];

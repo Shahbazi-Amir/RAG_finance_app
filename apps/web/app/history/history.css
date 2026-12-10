@@ -390,3 +390,49 @@
 [data-error-code="NETWORK_OFFLINE"]{--chat-error-edge:#527d96;--chat-error-bg:#eaf4f9}
 [data-error-code="QUOTA_OR_SESSION_EXPIRED"]{--chat-error-edge:#4d76b0;--chat-error-bg:#eaf1ff}
 .history-feedback [data-testid="history-login-required"]{padding:.55rem .8rem;border-radius:8px}
+
+.coach-nav{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;padding:8px clamp(8px,2vw,20px);
+  flex:none;border-bottom:1px solid #dbeafe;background:#f8fafc}
+.coach-nav button,.coach-form button,.coach-add-action button,.coach-form-footer>button{
+  min-height:44px;padding:6px 12px;border:1px solid #bfdbfe;border-radius:8px;color:#164173;
+  background:#fff;font:inherit;cursor:pointer}
+.coach-nav button[aria-current="page"]{background:#dbeafe;color:#12355c;font-weight:650;border-color:#93c5fd}
+.coach-chat-panel{display:flex;flex-direction:column;flex:1;min-height:0}
+.coach-chat-panel[hidden],.coach-panel[hidden]{display:none}
+.coach-panel{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;
+  width:min(100%,56rem);margin-inline:auto;padding:16px clamp(12px,3vw,26px) max(24px,env(safe-area-inset-bottom))}
+.coach-panel h2{margin-block:0 12px;font-size:1.35rem}
+.coach-panel p[role="alert"]{color:#991b1b}
+.coach-form fieldset,.coach-add-action,.coach-result,.coach-metrics>div,.coach-actions li{
+  margin:0;padding:12px;border:1px solid #dbeafe;border-radius:10px;background:#fff;min-width:0}
+.coach-form fieldset+fieldset,.coach-form-footer,.coach-add-action,.coach-metrics{margin-block-start:12px}
+.coach-form legend{padding-inline:6px;font-weight:600}
+.coach-form label,.coach-add-action label{display:grid;gap:4px;min-width:0}
+.coach-form :is(input:not([type="radio"]),select),.coach-add-action input{
+  min-height:44px;border:1px solid #94a3b8;border-radius:8px;padding:4px 8px;font:inherit;color:#0f172a;background:white}
+.coach-form button:disabled,.coach-panel button:disabled{opacity:.55;cursor:default}
+.coach-form fieldset>button{margin-block-start:12px}
+.coach-form fieldset>button+span{margin-inline-start:8px}
+.coach-fields,.coach-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.coach-fields{margin-block-start:10px}
+.coach-form .coach-choice{display:flex;align-items:center;gap:8px;min-height:42px}
+.coach-form-footer,.coach-result,.coach-add-action{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.coach-add-action label{flex:1;flex-basis:14rem}
+.coach-add-action{align-items:flex-end}
+.coach-metrics dd{margin:4px 0 0;font-weight:650}
+.coach-status{display:inline-block;padding:2px 8px;border-radius:8px;background:#e2e8f0;color:#1e293b}
+.coach-status[data-status="سبز"]{background:#dcfce7;color:#166534}
+.coach-status[data-status="زرد"]{background:#fef3c7;color:#854d0e}
+.coach-status[data-status="قرمز"]{background:#fee2e2;color:#991b1b}
+.coach-actions{display:grid;gap:8px;padding:0;list-style:none}
+.coach-actions label{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-height:38px;cursor:pointer}
+.coach-actions input{inline-size:1.15rem;block-size:1.15rem;accent-color:#2563eb}
+.coach-actions input:checked+span{text-decoration:line-through;color:#475569}
+.coach-actions small{color:#475569;margin-inline-start:auto}
+.coach-message-cards{display:flex;gap:8px;flex-wrap:wrap;margin-block:8px}
+.coach-message-cards button{min-height:44px}
+@media(max-width:520px){
+  .coach-nav button{padding-inline:3px;font-size:.81rem}
+  .coach-fields,.coach-metrics{grid-template-columns:minmax(0,1fr)}
+}
+.answer-markdown-chart>summary{cursor:pointer;font-weight:650;min-height:34px}

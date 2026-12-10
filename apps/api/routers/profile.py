@@ -46,7 +46,10 @@ def build_profile_router(signed_history, history_errors, history_error):
                                 headers={"Cache-Control": "no-store"})
         except history_errors as exc:
             return history_error(exc)
-        return JSONResponse({"snapshot": jsonable_encoder(snapshot)},
+        amounts = ({
+            field: str(amount) for field, amount in snapshot.items() if field.endswith("_toman")
+        } if snapshot else None)
+        return JSONResponse({"snapshot": jsonable_encoder(snapshot), **({"amounts": amounts} if amounts else {})},
                             status_code=201 if request.method == "POST" else 200,
                             headers={"Cache-Control": "no-store"})
 
