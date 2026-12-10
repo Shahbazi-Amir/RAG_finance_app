@@ -13,7 +13,7 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     LiveAnswerStore,
     rewrite_follow_up,
 )
-from src.phase4.orchestrator import Orchestrator
+from src.phase4.orchestrator import Orchestrator, router
 
 
 TURNS = ({"question": "صندوق اضطراری چیست؟", "answer": "ذخیرهٔ هزینه‌های ضروری است."},)
@@ -61,7 +61,7 @@ def test_routing_matrix(question, turns, action, intent, preflight):
         transport.assert_called_once()
         payload, timeout = transport.call_args.args
         assert (payload["model"], payload["temperature"], payload["max_tokens"], timeout) == (
-            "offline-model", 0, 240, 6)
+            "offline-model", 0, 240, 9)
         assert json.loads(payload["messages"][1]["content"]) == {
             "question": question, "turns": list(turns)}
     if action == "CALL_RAG":
@@ -124,14 +124,15 @@ def dispatch_request():
     ("DIRECT_REPLY", "GREETING_SMALLTALK", "CONVERSATIONAL"),
     ("CLARIFY", "INCOMPLETE_OR_AMBIGUOUS", "CLARIFICATION"),
 ])
-def test_fast_path_is_durable_without_worker_or_cache(tmp_path, dispatch_request, action, intent, outcome):
+def test_fast_path_after_cache_miss_is_durable_without_worker_or_cache_write(tmp_path, dispatch_request, action, intent, outcome):
     permit, binding = dispatch_request
     reply = "لطفاً پرسش مالی خود را بگویید."
     transport = Mock(return_value=json.dumps({"action": action, "intent": intent, "reply_text": reply}))
     dispatch = ArvanLiveDispatch(Path("unused.sock"), Mock(), LiveAnswerStore(tmp_path),
                                  orchestrator=make_router(transport))
     dispatch._exchange = Mock()
-    dispatch.cache = Mock()
+    dispatch.cache = Mock(version="test-cache")
+    dispatch.cache.lookup.return_value = (None, "cache_miss", "TEST")
     completed = Event()
     try:
         slot = ("owner", "conversation")
@@ -142,18 +143,20 @@ def test_fast_path_is_durable_without_worker_or_cache(tmp_path, dispatch_request
         assert dispatch.store.read("owner", "conversation", ("message",))["message"] == (
             "attempt", {"state": "READY", "outcome": outcome, "claims": [], "reply": reply})
         dispatch._exchange.assert_not_called()
-        dispatch.cache.lookup.assert_not_called()
+        dispatch.cache.lookup.assert_called_once()
         dispatch.cache.save.assert_not_called()
     finally:
         dispatch.close()
 
 
 @pytest.mark.parametrize("turns,intent", [((), "FINANCIAL_KB"), (TURNS, "FOLLOW_UP_RAG")])
-def test_rag_uses_rewritten_query_and_contextual_cache_policy(dispatch_request, turns, intent):
+def test_rag_checks_cache_once_and_uses_correct_query(dispatch_request, turns, intent, caplog):
     permit, binding = dispatch_request
-    query = "صندوق اضطراری چه کاربردی دارد؟"
+    question = "مثال بزن" if turns else "  صندوق اضطراری \n چیست؟  "
+    rewritten = "صندوق اضطراری چه کاربردی دارد؟"
+    query = rewritten if turns else "صندوق اضطراری چیست؟"
     transport = Mock(return_value=json.dumps({
-        "action": "CALL_RAG", "intent": intent, "standalone_query": query,
+        "action": "CALL_RAG", "intent": intent, "standalone_query": rewritten,
     }))
     dispatch = ArvanLiveDispatch(Path("unused.sock"), Mock(), orchestrator=make_router(transport))
     dispatch.cache = Mock()
@@ -164,10 +167,65 @@ def test_rag_uses_rewritten_query_and_contextual_cache_policy(dispatch_request, 
     try:
         slot = ("owner", "conversation")
         assert dispatch.reserve_slot(slot)
-        dispatch.enqueue(permit, binding, "مثال بزن", "message", turns, slot=slot)
+        dispatch.enqueue(permit, binding, question, "message", turns, slot=slot)
         assert completed.wait(2)
         dispatch._retrieve.assert_called_once_with("key", binding, "message", query, turns, not turns)
+        dispatch.cache.lookup.assert_called_once()
+        assert sum(record.getMessage().startswith("ARVAN_CACHE ") for record in caplog.records) == 1
         assert dispatch.cache.lookup.call_args.args == (query,)
         assert dispatch.cache.lookup.call_args.kwargs["contextual"] is bool(turns)
+    finally:
+        dispatch.close()
+
+
+@pytest.mark.parametrize("elapsed,fallback", [(9, False), (9.001, True)])
+def test_router_timeout_boundary(monkeypatch, elapsed, fallback):
+    monkeypatch.setattr(router, "monotonic", Mock(side_effect=[0, elapsed, elapsed]))
+    transport = Mock(return_value=json.dumps({
+        "action": "CALL_RAG", "intent": "FINANCIAL_KB",
+        "standalone_query": "تعریف و کاربرد سواد مالی چیست؟",
+    }))
+    decision = make_router(transport).route("  سواد مالی\n چیست؟  ")
+    assert transport.call_args.args[1] == 9
+    assert decision.fallback_used is fallback
+    assert decision.standalone_query == "سواد مالی چیست؟"
+
+
+def test_public_cache_hit_finishes_before_router_and_worker(tmp_path, dispatch_request):
+    permit, binding = dispatch_request
+    transport = Mock()
+    orchestrator = make_router(transport)
+    orchestrator.route = Mock(wraps=orchestrator.route)
+    dispatch = ArvanLiveDispatch(Path("unused.sock"), Mock(), LiveAnswerStore(tmp_path),
+                                 orchestrator=orchestrator)
+    dispatch._exchange = Mock()
+    dispatch.cache = Mock(version="test-cache")
+    claim = {"text": "سواد مالی یعنی توانایی تصمیم‌گیری مالی آگاهانه.",
+             "quote": "تصمیم‌گیری مالی آگاهانه", "chunk_id": "chunk"}
+    payload = {"issues": [], "outcome": "ANSWER", "claims": [{
+        "text": claim["text"], "citation": {"quote": claim["quote"], "chunk_id": claim["chunk_id"]},
+    }]}
+
+    def lookup(query, *, contextual, validate):
+        assert query == "سواد مالی چیست؟"
+        assert not contextual
+        assert validate(payload)
+        return payload, "cache_hit", "TEST"
+
+    dispatch.cache.lookup.side_effect = lookup
+    completed = Event()
+    try:
+        slot = ("owner", "conversation")
+        assert dispatch.reserve_slot(slot)
+        dispatch.enqueue(permit, binding, "  سواد مالی\n چیست؟ ", "message", slot=slot,
+                         on_complete=lambda *_: completed.set())
+        assert completed.wait(2)
+        assert dispatch.store.read("owner", "conversation", ("message",))["message"] == (
+            "attempt", {"state": "READY", "outcome": "ANSWER", "claims": [claim]})
+        dispatch.cache.lookup.assert_called_once()
+        dispatch.cache.save.assert_not_called()
+        orchestrator.route.assert_not_called()
+        transport.assert_not_called()
+        dispatch._exchange.assert_not_called()
     finally:
         dispatch.close()

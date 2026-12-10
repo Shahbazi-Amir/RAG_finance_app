@@ -10,7 +10,7 @@ from urllib import request
 from .prompts import SYSTEM_PROMPT
 from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, OrchestratorDecision
 
-TIMEOUT_SECONDS = 6
+TIMEOUT_SECONDS = 9
 MAX_RESPONSE_BYTES = 16384
 logger = logging.getLogger(__name__)
 
@@ -118,6 +118,10 @@ class Orchestrator:
                 decision = _parse(content, turns)
             except Exception:
                 decision = self._fallback(question, turns, trace_id)
+        if decision.action == "CALL_RAG" and decision.intent == "FINANCIAL_KB" and not turns:
+            original_query = " ".join(question.split())
+            if 4 <= len(original_query) <= 500:
+                decision = replace(decision, standalone_query=original_query)
         decision = replace(decision, latency_ms=int((monotonic() - started) * 1000))
         logger.info("PHASE4_ORCHESTRATOR_DECISION %s", json.dumps({
             "trace_id": trace_id, "action": decision.action, "intent": decision.intent,

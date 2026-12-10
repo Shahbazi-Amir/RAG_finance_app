@@ -667,12 +667,19 @@ class ArvanLiveDispatch:
 
     def _orchestrate(self, key, binding, message_id, question, turns):
         try:
+            cache_checked = bool(self.cache) and not turns
+            if cache_checked:
+                query = " ".join(question.split())
+                if self._complete_from_cache(key, binding, message_id, query, turns,
+                                             self._shared_query(query, turns)):
+                    return
             decision = self.orchestrator.route(question, turns, trace_id=binding.attempt_trace_id)
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
             if decision.action == "CALL_RAG":
-                self._schedule_retrieval(key, binding, message_id, decision.standalone_query, turns)
+                self._schedule_retrieval(key, binding, message_id, decision.standalone_query, turns,
+                                         cache_checked=cache_checked)
                 return
             outcome = "CONVERSATIONAL" if decision.action == "DIRECT_REPLY" else "CLARIFICATION"
             result = {"state": "READY", "outcome": outcome, "claims": [], "reply": decision.reply_text}
@@ -707,39 +714,47 @@ class ArvanLiveDispatch:
         # an unresolved reference carried from outside the conversation.
         return not turns and not is_follow_up(query)
 
-    def _schedule_retrieval(self, key, binding, message_id, question, turns):
+    def _complete_from_cache(self, key, binding, message_id, question, turns, share):
+        result = None
+
+        def validate_cached(payload):
+            nonlocal result
+            result, _ = self._project(binding, payload)
+            return result["state"] == "READY" and result["outcome"] == "ANSWER"
+
+        try:
+            cached, event, reason = self.cache.lookup(
+                question, contextual=not share, validate=validate_cached)
+        except sqlite3.Error:
+            cached, event, reason = None, "cache_fallback", "CACHE_STORE_UNAVAILABLE"
+        logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
+            "event": event, "reason": reason, "version": self.cache.version,
+            "intent": "STANDALONE" if share else "FOLLOW_UP", "memory_turns": len(turns),
+            "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
+        }))
+        if cached is None:
+            return False
+        if self._is_cancelled(key):
+            self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+            return True
+        try:
+            self._save_ready(key, binding, message_id, result, {
+                **cached, "cache_hit": True, "contextualized": False})
+        except (sqlite3.Error, TimeoutError) as exc:
+            self._finish(key, self._result("UNKNOWN"),
+                         reason="LIVE_TIMEOUT" if isinstance(exc, TimeoutError) else "LIVE_SAVE_ERROR")
+        else:
+            self._finish(key, result)
+        return True
+
+    def _schedule_retrieval(self, key, binding, message_id, question, turns, *, cache_checked=False):
         if self._is_cancelled(key):
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
         share = self._shared_query(question, turns)
-        if self.cache:
-            result = None
-
-            def validate_cached(payload):
-                nonlocal result
-                result, _ = self._project(binding, payload)
-                return result["state"] == "READY" and result["outcome"] == "ANSWER"
-
-            try:
-                cached, event, reason = self.cache.lookup(
-                    question, contextual=not share, validate=validate_cached)
-            except sqlite3.Error:
-                cached, event, reason = None, "cache_fallback", "CACHE_STORE_UNAVAILABLE"
-            logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
-                "event": event, "reason": reason, "version": self.cache.version,
-                "intent": "STANDALONE" if share else "FOLLOW_UP", "memory_turns": len(turns),
-                "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
-            }))
-            if cached is not None:
-                try:
-                    self._save_ready(key, binding, message_id, result, {
-                        **cached, "cache_hit": True, "contextualized": False})
-                except (sqlite3.Error, TimeoutError) as exc:
-                    self._finish(key, self._result("UNKNOWN"),
-                                 reason="LIVE_TIMEOUT" if isinstance(exc, TimeoutError) else "LIVE_SAVE_ERROR")
-                else:
-                    self._finish(key, result)
-                return
+        if self.cache and not cache_checked and self._complete_from_cache(
+                key, binding, message_id, question, turns, share):
+            return
         if (self.orchestrator is None and self.scope_router is not None and share and self.store is not None
                 and len(question) <= 400 and not _has_financial_cue(question)):
             self._submit(self.routing, self._route_and_retrieve, key, binding, message_id, question, turns, share)
