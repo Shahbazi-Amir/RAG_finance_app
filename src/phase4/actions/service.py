@@ -3,17 +3,13 @@
 from unicodedata import category as unicode_category
 from uuid import uuid4
 
+from src.phase4.domain.ladder import assess_ladder, stage_actions
 from src.phase4.profile.service import latest_snapshot
 
 
 _COLUMNS = "id, title, category, priority, source, is_completed, created_at, updated_at, completed_at"
 _CATEGORIES = ("budget", "debt", "savings", "emergency", "planning")
 _PRIORITIES = ("high", "medium", "low")
-_BASE_TASKS = (
-    ("track-spending", "هزینه‌های هفته را ثبت و مرور کنید", "budget", "medium"),
-    ("set-goal", "یک هدف مالی قابل اندازه‌گیری برای ماه آینده تعیین کنید", "planning", "medium"),
-    ("check-reserve", "هزینهٔ ضروری یک ماه را برای هدف صندوق اضطراری مشخص کنید", "emergency", "medium"),
-)
 _GAP_TASKS = (
     ("installment_reduction_toman", "review-debt", "فهرست اقساط و زمان پرداخت آن‌ها را مرور کنید", "debt"),
     ("monthly_savings_shortfall_toman", "plan-savings", "یک هزینهٔ قابل کاهش برای افزایش پس‌انداز پیدا کنید", "savings"),
@@ -57,7 +53,10 @@ def _suggest(conn, owner):
         tasks.append(("review-assessment", "دو پاسخ ضعیف‌تر آزمون را مرور و یک تغییر کوچک انتخاب کنید",
                       "planning", "high", "assessment"))
     source = "assessment" if attempt else "profile" if snapshot else "suggestion"
-    tasks.extend((*task, source) for task in _BASE_TASKS)
+    position = assess_ladder(snapshot, attempt["computed_result_json"] if attempt else None)
+    stage_tasks = [(task["id"], task["title"], task["category"], "medium", source)
+                   for task in stage_actions(position)]
+    tasks = stage_tasks[:1] + tasks[:2] + stage_tasks[1:]
     for key, title, category, priority, origin in tasks[:5]:
         _insert(conn, owner, title, category, priority, origin, key)
     return list_actions(conn, owner)

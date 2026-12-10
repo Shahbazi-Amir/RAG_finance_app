@@ -1,0 +1,715 @@
+{
+  "taxonomy_version": "taxonomy_v1",
+  "competency_model_version": "competency_prerequisite_v1",
+  "topics": {
+    "credit_debt_banking": {
+      "evidence_terms": [
+        "اعتبار و بدهی",
+        "قرض",
+        "بدهی",
+        "قواعد قرض",
+        "قرض گرفتن",
+        "کارت اعتباری",
+        "اعتبارسنجی",
+        "بانک و اعتبار",
+        "بانک و سپرده‌گذاری",
+        "مدیریت بحران بدهی",
+        "مزایا و معایب بدهی"
+      ],
+      "label_fa": "اعتبار، قرض، بدهی و بانک"
+    },
+    "financial_decision_making": {
+      "evidence_terms": [
+        "تصمیم‌گیری مالی",
+        "هزینه فرصت",
+        "انتخاب و هزینه‌فرصت",
+        "هدف‌گذاری هوشمندانه",
+        "تعادل میان حال و آینده",
+        "مراقبت مالی",
+        "همکاری مالی"
+      ],
+      "label_fa": "تصمیم‌گیری مالی"
+    },
+    "financial_literacy_foundations": {
+      "evidence_terms": [
+        "مفهوم سواد مالی",
+        "اهمیت سواد مالی",
+        "استانداردهای سواد مالی",
+        "پلکان توانمندی مالی",
+        "سواد مالی در جهان",
+        "آموزش سواد مالی"
+      ],
+      "label_fa": "مبانی و توانمندی سواد مالی"
+    },
+    "investment": {
+      "evidence_terms": [
+        "سرمایه‌گذاری",
+        "چرا سرمایه‌گذاری",
+        "چگونگی سرمایه‌گذاری",
+        "انواع سرمایه‌گذاری",
+        "روش‌های سرمایه‌گذاری",
+        "گزینه‌های سرمایه‌گذاری",
+        "سرمایه‌گذاری مستقیم",
+        "بازار سرمایه و بورس",
+        "صندوق‌های سرمایه‌گذاری",
+        "انواع صندوق‌های سرمایه‌گذاری",
+        "ریسک و بازده سرمایه‌گذاری"
+      ],
+      "label_fa": "سرمایه‌گذاری"
+    },
+    "risk_insurance": {
+      "evidence_terms": [
+        "ریسک و بیمه",
+        "مدیریت ریسک",
+        "بیمه",
+        "انواع بیمه"
+      ],
+      "label_fa": "ریسک و بیمه"
+    },
+    "spending_saving_money_management": {
+      "evidence_terms": [
+        "خرج و پس‌انداز",
+        "پس‌انداز",
+        "بودجه‌بندی",
+        "مدیریت هزینه",
+        "ثبت هزینه‌ها",
+        "کاهش هزینه‌ها",
+        "نیاز و خواسته",
+        "خرید",
+        "الگوهای خرید",
+        "خرید هوشمندانه",
+        "صندوق اضطراری",
+        "پول توجیبی",
+        "هدف پس‌اندازی"
+      ],
+      "label_fa": "خرج، پس‌انداز و مدیریت پول"
+    },
+    "work_income": {
+      "evidence_terms": [
+        "کاریابی و درآمد",
+        "یافتن شغل",
+        "انتخاب شغل",
+        "شغل خوب",
+        "رضایت شغلی",
+        "توسعه شغلی",
+        "سبک‌های شغلی",
+        "رویکردهای شغلی",
+        "کسب درآمد",
+        "کارآفرینی",
+        "درآمد غیرفعال",
+        "کار داوطلبانه"
+      ],
+      "label_fa": "کار، شغل و درآمد"
+    }
+  },
+  "curriculum_nodes": {
+    "children_business": {
+      "authority_basis": "PRIMARY_BOOK_ROOT_NODE",
+      "global_alias_allowed": false,
+      "label_fa": "کسب‌وکار کودکان",
+      "node_type": "CURRICULUM_NODE",
+      "parent_id": "work_income",
+      "top_level_topic_id": "work_income"
+    },
+    "children_business_pricing": {
+      "authority_basis": "PRIMARY_BOOK_EXPLICIT_PARENT",
+      "global_alias_allowed": false,
+      "global_term": "قیمت",
+      "label_fa": "قیمت و قیمت‌گذاری در کسب‌وکار",
+      "node_type": "LOCAL_SUBTOPIC",
+      "parent_id": "children_business",
+      "top_level_topic_id": "work_income"
+    },
+    "children_business_profit": {
+      "authority_basis": "PRIMARY_BOOK_EXPLICIT_PARENT",
+      "global_alias_allowed": false,
+      "global_term": "سود",
+      "label_fa": "سود در کسب‌وکار",
+      "node_type": "LOCAL_SUBTOPIC",
+      "parent_id": "children_business",
+      "top_level_topic_id": "work_income"
+    },
+    "entrepreneurship_production_resources": {
+      "authority_basis": "PRIMARY_BOOK_EXPLICIT_PARENT",
+      "global_alias_allowed": false,
+      "label_fa": "منابع تولید",
+      "node_type": "SUBTOPIC",
+      "parent_id": "children_business",
+      "top_level_topic_id": "work_income"
+    },
+    "giving_and_gifting": {
+      "authority_basis": "PRIMARY_BOOK_ROOT_NODE",
+      "global_alias_allowed": false,
+      "label_fa": "بخشش و هدیه",
+      "node_type": "CURRICULUM_NODE",
+      "parent_id": "spending_saving_money_management",
+      "top_level_topic_id": "spending_saving_money_management"
+    },
+    "goods_and_services_basics": {
+      "authority_basis": "PRIMARY_BOOK_EXPLICIT_PARENT",
+      "global_alias_allowed": false,
+      "label_fa": "تفاوت کالا و خدمت",
+      "node_type": "SUBTOPIC",
+      "parent_id": "children_business",
+      "top_level_topic_id": "work_income"
+    },
+    "product_presentation_and_promotion": {
+      "authority_basis": "PRIMARY_BOOK_EXPLICIT_PARENT",
+      "global_alias_allowed": false,
+      "label_fa": "معرفی محصول و تبلیغ",
+      "node_type": "SUBTOPIC",
+      "parent_id": "children_business",
+      "top_level_topic_id": "work_income"
+    }
+  },
+  "competencies": {
+    "CDB-C01": {
+      "topic_id": "credit_debt_banking",
+      "stage": "understand",
+      "statement_fa": "مفاهیم قرض، بدهی، اعتبار و خدمات بانکی را از یکدیگر تشخیص دهد.",
+      "evidence": [
+        "قواعد قرض",
+        "کارت اعتباری",
+        "اعتبارسنجی",
+        "بانک و اعتبار"
+      ]
+    },
+    "CDB-C02": {
+      "topic_id": "credit_debt_banking",
+      "stage": "self_assess",
+      "statement_fa": "وضعیت بدهی‌های خود را ثبت، طبقه‌بندی و ارزیابی کند.",
+      "evidence": [
+        "نقشه بدهکاری من",
+        "قرض در نگاه من"
+      ]
+    },
+    "CDB-C03": {
+      "topic_id": "credit_debt_banking",
+      "stage": "plan",
+      "statement_fa": "برای اصلاح یا مدیریت وضعیت بدهی راهکارهای مناسب تدوین کند.",
+      "evidence": [
+        "نوع بدهی",
+        "دلیل بدهی",
+        "راه‌حل بهتر"
+      ]
+    },
+    "FDM-C01": {
+      "topic_id": "financial_decision_making",
+      "stage": "understand",
+      "statement_fa": "عوامل مالی و غیرمالی اثرگذار بر تصمیم‌های مالی را تشخیص دهد.",
+      "evidence": [
+        "مؤلفه‌های مالی در تصمیم‌گیری",
+        "مؤلفه‌های غیرمالی در تصمیم‌گیری"
+      ]
+    },
+    "FDM-C02": {
+      "topic_id": "financial_decision_making",
+      "stage": "self_assess",
+      "statement_fa": "دارایی‌ها، تمایلات، نیازها، خواسته‌ها و الگوهای تصمیم‌گیری خود را ارزیابی کند.",
+      "evidence": [
+        "فهرست دارایی‌ها",
+        "ذهن ثروتمند یا فقیر",
+        "سبک پاسخگویی به تمایلات"
+      ]
+    },
+    "FDM-C03": {
+      "topic_id": "financial_decision_making",
+      "stage": "analyze",
+      "statement_fa": "پیامدهای انتخاب مالی و هزینه فرصت گزینه‌ها را تحلیل کند.",
+      "evidence": [
+        "هزینه فرصت",
+        "انتخاب و هزینه‌فرصت"
+      ]
+    },
+    "FDM-C04": {
+      "topic_id": "financial_decision_making",
+      "stage": "plan",
+      "statement_fa": "اهداف مالی و تصویر آینده مطلوب خود را به تصمیم‌ها و برنامه‌های عملی متصل کند.",
+      "evidence": [
+        "هدف‌گذاری هوشمندانه",
+        "تصویرسازی خواسته‌ها"
+      ]
+    },
+    "FLF-C01": {
+      "topic_id": "financial_literacy_foundations",
+      "stage": "understand",
+      "statement_fa": "مفاهیم پایه سواد مالی و تفاوت میان ارزش عددی و ارزش واقعی پول را درک کند.",
+      "evidence": [
+        "پلکان توانمندی مالی",
+        "بخش عددی و بخش واقعی",
+        "تورم",
+        "قیمت و عرضه و تقاضا"
+      ]
+    },
+    "FLF-C02": {
+      "topic_id": "financial_literacy_foundations",
+      "stage": "self_assess",
+      "statement_fa": "وضعیت فعلی توانمندی مالی خود را ارزیابی و توصیف کند.",
+      "evidence": [
+        "خودارزیابی موقعیت در پلکان توانمندی مالی",
+        "خودآزمایی مالی"
+      ]
+    },
+    "FLF-C03": {
+      "topic_id": "financial_literacy_foundations",
+      "stage": "plan",
+      "statement_fa": "تصویری از وضعیت مالی مطلوب آینده و مسیر حرکت به سمت آن تعریف کند.",
+      "evidence": [
+        "نامه‌ای به خودتان",
+        "نمای کلی وضعیت مالی مطلوب آینده"
+      ]
+    },
+    "INV-C01": {
+      "topic_id": "investment",
+      "stage": "understand",
+      "statement_fa": "مفهوم سرمایه‌گذاری و ویژگی‌های اصلی گزینه‌های سرمایه‌گذاری را درک کند.",
+      "evidence": [
+        "چرا سرمایه‌گذاری",
+        "گزینه‌های سرمایه‌گذاری",
+        "صندوق‌های سرمایه‌گذاری"
+      ]
+    },
+    "INV-C02": {
+      "topic_id": "investment",
+      "stage": "self_assess",
+      "statement_fa": "هدف‌ها و تجربه‌های سرمایه‌گذاری خود را ارزیابی کند.",
+      "evidence": [
+        "اولین سرمایه‌گذاری من",
+        "گزینه‌های سرمایه‌گذاری من"
+      ]
+    },
+    "INV-C03": {
+      "topic_id": "investment",
+      "stage": "analyze",
+      "statement_fa": "گزینه‌های سرمایه‌گذاری را از نظر ریسک، بازده، نقدشوندگی و سرمایه موردنیاز به‌صورت آموزشی مقایسه کند.",
+      "evidence": [
+        "چهارگام سرمایه‌گذاری"
+      ]
+    },
+    "INV-C04": {
+      "topic_id": "investment",
+      "stage": "plan",
+      "statement_fa": "بر اساس اهداف مالی خود یک برنامه یادگیری و بررسی سرمایه‌گذاری تدوین کند، بدون تبدیل سیستم به موتور توصیه خرید یا فروش.",
+      "evidence": [
+        "هدف سرمایه‌گذاری",
+        "گزینه‌های پیش‌رو",
+        "اقدام آینده"
+      ]
+    },
+    "RIN-C01": {
+      "topic_id": "risk_insurance",
+      "stage": "understand",
+      "statement_fa": "انواع مواجهه با ریسک و نقش بیمه در مدیریت ریسک را درک کند.",
+      "evidence": [
+        "مدیریت ریسک",
+        "انواع بیمه"
+      ]
+    },
+    "RIN-C02": {
+      "topic_id": "risk_insurance",
+      "stage": "self_assess",
+      "statement_fa": "نگرش و تحمل خود در برابر ریسک و زیان مالی را ارزیابی کند.",
+      "evidence": [
+        "مواجهه من با ریسک",
+        "حد ضرر من"
+      ]
+    },
+    "RIN-C03": {
+      "topic_id": "risk_insurance",
+      "stage": "plan",
+      "statement_fa": "برای ریسک‌های مالی مهم زندگی روش‌های مدیریت و پوشش مناسب را بررسی کند.",
+      "evidence": [
+        "روش‌های چهارگانه مواجهه با ریسک",
+        "بیمه من"
+      ]
+    },
+    "SSM-C01": {
+      "topic_id": "spending_saving_money_management",
+      "stage": "self_assess",
+      "statement_fa": "الگوی هزینه و مصرف خود را شناسایی و نقاط قابل اصلاح را پیدا کند.",
+      "evidence": [
+        "آگاهی از هزینه‌ها",
+        "الگوهای خرید",
+        "ثبت هزینه‌ها"
+      ]
+    },
+    "SSM-C02": {
+      "topic_id": "spending_saving_money_management",
+      "stage": "plan",
+      "statement_fa": "بودجه‌ای متناسب با درآمد، هزینه‌ها و اهداف مالی تنظیم کند.",
+      "evidence": [
+        "کاربرگ ایده‌آل‌های مالی",
+        "بودجه‌بندی"
+      ]
+    },
+    "SSM-C03": {
+      "topic_id": "spending_saving_money_management",
+      "stage": "plan",
+      "statement_fa": "برای پس‌انداز، صندوق اضطراری و سایر کارکردهای پول تخصیص مناسب طراحی کند.",
+      "evidence": [
+        "صندوق‌های سه‌گانه",
+        "هدف پس‌اندازی",
+        "صندوق اضطراری"
+      ]
+    },
+    "SSM-C04": {
+      "topic_id": "spending_saving_money_management",
+      "stage": "act",
+      "statement_fa": "رفتارهای عملی مدیریت هزینه، خرید و پس‌انداز را اجرا و بازبینی کند.",
+      "evidence": [
+        "تمرین خرید هوشمندانه",
+        "تمرین بودجه‌بندی",
+        "تمرین پس‌انداز"
+      ]
+    },
+    "WIN-C01": {
+      "topic_id": "work_income",
+      "stage": "self_assess",
+      "statement_fa": "دانش، مهارت، علاقه و وضعیت شغلی خود را ارزیابی کند.",
+      "evidence": [
+        "فهرست مشاغل مناسب من",
+        "سبک و رویکرد کاری من"
+      ]
+    },
+    "WIN-C02": {
+      "topic_id": "work_income",
+      "stage": "plan",
+      "statement_fa": "مسیر توسعه شغلی و افزایش درآمد پایدار خود را طراحی کند.",
+      "evidence": [
+        "توسعه شغلی من",
+        "می‌خواهم درآمدم زیاد شود"
+      ]
+    },
+    "WIN-C03": {
+      "topic_id": "work_income",
+      "stage": "act",
+      "statement_fa": "فرصت‌های مناسب کار، فعالیت درآمدزا یا کسب‌وکار را طراحی و ارزیابی کند.",
+      "evidence": [
+        "فعالیت درآمدزا برای کودکان",
+        "طراحی کسب‌وکار",
+        "منابع تولید",
+        "هزینه",
+        "قیمت",
+        "سود"
+      ]
+    }
+  },
+  "hard_prerequisites": [],
+  "recommended_progression": [
+    {
+      "evidence_basis": "book_activity_progression",
+      "from": "CDB-C01",
+      "reason": "Understanding debt and credit concepts supports classification of personal debt.",
+      "to": "CDB-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "debt_map_activity",
+      "from": "CDB-C02",
+      "reason": "A debt inventory and classification supports planning corrective actions.",
+      "to": "CDB-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "decision_making_activity_progression",
+      "from": "FDM-C01",
+      "reason": "Understanding financial and nonfinancial decision factors supports self-assessment.",
+      "to": "FDM-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "decision_making_activity_progression",
+      "from": "FDM-C02",
+      "reason": "Awareness of personal assets, needs, wants, and decision patterns supports consequence analysis.",
+      "to": "FDM-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "competency_stage_progression",
+      "from": "FDM-C03",
+      "reason": "Analysis of alternatives and opportunity cost supports goal-linked financial planning.",
+      "to": "FDM-C04",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "competency_stage_progression",
+      "from": "FLF-C01",
+      "reason": "Understanding basic financial-literacy concepts supports meaningful self-assessment.",
+      "to": "FLF-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "activity_and_competency_progression",
+      "from": "FLF-C02",
+      "reason": "Assessment of current capability supports defining a desired future financial state.",
+      "to": "FLF-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "investment_activity_progression",
+      "from": "INV-C01",
+      "reason": "Conceptual investment literacy supports more meaningful assessment of investment goals and prior experience.",
+      "to": "INV-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "four_step_investment_activity",
+      "from": "INV-C02",
+      "reason": "Clarified goals support educational comparison of investment-option characteristics.",
+      "to": "INV-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "four_step_investment_activity",
+      "from": "INV-C03",
+      "reason": "Educational comparison of risk, return, liquidity, and capital requirements supports planning.",
+      "to": "INV-C04",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "risk_self_assessment_activity",
+      "from": "RIN-C01",
+      "reason": "Understanding risk-management approaches supports self-assessment of personal risk response.",
+      "to": "RIN-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "competency_progression",
+      "from": "RIN-C02",
+      "reason": "Risk self-assessment supports evaluation of appropriate risk-management approaches.",
+      "to": "RIN-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "book_activity_progression",
+      "from": "SSM-C01",
+      "reason": "Awareness of current spending patterns supports realistic budgeting.",
+      "to": "SSM-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "competency_progression",
+      "from": "SSM-C02",
+      "reason": "Budget planning supports intentional allocation to savings and emergency purposes.",
+      "to": "SSM-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "competency_stage_progression",
+      "from": "SSM-C03",
+      "reason": "A defined allocation plan supports implementation and review of money-management behavior.",
+      "to": "SSM-C04",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "career_worksheet_progression",
+      "from": "WIN-C01",
+      "reason": "Assessment of skills, interests, and work status supports career-development planning.",
+      "to": "WIN-C02",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    },
+    {
+      "evidence_basis": "competency_stage_progression",
+      "from": "WIN-C02",
+      "reason": "Career and income planning can support practical design of income-generating opportunities.",
+      "to": "WIN-C03",
+      "type": "RECOMMENDED_LEARNING_PROGRESSION"
+    }
+  ],
+  "sources": {
+    "adult": {
+      "title": "نوشتار آموزشی دورهٔ آموزش سواد مالی بزرگسالان",
+      "filename": "درسنامه آموزش سواد مالی ویژه بزرگسالان-نهایی.docx",
+      "direct_author": "کمیل رودی",
+      "editorial_supervision": null
+    },
+    "everyone": {
+      "title": "سواد مالی برای همه",
+      "filename": "سواد مالی برای همه.docx",
+      "direct_author": "کمیل رودی",
+      "editorial_supervision": null
+    },
+    "trainer": {
+      "title": "نوشتار آموزشی دوره آموزشی تربیت مربی سواد مالی برای کودکان",
+      "filename": "نوشتار آموزشی تربیت مربی سواد مالی.docx",
+      "direct_author": null,
+      "editorial_supervision": null
+    },
+    "money_me": {
+      "title": "Money and Me",
+      "filename": "Money and ME By Komeil Roudi 040214.docx",
+      "direct_author": "کمیل رودی",
+      "editorial_supervision": null
+    }
+  },
+  "evidence": {
+    "ladder": {
+      "source": "adult",
+      "locator": "درس ۲: پلکان توانمندی مالی",
+      "topic": "financial_literacy_foundations"
+    },
+    "self-assessment": {
+      "source": "adult",
+      "locator": "خودارزیابی 1: موقعیت من در پلکان توانمندی مالی",
+      "topic": "financial_literacy_foundations"
+    },
+    "costs": {
+      "source": "adult",
+      "locator": "درس ۴: مدیریت هزینه",
+      "topic": "spending_saving_money_management"
+    },
+    "budget": {
+      "source": "adult",
+      "locator": "درس 7: بودجه‌بندی",
+      "topic": "spending_saving_money_management"
+    },
+    "needs": {
+      "source": "everyone",
+      "locator": "تصمیم گیری بر اساس نیاز و خواسته",
+      "topic": "financial_decision_making"
+    },
+    "debt": {
+      "source": "adult",
+      "locator": "کاربرگ 4: نقشه بدهکاری من",
+      "topic": "credit_debt_banking"
+    },
+    "loans": {
+      "source": "adult",
+      "locator": "درس ۱۰: قواعد قرض",
+      "topic": "credit_debt_banking"
+    },
+    "reserve": {
+      "source": "adult",
+      "locator": "درس ۶: صندوق‌های سه‌گانه",
+      "topic": "spending_saving_money_management"
+    },
+    "emergency": {
+      "source": "trainer",
+      "locator": "صندوق اضطراری",
+      "topic": "spending_saving_money_management"
+    },
+    "inflation": {
+      "source": "trainer",
+      "locator": "تورم",
+      "topic": "financial_literacy_foundations"
+    },
+    "real-value": {
+      "source": "adult",
+      "locator": "درس ۱۸: چرا سرمایه‌گذاری",
+      "topic": "investment"
+    },
+    "savings-goal": {
+      "source": "trainer",
+      "locator": "هدف پس‌اندازی",
+      "topic": "spending_saving_money_management"
+    },
+    "future-letter": {
+      "source": "adult",
+      "locator": "کاربرگ 1: نامه‌ای به خودتان",
+      "topic": "financial_literacy_foundations"
+    },
+    "literacy-wealth": {
+      "source": "money_me",
+      "locator": "Financial Literacy vs. Wealth",
+      "topic": "financial_literacy_foundations"
+    }
+  },
+  "dimensions": {
+    "budgeting": {
+      "label": "بودجه‌بندی و نیاز و خواسته",
+      "competencies": [
+        "SSM-C01",
+        "SSM-C02",
+        "FDM-C02"
+      ]
+    },
+    "debt": {
+      "label": "مدیریت بدهی و اقساط",
+      "competencies": [
+        "CDB-C01",
+        "CDB-C02",
+        "CDB-C03"
+      ]
+    },
+    "emergency": {
+      "label": "صندوق اضطراری",
+      "competencies": [
+        "SSM-C03",
+        "SSM-C04"
+      ]
+    },
+    "inflation": {
+      "label": "تورم و قدرت خرید",
+      "competencies": [
+        "FLF-C01",
+        "INV-C01",
+        "INV-C03"
+      ]
+    },
+    "goal_saving": {
+      "label": "پس‌انداز هدفمند",
+      "competencies": [
+        "SSM-C03",
+        "SSM-C04",
+        "FDM-C04"
+      ]
+    }
+  },
+  "concept_variants": {
+    "بخشش": {
+      "canonical_label_fa": "بخشش و هدیه",
+      "canonical_local_concept_id": "giving_and_gifting",
+      "global_topic_alias": false,
+      "variant_type": "LEXICAL_CONCEPT_VARIANT"
+    }
+  },
+  "context_dependent_terms": {
+    "انتخاب": {
+      "global_alias_allowed": false,
+      "local_nodes": [],
+      "reason": "BROAD_MULTI_TOPIC_PRIMARY_USAGE"
+    },
+    "سود": {
+      "global_alias_allowed": false,
+      "local_nodes": [
+        "children_business_profit"
+      ],
+      "reason": "BROAD_MULTI_TOPIC_PRIMARY_USAGE"
+    },
+    "قیمت": {
+      "global_alias_allowed": false,
+      "local_nodes": [
+        "children_business_pricing"
+      ],
+      "reason": "BROAD_MULTI_TOPIC_PRIMARY_USAGE"
+    }
+  },
+  "educational_modules": {
+    "taxation_and_financial_obligations": {
+      "authority_basis": "PRIMARY_EXPLICIT_LEVEL_2_CURRICULUM_ANCHOR",
+      "force_into_existing_top_level": false,
+      "label_fa": "مالیات و تعهدات مالی",
+      "module_level": 2,
+      "node_type": "CROSS_TOPIC_EDUCATIONAL_MODULE",
+      "parent_id": null,
+      "promote_to_top_level_v1": false,
+      "top_level_topic_id": null
+    }
+  },
+  "valid_multi_topic_documents": {
+    "book:trainer-training-financial-literacy:fa-source:p000138": {
+      "status": "VALID_MULTI_TOPIC",
+      "topics": [
+        "financial_decision_making",
+        "spending_saving_money_management"
+      ]
+    },
+    "book:trainer-training-financial-literacy:fa-source:p000370": {
+      "status": "VALID_MULTI_TOPIC",
+      "topics": [
+        "spending_saving_money_management",
+        "credit_debt_banking"
+      ]
+    }
+  }
+}

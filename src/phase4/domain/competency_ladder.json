@@ -1,0 +1,221 @@
+{
+  "version": "financial-capability-ladder-v1",
+  "evidence": [
+    "ladder",
+    "self-assessment"
+  ],
+  "indicator_policy": "application_estimate_not_author_thresholds",
+  "stages": [
+    {
+      "id": "inability",
+      "title": "ناتوانی مالی",
+      "focus": "ثبت هزینه‌های ضروری و ترسیم نقشهٔ بدهی",
+      "dimension": "budgeting",
+      "evidence": [
+        "costs",
+        "debt"
+      ],
+      "prerequisites": [],
+      "indicators": [],
+      "actions": [
+        {
+          "id": "expense-diary",
+          "title": "پس از هر خرید امروز، مبلغ و ضروری‌بودن آن را ثبت کنید",
+          "category": "budget",
+          "evidence": "costs"
+        },
+        {
+          "id": "debt-map",
+          "title": "مانده، قسط و سررسید هر بدهی را در یک فهرست بنویسید",
+          "category": "debt",
+          "evidence": "debt"
+        },
+        {
+          "id": "basic-budget",
+          "title": "پیش از هر خرج اختیاری، هزینه‌های ضروری تا دریافت بعدی را کنار بگذارید",
+          "category": "budget",
+          "evidence": "budget"
+        }
+      ]
+    },
+    {
+      "id": "struggle",
+      "title": "تقلّای مالی",
+      "focus": "تراز دخل‌وخرج بدون پیش‌خرج‌کردن درآمد آینده",
+      "dimension": "debt",
+      "evidence": [
+        "loans",
+        "budget"
+      ],
+      "prerequisites": [
+        "inability"
+      ],
+      "indicators": [
+        {
+          "indicator": "has_income",
+          "op": "eq",
+          "target": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "real-cash",
+          "title": "فقط درآمد دریافت‌شده را در بودجهٔ این هفته وارد کنید",
+          "category": "budget",
+          "evidence": "budget"
+        },
+        {
+          "id": "due-calendar",
+          "title": "برای یک روز پیش از هر سررسید قسط یادآور بگذارید",
+          "category": "debt",
+          "evidence": "debt"
+        },
+        {
+          "id": "pause-loan",
+          "title": "پیش از قرض تازه، اثر قسط آن بر بودجهٔ ماه بعد را مرور کنید",
+          "category": "debt",
+          "evidence": "loans"
+        }
+      ]
+    },
+    {
+      "id": "balance",
+      "title": "تعادل مالی",
+      "focus": "جداکردن صندوق اضطراری از بودجهٔ روزمره",
+      "dimension": "emergency",
+      "evidence": [
+        "reserve",
+        "emergency"
+      ],
+      "prerequisites": [
+        "struggle"
+      ],
+      "indicators": [
+        {
+          "indicator": "nonnegative_cashflow",
+          "op": "eq",
+          "target": true
+        },
+        {
+          "indicator": "dti",
+          "op": "lte",
+          "target": 0.35,
+          "optional": true
+        },
+        {
+          "indicator": "rollover",
+          "op": "eq",
+          "target": false,
+          "optional": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "essential-month",
+          "title": "هزینهٔ ضروری یک ماه را برای هدف صندوق اضطراری مشخص کنید",
+          "category": "emergency",
+          "evidence": "reserve"
+        },
+        {
+          "id": "separate-reserve",
+          "title": "در دفتر بودجه، صندوق اضطراری را از پس‌انداز خرید جدا کنید",
+          "category": "emergency",
+          "evidence": "emergency"
+        },
+        {
+          "id": "payday-reserve",
+          "title": "در روز دریافت درآمد، سهم قابل‌پرداخت صندوق اضطراری را کنار بگذارید",
+          "category": "savings",
+          "evidence": "reserve"
+        }
+      ]
+    },
+    {
+      "id": "resilience",
+      "title": "تاب‌آوری مالی",
+      "focus": "پس‌انداز هدفمند و سنجش قدرت خرید هدف",
+      "dimension": "goal_saving",
+      "evidence": [
+        "reserve",
+        "savings-goal",
+        "inflation"
+      ],
+      "prerequisites": [
+        "balance"
+      ],
+      "indicators": [
+        {
+          "indicator": "emergency_months",
+          "op": "gte",
+          "target": 3
+        }
+      ],
+      "actions": [
+        {
+          "id": "reserve-review",
+          "title": "پوشش صندوق اضطراری را پس از هر تغییر هزینهٔ ضروری دوباره بسنجید",
+          "category": "emergency",
+          "evidence": "reserve"
+        },
+        {
+          "id": "goal-cost",
+          "title": "برای یک هدف، مبلغ، مهلت و هزینهٔ به‌روز را یادداشت کنید",
+          "category": "planning",
+          "evidence": "savings-goal"
+        },
+        {
+          "id": "basket-check",
+          "title": "بهای یک سبد ثابت را در دو زمان مقایسه کنید تا تغییر قدرت خرید را ببینید",
+          "category": "planning",
+          "evidence": "inflation"
+        }
+      ]
+    },
+    {
+      "id": "wellbeing",
+      "title": "رفاه مالی",
+      "focus": "پایش هدف‌ها، قدرت خرید و تاب‌آوری مالی",
+      "dimension": "inflation",
+      "evidence": [
+        "real-value",
+        "future-letter",
+        "savings-goal"
+      ],
+      "prerequisites": [
+        "resilience"
+      ],
+      "indicators": [
+        {
+          "indicator": "savings_rate",
+          "op": "gte",
+          "target": 0.2
+        },
+        {
+          "indicator": "goal_capacity",
+          "op": "eq",
+          "target": true
+        }
+      ],
+      "actions": [
+        {
+          "id": "review-goals",
+          "title": "پایان هر ماه، پیشرفت هدف را با قیمت به‌روز آن مقایسه کنید",
+          "category": "planning",
+          "evidence": "savings-goal"
+        },
+        {
+          "id": "future-letter",
+          "title": "وضعیت مالی دلخواه و یک اقدام قابل پیگیری برای رسیدن به آن را بنویسید",
+          "category": "planning",
+          "evidence": "future-letter"
+        },
+        {
+          "id": "real-purchase",
+          "title": "پیش از تصمیم بلندمدت، بازده اسمی و قدرت خرید را جداگانه مقایسه کنید",
+          "category": "savings",
+          "evidence": "real-value"
+        }
+      ]
+    }
+  ]
+}

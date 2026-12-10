@@ -1,5 +1,6 @@
 """Load a fresh, coarse financial summary for private answer generation."""
 
+from src.phase4.domain.ladder import assess_ladder
 from src.phase4.profile.service import latest_snapshot
 
 
@@ -18,6 +19,12 @@ def load_chat_context(conn, owner):
         parts.append(f"وضعیت کلی پروفایل مالی: {status}")
     if attempt and (status := attempt["computed_result_json"].get("status")) in _STATUSES:
         parts.append(f"سطح آخرین آزمون سلامت مالی: {status}")
+    assessment = attempt["computed_result_json"] if attempt else None
+    position = assess_ladder(snapshot, assessment)
+    if position.current_title:
+        parts.append(f"برآورد پلهٔ فعلی توانمندی مالی: {position.current_title}")
+    if position.current_title or assessment and assessment.get("dimension_scores"):
+        parts.append(f"اولویت آموزشی بعدی: {position.focus} ({position.topic})")
     return "؛ ".join(parts)
 
 
