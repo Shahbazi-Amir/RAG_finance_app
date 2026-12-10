@@ -1,0 +1,15 @@
+{
+  "formula_version": "1.0.0",
+  "thresholds": {
+    "dti": 0.35,
+    "savings_rate": 0.20,
+    "emergency_months": 3,
+    "green_score": 80,
+    "yellow_score": 50
+  },
+  "weights": {
+    "dti": 35,
+    "savings_rate": 35,
+    "emergency_months": 30
+  }
+}
