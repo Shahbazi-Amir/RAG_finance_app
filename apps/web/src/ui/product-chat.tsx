@@ -13,7 +13,7 @@ import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
 import ModalShell from './modal-shell';
 import {AnswerMarkdown} from './answer-markdown';
-import {BidiText,CoachCards,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
+import {BidiText,ChatUiCards,CoachCards,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
 import {AdminPanel,HrPanel,type CoachAccess} from './admin-panels';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
@@ -220,8 +220,10 @@ function QuoteDisclosure({claims}:{claims:StagingLiveResult['claims']}){
   </details>;
 }
 
-function LiveAnswer({result,onRetry,responseMs,onNavigate}:{result:StagingLiveResult;onRetry?:()=>void;
-  responseMs?:number;onNavigate?:(tab:CoachTab)=>void}){
+type CardControls={csrf?:string;onAdd?:()=>void;onNavigate?:(tab:CoachTab)=>void};
+
+function LiveAnswer({result,onRetry,responseMs,onNavigate,onAdd,csrf}:{result:StagingLiveResult;onRetry?:()=>void;
+  responseMs?:number}&CardControls){
   if(result.state==='CANCELLED')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(result.state==='REVIEW_REQUIRED'||result.state==='UNKNOWN')return <section
     role="status" className="history-answer live-technical-error" data-testid="live-technical-error"
@@ -248,15 +250,16 @@ function LiveAnswer({result,onRetry,responseMs,onNavigate}:{result:StagingLiveRe
       {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
 
+    {result.ui_cards?.length?<ChatUiCards cards={result.ui_cards} onNavigate={onNavigate} onAdd={onAdd} csrf={csrf}/>:null}
     {onNavigate&&result.cards?.length?<CoachCards cards={result.cards} onNavigate={onNavigate}/>:null}
     {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"
       data-testid="response-duration">{responseSeconds(responseMs)}</time>}
   </section>{reply&&<CopyMessage text={reply}/>}</div>;
 }
 
-function LiveProgress({attempt,onRetry,onNavigate}:{attempt:Attempt;onRetry?:()=>void;onNavigate?:(tab:CoachTab)=>void}){
+function LiveProgress({attempt,onRetry,...cardControls}:{attempt:Attempt;onRetry?:()=>void}&CardControls){
   if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer result={attempt.live}
-    onRetry={onRetry} responseMs={attempt.responseMs} onNavigate={onNavigate}/>;
+    onRetry={onRetry} responseMs={attempt.responseMs} {...cardControls}/>;
   if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(isTerminal(attempt.phase))
     return <LiveAnswer result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
@@ -278,6 +281,7 @@ type SettingsTab=keyof typeof settingsTabs;
 export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName,initialSupport=false}:{
   logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;
 }){
+  const [actionsRevision,setActionsRevision]=useState(0);
   const [coachTab,setCoachTab]=useState<CoachTab>('chat');
   const [coachAccess,setCoachAccess]=useState<{session:string;access:CoachAccess}|null>(null);
   const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
@@ -1256,6 +1260,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(activeFolder!==id||items.some(item=>item.id===selected))return items;
     return [{id:selected,title:activeSidebar.title,state:'active',pinnedAt:activeSidebar.pinnedAt},...items];
   }
+  const cardControls:CardControls={
+    csrf:verifiedPage&&!sessionInvalidated?logoutCsrf:undefined,
+    onAdd:()=>setActionsRevision(value=>value+1),
+    onNavigate:openCoachTab,
+  };
   function openCoachTab(tab:CoachTab){
     if(tab===currentCoachTab)return;
     const pane=messageLog.current;
@@ -1664,7 +1673,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       {(['profile','assessment','actions'] as const).map(section=>
         visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-panel"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
-          <CoachPanel section={section} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
+          <CoachPanel key={section==='actions'?actionsRevision:section} section={section} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
         </section>)}
       {canAdmin&&logoutCsrf&&visitedTabs.has('admin')&&<section id="coach-panel-admin" className="coach-panel"
         hidden={currentCoachTab!=='admin'} aria-label={coachTabs.admin}><AdminPanel csrf={logoutCsrf}/></section>}
@@ -1733,9 +1742,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             </div>
             {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
               ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
-              attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry} onNavigate={openCoachTab}/>:
-              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs} onNavigate={openCoachTab}/>:
-              attempt?<LiveProgress attempt={attempt} onRetry={retry} onNavigate={openCoachTab}/>:
+              attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry} {...cardControls}/>:
+              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs} {...cardControls}/>:
+              attempt?<LiveProgress attempt={attempt} onRetry={retry} {...cardControls}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
@@ -1744,7 +1753,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
           <Fragment key={a.record.client_message_id}>
             {a.question&&<div className="message-with-copy message-with-copy--user"><article className="history-user"><p className="history-message-text"><BidiText text={a.question}/></p></article><CopyMessage text={a.question}/></div>}
-            {a.question&&<LiveProgress attempt={a} onNavigate={openCoachTab}/>}
+            {a.question&&<LiveProgress attempt={a} {...cardControls}/>}
           </Fragment>)}
         {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
           className="history-answer product-attempt"

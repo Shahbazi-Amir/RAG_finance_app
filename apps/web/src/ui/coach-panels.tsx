@@ -1,7 +1,7 @@
 'use client';
 
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {api,HistoryFailure,type CoachCard} from '../history/client';
+import {api,HistoryFailure,type CoachCard,type ChatUiCard} from '../history/client';
 import {BidiText} from './answer-markdown';
 export {BidiText} from './answer-markdown';
 
@@ -19,6 +19,61 @@ type Unit='toman'|'rial';
 
 const number=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 const percent=new Intl.NumberFormat('fa-IR',{style:'percent',maximumFractionDigits:1});
+
+export function ChatUiCards({cards,onNavigate,onAdd,csrf}:{
+  cards:readonly ChatUiCard[];onNavigate?:(tab:CoachTab)=>void;onAdd?:()=>void;csrf?:string;
+}){
+  const [actionState,setActionState]=useState<'idle'|'pending'|'saved'|'failed'>('idle');
+
+  async function add(card:Extract<ChatUiCard,{kind:'action_30d'}>){
+    if(!csrf||actionState==='pending'||actionState==='saved')return;
+    setActionState('pending');
+    try{
+      await api('actions','POST',{title:card.title,category:card.category,priority:'medium',source:'chat'},undefined,csrf);
+      setActionState('saved');
+      onAdd?.();
+    }catch{setActionState('failed');}
+  }
+
+  return <div dir="rtl" data-testid="chat-ui-cards">
+    {cards.map(card=>{
+      if(card.kind==='financial_health'){
+        const rows=[
+          ['نسبت قسط به درآمد',card.dti==null?null:percent.format(card.dti)],
+          ['نرخ پس‌انداز',card.savings_rate==null?null:percent.format(card.savings_rate)],
+          ['پوشش اضطراری',card.emergency_coverage_months==null?null:number.format(card.emergency_coverage_months)+' ماه'],
+          ['امتیاز سلامت مالی',card.score==null?null:number.format(card.score)],
+          ['کسری هدف پس‌انداز',card.savings_shortfall_toman?number.format(BigInt(card.savings_shortfall_toman))+' تومان':null],
+        ];
+        return <section key={card.kind} className="coach-result" dir="rtl">
+          <strong>{card.origin==='message'?'شاخص‌های این پیام':'شاخص‌های پروفایل مالی'}</strong>
+          {card.status&&<Status status={card.status}/>}
+          <dl className="coach-metrics">
+            {rows.map(([label,value])=>value!==null&&<div key={label}><dt>{label}</dt><dd><bdi>{value}</bdi></dd></div>)}
+          </dl>
+          {rows.every(([,value])=>value===null)&&!card.status&&<span>شاخص قابل محاسبه نیست.</span>}
+          {onNavigate&&<button type="button" className="secondary" onClick={()=>onNavigate('profile')}>وضعیت مالی من</button>}
+        </section>;
+      }
+      if(card.kind==='capability_ladder')return <section key={card.kind} className="coach-result" dir="rtl">
+        <strong>پلکان توانمندی مالی</strong>
+        <dl><dt>برآورد پلهٔ فعلی</dt><dd><BidiText text={card.current}/></dd>
+          {card.next&&<><dt>پلهٔ بعدی</dt><dd><BidiText text={card.next}/></dd></>}
+          <dt>اولویت آموزشی</dt><dd><BidiText text={card.focus}/></dd>
+        </dl>
+        {onNavigate&&<button type="button" className="secondary" onClick={()=>onNavigate('assessment')}>رفتن به آزمون</button>}
+      </section>;
+      return <section key={card.kind} className="coach-result" dir="rtl">
+        <strong>اقدام پیشنهادی <bdi>۳۰</bdi>روزه</strong>
+        <span><BidiText text={card.title}/></span>
+        {csrf&&<button type="button" className="secondary" disabled={actionState==='pending'||actionState==='saved'}
+          onClick={()=>void add(card)}>{actionState==='saved'?'اضافه شد':actionState==='pending'?'در حال افزودن…':'افزودن به چک‌لیست'}</button>}
+        {actionState==='failed'&&<span role="alert">افزودن اقدام انجام نشد. دوباره تلاش کنید.</span>}
+        {onNavigate&&<button type="button" className="secondary" onClick={()=>onNavigate('actions')}>برنامه اقدام</button>}
+      </section>;
+    })}
+  </div>;
+}
 
 export function CoachCards({cards,onNavigate}:{cards:readonly CoachCard[];onNavigate:(target:CoachCard['target'])=>void}){
   return <div className="coach-message-cards">{cards.map((card,index)=>

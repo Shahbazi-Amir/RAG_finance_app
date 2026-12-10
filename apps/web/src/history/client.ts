@@ -405,11 +405,58 @@ export function decodeCoachCards(value:unknown):CoachCard[]{
   });
 }
 
+export type ChatUiCard=
+  | {kind:'financial_health';origin:'profile'|'message';dti?:number|null;savings_rate?:number|null;
+      emergency_coverage_months?:number|null;score?:number;status?:'سبز'|'زرد'|'قرمز';savings_shortfall_toman?:string}
+  | {kind:'capability_ladder';current:string;next:string|null;focus:string}
+  | {kind:'action_30d';title:string;category:'budget'|'debt'|'savings'|'emergency'|'planning'};
+
+export function decodeChatUiCards(input:unknown):ChatUiCard[]{
+  if(!Array.isArray(input)||input.length>3)return [];
+  const cards:ChatUiCard[]=[];
+  const kinds=new Set<string>();
+  const text=(value:unknown,max:number):value is string=>typeof value==='string'&&
+    value.trim().length>0&&[...value].length<=max&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/u.test(value);
+  for(const item of input){
+    if(!item||typeof item!=='object'||Array.isArray(item))continue;
+    const value=item as Record<string,unknown>;
+    const kind=value.kind;
+    if(typeof kind!=='string'||kinds.has(kind))continue;
+    const only=(keys:string[])=>Object.keys(value).every(key=>key==='kind'||keys.includes(key));
+    if(kind==='financial_health'){
+      const ratios=['dti','savings_rate','emergency_coverage_months'];
+      if(!only(['origin',...ratios,'score','status','savings_shortfall_toman'])||
+         (value.origin!=='profile'&&value.origin!=='message')||
+         ![...ratios,'score','status'].some(key=>value[key]!=null)||
+         !ratios.every(key=>value[key]===undefined||value[key]===null||
+           typeof value[key]==='number'&&Number.isFinite(value[key]))||
+         (value.score!==undefined&&(typeof value.score!=='number'||!Number.isInteger(value.score)||value.score<0||value.score>100))||
+         (value.status!==undefined&&value.status!=='سبز'&&value.status!=='زرد'&&value.status!=='قرمز')||
+         (value.savings_shortfall_toman!==undefined&&
+           (typeof value.savings_shortfall_toman!=='string'||!/^[1-9][0-9]{0,20}$/.test(value.savings_shortfall_toman))))
+        continue;
+      cards.push(value as ChatUiCard);
+    }else if(kind==='capability_ladder'){
+      if(!only(['current','next','focus'])||!text(value.current,80)||
+         (value.next!==null&&!text(value.next,80))||!text(value.focus,160))continue;
+      cards.push({kind,current:value.current,next:value.next,focus:value.focus});
+    }else if(kind==='action_30d'){
+      const category=value.category;
+      if(!only(['title','category'])||!text(value.title,160)||
+         (category!=='budget'&&category!=='debt'&&category!=='savings'&&category!=='emergency'&&category!=='planning'))continue;
+      cards.push({kind,title:value.title,category});
+    }else continue;
+    kinds.add(kind);
+  }
+  return cards;
+}
+
 export type StagingLiveResult=Readonly<{
   state:'PENDING'|'READY'|'UNKNOWN'|'REVIEW_REQUIRED'|'CANCELLED';
   outcome:'ANSWER'|'NO_ANSWER'|'CLARIFICATION'|'CONVERSATIONAL'|null;
   reply?:string;
   cards?:readonly CoachCard[];
+  ui_cards?:readonly ChatUiCard[];
   answer_markdown?:string;
   error_code?:ChatErrorCode;
   failure?:'TIMEOUT'|'PROVIDER_UNAVAILABLE'|'TECHNICAL_ERROR'|'NO_USABLE_RESPONSE';
@@ -434,12 +481,13 @@ function liveResult(value:unknown):StagingLiveResult{
   const {state,outcome,claims}=o;
   if(state==='READY'){
     const cards=decodeCoachCards(o.cards);
-    const cardChannel=cards.length?{cards}:{};
+    const ui_cards=decodeChatUiCards(o.ui_cards);
+    const cardChannel={...(cards.length?{cards}:{}),...(ui_cards.length?{ui_cards}:{})};
     if(o.failure!==undefined)return invalid();
     if((outcome==='CONVERSATIONAL'||outcome==='CLARIFICATION')&&
        claims.length===0&&typeof o.reply==='string'&&
        o.reply.trim().length>0&&o.reply.length<=800)return {state,outcome,claims:[],reply:o.reply,...cardChannel};
-    if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[],
+    if(outcome==='NO_ANSWER'&&claims.length===0)return {state,outcome,claims:[],...cardChannel,
       ...(o.error_code==='NOT_IN_SOURCES'?{error_code:o.error_code}:{})};
     if(outcome!=='ANSWER'||claims.length<1||claims.length>10)return invalid();
     const markdown=o.answer_markdown;

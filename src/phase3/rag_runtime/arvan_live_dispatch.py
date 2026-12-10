@@ -405,6 +405,7 @@ class ArvanLiveDispatch:
         self.telemetry = None
         self.attempt_ids = {}
         self.attempt_deadlines = {}
+        self.attempt_cards = {}
         self.cache = None
         self.quota = None
         self.slots = BoundedSemaphore(4)
@@ -569,6 +570,10 @@ class ArvanLiveDispatch:
             return entry[0]
 
     def _save_ready(self, key, binding, message_id, result, metadata):
+        with self.lock:
+            cards = self.attempt_cards.get(key)
+        if cards:
+            result = {**result, "ui_cards": cards}
         with self._measure(binding, "save_ms"):
             self.store.save(binding, message_id, result, metadata, deadline=self._deadline(key))
 
@@ -609,7 +614,7 @@ class ArvanLiveDispatch:
         watchdog.start()
 
     def enqueue(self, permit, binding, question, message_id=None, turns=(), *,
-                on_complete=None, slot=None, context_loader=None):
+                on_complete=None, slot=None, context_loader=None, presentation_loader=None):
         if (not isinstance(permit, CommittedDispatchPermit)
                 or binding.attempt_id != permit.binding.engine_request_id
                 or binding.attempt_request_id != permit.binding.product_request_id
@@ -642,7 +647,7 @@ class ArvanLiveDispatch:
         try:
             if self.orchestrator is not None:
                 self._submit(self.routing, self._orchestrate, key, binding, message_id, question, turns,
-                             context_loader)
+                             context_loader, presentation_loader)
                 return
             contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
             reply = conversational_reply(question)
@@ -667,25 +672,35 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR", release=slot is not None)
             raise DispatchClaimDenied() from None
 
-    def _orchestrate(self, key, binding, message_id, question, turns, context_loader=None):
+    def _orchestrate(self, key, binding, message_id, question, turns, context_loader=None,
+                     presentation_loader=None):
         try:
-            summary = ""
-            if context_loader is not None:
+            summary, local_reply = "", None
+            if presentation_loader is not None:
+                presentation = presentation_loader(binding.owner_user_id, question)
+                summary, local_reply = presentation.summary, presentation.local_reply
+                if presentation.ui_cards:
+                    with self.lock:
+                        if key not in self.attempt_ids:
+                            return
+                        self.attempt_cards[key] = presentation.ui_cards
+            elif context_loader is not None:
                 try:
                     summary = context_loader(binding.owner_user_id)
                 except Exception:
                     logging.getLogger(__name__).warning("PHASE4_CHAT_CONTEXT_UNAVAILABLE")
-            cache_checked = bool(self.cache) and not turns and not summary
+            cache_checked = bool(self.cache) and not turns and not summary and local_reply is None
             if cache_checked:
                 query = " ".join(question.split())
                 if self._complete_from_cache(key, binding, message_id, query, turns,
                                              self._shared_query(query, turns)):
                     return
-            decision = self.orchestrator.route(question, turns, trace_id=binding.attempt_trace_id)
+            decision = (self.orchestrator.route(question, turns, trace_id=binding.attempt_trace_id)
+                        if local_reply is None else None)
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
-            if decision.action == "CALL_RAG":
+            if decision is not None and decision.action == "CALL_RAG":
                 generation_turns = turns
                 if summary:
                     generation_turns = (*turns, {
@@ -695,8 +710,9 @@ class ArvanLiveDispatch:
                 self._schedule_retrieval(key, binding, message_id, decision.standalone_query,
                                          generation_turns, cache_checked=cache_checked or bool(summary))
                 return
-            outcome = "CONVERSATIONAL" if decision.action == "DIRECT_REPLY" else "CLARIFICATION"
-            result = {"state": "READY", "outcome": outcome, "claims": [], "reply": decision.reply_text}
+            outcome = "CLARIFICATION" if decision is not None and decision.action == "CLARIFY" else "CONVERSATIONAL"
+            reply = decision.reply_text if decision is not None else local_reply
+            result = {"state": "READY", "outcome": outcome, "claims": [], "reply": reply}
             if self.store is not None:
                 self._save_ready(key, binding, message_id, result, {
                     "cache_hit": False, "contextualized": False,
@@ -937,6 +953,9 @@ class ArvanLiveDispatch:
                 reason = "USER_CANCELLED"
                 result = self._result("CANCELLED")
                 review_reason = error_kind = provider_http_status = None
+            cards = self.attempt_cards.pop(key, None)
+            if cards and result["state"] == "READY":
+                result = {**result, "ui_cards": cards}
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:
@@ -995,6 +1014,7 @@ class ArvanLiveDispatch:
             for _, watchdog in self.attempt_deadlines.values():
                 watchdog.cancel()
             self.attempt_deadlines.clear()
+            self.attempt_cards.clear()
             if self.expiry is not None:
                 self.expiry.cancel()
         self.generation.shutdown(wait=False, cancel_futures=True)

@@ -80,7 +80,8 @@ from repository import (
     update_conversation_sidebar, list_folders, mutate_folder,
 )
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
-from src.phase4.assessments.context import load_context_for_owner
+from src.phase4.assessments.context import load_chat_presentation, load_context_for_owner
+from src.phase4.orchestrator.cards import build_presentation, message_finances, project_ui_cards
 
 app = FastAPI(title="Product Session API H1 isolated", docs_url=None,
               redoc_url=None, openapi_url=None)
@@ -198,7 +199,13 @@ def _signed_history(request, raw_body, expected_path, action, *, coherent_read=F
 
 
 def _live_result_wire(result):
+    cards = []
+    if isinstance(result, dict) and "ui_cards" in result:
+        result = dict(result)
+        cards = project_ui_cards(result.pop("ui_cards"))
     result = user_live_result(result)
+    if cards and result["state"] == "READY":
+        result = {**result, "ui_cards": cards}
     if result["outcome"] == "NO_ANSWER":
         return {**result, "error_code": "NOT_IN_SOURCES"}
     if result["state"] == "REVIEW_REQUIRED":
@@ -248,6 +255,17 @@ app.include_router(build_admin_router(_signed_history, _HISTORY_ERRORS, _history
 
 def _assessment_chat_context(owner):
     return load_context_for_owner(_conn, owner)
+
+
+def _assessment_chat_presentation(owner, question):
+    figures = message_finances(question)
+    try:
+        with _conn("history") as conn, conn.transaction():
+            conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
+            return load_chat_presentation(conn, owner, figures)
+    except (psycopg.Error, OSError, RuntimeError):
+        logging.getLogger(__name__).warning("PHASE4_CHAT_PRESENTATION_UNAVAILABLE")
+        return build_presentation(figures=figures)
 
 _HISTORY_EVENT_LOCK = threading.Lock()
 
@@ -1116,7 +1134,8 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
 
     def enqueue(permit, question):
         nonlocal queued
-        service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result, slot=admitted_owner, context_loader=_assessment_chat_context)
+        service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result,
+                        slot=admitted_owner, presentation_loader=_assessment_chat_presentation)
         queued = True
 
     try:

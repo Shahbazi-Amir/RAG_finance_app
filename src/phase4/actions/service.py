@@ -3,7 +3,7 @@
 from unicodedata import category as unicode_category
 from uuid import uuid4
 
-from src.phase4.domain.ladder import assess_ladder, stage_actions
+from src.phase4.domain.ladder import LADDER, assess_ladder, stage_actions
 from src.phase4.profile.service import latest_snapshot
 
 
@@ -73,7 +73,19 @@ def create_actions(conn, owner, payload):
             or payload["category"] not in _CATEGORIES or payload["priority"] not in _PRIORITIES
             or payload["source"] not in ("manual", "chat")):
         raise ValueError("invalid action")
-    return [_insert(conn, owner, title.strip(), payload["category"], payload["priority"], payload["source"])]
+    title = title.strip()
+    category, priority, source = (payload[field] for field in ("category", "priority", "source"))
+    key = None
+    if source == "chat":
+        key = next((task["id"] for stage in LADDER["stages"] for task in stage["actions"]
+                    if task["title"] == title and task["category"] == category), None)
+    row = _insert(conn, owner, title, category, priority, source, key)
+    if row is None:
+        row = conn.execute(
+            f"""SELECT {_COLUMNS} FROM coach_l1.action_tasks
+                WHERE user_id = %s AND suggestion_key = %s""", (owner, key),
+        ).fetchone()
+    return [row]
 
 
 def set_completed(conn, owner, action_id, payload):
