@@ -608,7 +608,8 @@ class ArvanLiveDispatch:
         future.add_done_callback(lambda _: watchdog.cancel())
         watchdog.start()
 
-    def enqueue(self, permit, binding, question, message_id=None, turns=(), *, on_complete=None, slot=None):
+    def enqueue(self, permit, binding, question, message_id=None, turns=(), *,
+                on_complete=None, slot=None, context_loader=None):
         if (not isinstance(permit, CommittedDispatchPermit)
                 or binding.attempt_id != permit.binding.engine_request_id
                 or binding.attempt_request_id != permit.binding.product_request_id
@@ -640,7 +641,8 @@ class ArvanLiveDispatch:
         watchdog.start()
         try:
             if self.orchestrator is not None:
-                self._submit(self.routing, self._orchestrate, key, binding, message_id, question, turns)
+                self._submit(self.routing, self._orchestrate, key, binding, message_id, question, turns,
+                             context_loader)
                 return
             contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
             reply = conversational_reply(question)
@@ -665,9 +667,15 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR", release=slot is not None)
             raise DispatchClaimDenied() from None
 
-    def _orchestrate(self, key, binding, message_id, question, turns):
+    def _orchestrate(self, key, binding, message_id, question, turns, context_loader=None):
         try:
-            cache_checked = bool(self.cache) and not turns
+            summary = ""
+            if context_loader is not None:
+                try:
+                    summary = context_loader(binding.owner_user_id)
+                except Exception:
+                    logging.getLogger(__name__).warning("PHASE4_CHAT_CONTEXT_UNAVAILABLE")
+            cache_checked = bool(self.cache) and not turns and not summary
             if cache_checked:
                 query = " ".join(question.split())
                 if self._complete_from_cache(key, binding, message_id, query, turns,
@@ -678,8 +686,14 @@ class ArvanLiveDispatch:
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
             if decision.action == "CALL_RAG":
-                self._schedule_retrieval(key, binding, message_id, decision.standalone_query, turns,
-                                         cache_checked=cache_checked)
+                generation_turns = turns
+                if summary:
+                    generation_turns = (*turns, {
+                        "question": "خلاصهٔ زندهٔ سلامت مالی کاربر",
+                        "answer": summary,
+                    })
+                self._schedule_retrieval(key, binding, message_id, decision.standalone_query,
+                                         generation_turns, cache_checked=cache_checked or bool(summary))
                 return
             outcome = "CONVERSATIONAL" if decision.action == "DIRECT_REPLY" else "CLARIFICATION"
             result = {"state": "READY", "outcome": outcome, "claims": [], "reply": decision.reply_text}
