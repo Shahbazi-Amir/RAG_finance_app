@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import {createPortal} from 'react-dom';
 import Link from 'next/link';
-import {conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
+import {api,decodeCoachCards,conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,historyErrorCode,type ChatErrorCode,mergeUnique,folders,updateFolder,type Folder,type ConversationSidebar,type ConversationView,type SidebarMutation,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
@@ -12,8 +12,9 @@ import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
 import ModalShell from './modal-shell';
-import {AnswerMarkdown,CoachCards} from './answer-markdown';
-import {BidiText,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
+import {AnswerMarkdown} from './answer-markdown';
+import {BidiText,CoachCards,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
+import {AdminPanel,HrPanel,type CoachAccess} from './admin-panels';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
@@ -230,13 +231,20 @@ function LiveAnswer({result,onRetry,responseMs,onNavigate}:{result:StagingLiveRe
       (result.state==='REVIEW_REQUIRED'?'NO_USABLE_RESPONSE':'TECHNICAL_ERROR'))}</p>
     {onRetry&&<button type="button" className="secondary" onClick={onRetry}>تلاش مجدد</button>}
   </section>;
+  function renderCard(payload:string){
+    if(!onNavigate)return null;
+    try{
+      const cards=decodeCoachCards([JSON.parse(payload)]);
+      return cards.length?<CoachCards cards={cards} onNavigate={onNavigate}/>:null;
+    }catch{return null;}
+  }
   const reply=result.outcome==='NO_ANSWER'?NO_ANSWER_MESSAGE:
     result.reply ?? result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n');
   return <div className="message-with-copy message-with-copy--assistant"><section className="history-answer live-answer" data-testid="arvan-live-result">
     {result.outcome==='CONVERSATIONAL'||result.outcome==='CLARIFICATION'
-      ?<AnswerMarkdown text={result.reply ?? ''} onNavigate={onNavigate}/>:
+      ?<AnswerMarkdown text={result.reply ?? ''} renderCard={renderCard}/>:
       result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer" className="live-source-notice" data-error-code="NOT_IN_SOURCES">{NO_ANSWER_MESSAGE}</p>:<>
-      <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')} onNavigate={onNavigate}/>
+      <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')} renderCard={renderCard}/>
       {showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
 
@@ -271,6 +279,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;
 }){
   const [coachTab,setCoachTab]=useState<CoachTab>('chat');
+  const [coachAccess,setCoachAccess]=useState<{session:string;access:CoachAccess}|null>(null);
   const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
   const [listState,setListState]=useState<'loading'|'ready'|'error'|'unauthorized'>('loading');
@@ -474,6 +483,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(!(e instanceof HistoryFailure&&e.reason==='unauthorized'))return false;
     lost.current=true;
     setSessionInvalidated(true);
+    setCoachAccess(null);
     ownerFence.current.invalidate();
     scrollPositions.current.clear();
     rememberedScroll.current=null;
@@ -1173,6 +1183,33 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   // Cached messages and attempt observations are invisible whenever the
   // currently authenticated owner cannot be revalidated.
   const verifiedPage=listState==='ready';
+  const canLoadAccess=verifiedPage&&!sessionInvalidated&&Boolean(logoutCsrf);
+  const access=canLoadAccess&&coachAccess?.session===logoutCsrf?coachAccess?.access:undefined;
+  const canAdmin=access?.admin===true;
+  const organizations=access?.organizations??[];
+  useEffect(()=>{
+    if(!canLoadAccess||!logoutCsrf)return;
+    const session=logoutCsrf;
+    const controller=new AbortController();
+    let version=0;
+    async function refreshAccess(){
+      const current=++version;
+      try{
+        const value=await api('coach-access','GET',undefined,controller.signal) as CoachAccess;
+        if(!controller.signal.aborted&&version===current)setCoachAccess({session,access:value});
+      }catch{
+        if(!controller.signal.aborted&&version===current)setCoachAccess(null);
+      }
+    }
+    void refreshAccess();
+    window.addEventListener('focus',refreshAccess);
+    return ()=>{
+      controller.abort();
+      window.removeEventListener('focus',refreshAccess);
+    };
+  },[canLoadAccess,logoutCsrf]);
+  const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length)?'chat':coachTab;
+
   const messagesFor=verifiedPage?threads[selected]:undefined;
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
   const answers=new Map((messagesFor?.answers??[]).map(a=>[a.messageId,a.payload]));
@@ -1220,9 +1257,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     return [{id:selected,title:activeSidebar.title,state:'active',pinnedAt:activeSidebar.pinnedAt},...items];
   }
   function openCoachTab(tab:CoachTab){
-    if(tab===coachTab)return;
+    if(tab===currentCoachTab)return;
     const pane=messageLog.current;
-    if(coachTab==='chat'&&pane){
+    if(currentCoachTab==='chat'&&pane){
       scrollPositions.current.set(selected,pane.scrollTop);
       restoredPane.current=null;
     }
@@ -1231,7 +1268,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     setCoachTab(tab);
   }
   useLayoutEffect(()=>{
-    if(coachTab!=='chat')return;
+    if(currentCoachTab!=='chat')return;
     const pane=messageLog.current;
     if(pane&&messagesFor&&restoredPane.current!==pane&&!scrollPositions.current.has(selected)){
       if(!rememberedScroll.current){
@@ -1269,7 +1306,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       nearBottom.current=true;
     }
     jumpOnSend.current=false;
-  },[attempts,selected,messagesFor,coachTab,loadThread]);
+  },[attempts,selected,messagesFor,currentCoachTab,loadThread]);
   function conversationRow(c:ConversationView){
     return <div className="conversation-row" key={c.id}><button ref={selected===c.id?activeSidebarRow:undefined} type="button"
           className={'nav-thread'+(selected===c.id?' is-current':'')}
@@ -1618,17 +1655,22 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           onClick={()=>setSidebarCollapsed(value=>!value)}>{sidebarCollapsed?'←':'→'}</button>
         <h1 id="product-main" tabIndex={-1}>{title}</h1>
       </header>
-      <nav className="coach-nav" aria-label="بخش‌های مشاور مالی">
-        {(Object.keys(coachTabs) as CoachTab[]).map(tab=>
-          <button type="button" key={tab} aria-current={tab===coachTab?'page':undefined}
-            aria-controls={'coach-panel-'+tab} onClick={()=>openCoachTab(tab)}>{coachTabs[tab]}</button>)}
+      <nav className={'coach-nav'+(canAdmin||organizations.length?' coach-nav-expanded':'')} aria-label="بخش‌های مشاور مالی">
+        {(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
+          (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)).map(tab=>
+          <button type="button" key={tab} aria-current={tab===currentCoachTab?'page':undefined}
+            aria-controls={'coach-panel-'+tab} onClick={()=>openCoachTab(tab)}><BidiText text={coachTabs[tab]}/></button>)}
       </nav>
       {(['profile','assessment','actions'] as const).map(section=>
         visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-panel"
-          hidden={coachTab!==section} aria-label={coachTabs[section]}>
+          hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
           <CoachPanel section={section} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
         </section>)}
-      <div id="coach-panel-chat" className="coach-chat-panel" hidden={coachTab!=='chat'}>
+      {canAdmin&&logoutCsrf&&visitedTabs.has('admin')&&<section id="coach-panel-admin" className="coach-panel"
+        hidden={currentCoachTab!=='admin'} aria-label={coachTabs.admin}><AdminPanel csrf={logoutCsrf}/></section>}
+      {organizations.length>0&&visitedTabs.has('hr')&&<section id="coach-panel-hr" className="coach-panel"
+        hidden={currentCoachTab!=='hr'} aria-label={coachTabs.hr}><HrPanel organizations={organizations}/></section>}
+      <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>
       <div className="history-feedback">
         {!liveMode&&<p className="history-note" data-testid="educational-boundary">
           شواهد بازیابی فنی به‌تنهایی پاسخ یا توصیهٔ مالی تأییدشده نیستند.
@@ -1656,7 +1698,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </div>
       <div key={selected} ref={messageLog} className="history-message-pane" onScroll={e=>{
         const pane=e.currentTarget;
-        if(coachTab==='chat'&&restoredPane.current===pane){
+        if(currentCoachTab==='chat'&&restoredPane.current===pane){
           scrollPositions.current.set(selected,pane.scrollTop);
           if(messagesFor?.items.length){
             try{

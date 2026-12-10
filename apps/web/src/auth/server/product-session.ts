@@ -70,6 +70,13 @@ const coachRoutes={
   'actions-read':['GET','/v1/actions'],
   'actions-create':['POST','/v1/actions'],
   'actions-update':['PATCH','/v1/actions/'],
+  'coach-access':['GET','/v1/coach-access'],
+  'admin-overview':['GET','/v1/admin/overview'],
+  'admin-users':['GET','/v1/admin/users'],
+  'admin-user-update':['PATCH','/v1/admin/users/'],
+  'admin-settings-read':['GET','/v1/admin/settings'],
+  'admin-settings-save':['PUT','/v1/admin/settings'],
+  'hr-report':['GET','/v1/hr/report'],
 } as const;
 export type CoachOperation=keyof typeof coachRoutes;
 
@@ -82,7 +89,11 @@ export async function productRequest(
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
   const coach=Object.hasOwn(coachRoutes,operation)?coachRoutes[operation as CoachOperation]:undefined;
   const coachWrite=coach&&coach[0]!=='GET';
-  if(coach&&(query||(operation==='actions-update'?!/^[a-f0-9]{32}$/.test(operationId):Boolean(operationId))||
+  const coachId=operation==='actions-update'?/^[a-f0-9]{32}$/:
+    operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
+  const coachQuery=operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
+    operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:/^$/;
+  if(coach&&(!coachQuery.test(query)||!coachId.test(operationId)||
     (coachWrite?!rawBody||Buffer.byteLength(rawBody)>4096:Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
@@ -127,7 +138,7 @@ export async function productRequest(
     isEngineStatus?'/v1/message-requests/engine-status':
     isLiveResult?'/v1/message-requests/live-result':
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
-  const rawQuery=(isCreate||isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
+  const rawQuery=(coach||isCreate||isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
   const method=coach?.[0]??((isCreate||isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET');
   const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
     coachWrite||isCreate||isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);

@@ -1,24 +1,30 @@
 'use client';
 
 import {useEffect,useRef,useState,type FormEvent} from 'react';
-import {api,HistoryFailure} from '../history/client';
+import {api,HistoryFailure,type CoachCard} from '../history/client';
+import {BidiText} from './answer-markdown';
+export {BidiText} from './answer-markdown';
 
 export const coachTabs={
   chat:'چت مشاور',
   profile:'وضعیت مالی من',
   assessment:'آزمون سلامت',
   actions:'برنامه اقدام',
+  admin:'پنل مدیریت',
+  hr:'گزارش سازمانی HR',
 } as const;
 export type CoachTab=keyof typeof coachTabs;
-type CoachSection=Exclude<CoachTab,'chat'>;
+type CoachSection=Exclude<CoachTab,'chat'|'admin'|'hr'>;
 type Unit='toman'|'rial';
 
 const number=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 const percent=new Intl.NumberFormat('fa-IR',{style:'percent',maximumFractionDigits:1});
 
-export function BidiText({text}:{text:string}){
-  return text.split(/([A-Za-z0-9۰-۹٠-٩]+(?:[._,٫٬%٪:+/-][A-Za-z0-9۰-۹٠-٩]+)*[%٪]?)/u)
-    .map((part,i)=>i%2?<bdi key={i}>{part}</bdi>:part);
+export function CoachCards({cards,onNavigate}:{cards:readonly CoachCard[];onNavigate:(target:CoachCard['target'])=>void}){
+  return <div className="coach-message-cards">{cards.map((card,index)=>
+    <button type="button" className="secondary" key={index} onClick={()=>onNavigate(card.target)}>
+      <BidiText text={card.title}/>
+    </button>)}</div>;
 }
 
 async function coachApi<T>(path:string,method:'GET'|'POST'|'PUT'|'PATCH'='GET',

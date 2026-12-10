@@ -1,6 +1,9 @@
 import type {ReactNode} from 'react';
-import {decodeCoachCards,type CoachCard} from '../history/client';
-import {BidiText} from './coach-panels';
+
+export function BidiText({text}:{text:string}){
+  return text.split(/([A-Za-z0-9۰-۹٠-٩]+(?:[._,٫٬%٪:+/-][A-Za-z0-9۰-۹٠-٩]+)*[%٪]?)/u)
+    .map((part,i)=>i%2?<bdi key={i}>{part}</bdi>:part);
+}
 
 const headingPattern = /^ {0,3}([#]{1,6})[ \t]+(.+)$/;
 const tableDivider = /^:?-+:?$/;
@@ -76,14 +79,7 @@ function FormulaCard({text}: {text: string}) {
 
 // All source text is passed to React as text children. Markdown never supplies
 // element names, HTML, attributes, or URLs.
-export function CoachCards({cards,onNavigate}:{cards:readonly CoachCard[];onNavigate:(target:CoachCard['target'])=>void}){
-  return <div className="coach-message-cards">{cards.map((card,index)=>
-    <button type="button" className="secondary" key={index} onClick={()=>onNavigate(card.target)}>
-      <BidiText text={card.title}/>
-    </button>)}</div>;
-}
-
-export function AnswerMarkdown({text,onNavigate}: {text:string;onNavigate?:(target:CoachCard['target'])=>void}) {
+export function AnswerMarkdown({text,renderCard}: {text:string;renderCard?:(payload:string)=>ReactNode}) {
   const lines = text.trim().split(/\r\n?|\n/);
   const blocks: ReactNode[] = [];
   let paragraph: string[] = [];
@@ -115,11 +111,9 @@ export function AnswerMarkdown({text,onNavigate}: {text:string;onNavigate?:(targ
           const chart = readChart(payload);
           if (chart) blocks.push(<AnswerChart key={blocks.length} chart={chart} />);
         } else if (fence === '```coach-card') {
-          if(onNavigate&&payload.length<=1000){
-            try{
-              const cards=decodeCoachCards([JSON.parse(payload)]);
-              if(cards.length)blocks.push(<CoachCards key={blocks.length} cards={cards} onNavigate={onNavigate}/>);
-            }catch{/* The answer text remains available when the card channel is malformed. */}
+          if(renderCard&&payload.length<=1000){
+            const card=renderCard(payload);
+            if(card)blocks.push(<div key={blocks.length}>{card}</div>);
           }
         } else if (payload && payload.length <= 280 && !payload.includes('\n')) {
           blocks.push(<FormulaCard key={blocks.length} text={payload} />);
@@ -162,9 +156,9 @@ export function AnswerMarkdown({text,onNavigate}: {text:string;onNavigate?:(targ
       let item: RegExpExecArray | null = list;
       let step = Number(list[1]);
       while (item && (item[1] !== undefined) === ordered) {
-        items.push(<li key={index}>{ordered && <span className="answer-markdown-step-number" aria-hidden="true">
-          <bdi>{persianNumber.format(step++)}</bdi>
-        </span>}<span>{inline(item[2])}</span></li>);
+        items.push(<li key={index}>{ordered && <bdi className="answer-markdown-step-number" aria-hidden="true">
+          {persianNumber.format(step++)}
+        </bdi>}<span>{inline(item[2])}</span></li>);
         index++;
         item = listPattern.exec(lines[index] ?? '');
       }

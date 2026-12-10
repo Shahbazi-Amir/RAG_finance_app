@@ -18,6 +18,17 @@ function coachOperation(parts:string[],method:string):CoachOperation|undefined{
     return method==='GET'?'actions-read':method==='POST'?'actions-create':undefined;
   if(parts.length===2&&parts[0]==='actions'&&method==='PATCH'&&/^[a-f0-9]{32}$/.test(parts[1]))
     return 'actions-update';
+  if(parts.length===1&&parts[0]==='coach-access'&&method==='GET')return 'coach-access';
+  if(parts.length===2&&parts[0]==='hr'&&parts[1]==='report'&&method==='GET')return 'hr-report';
+  if(parts[0]==='admin'){
+    if(parts.length===3&&parts[1]==='users'&&method==='PATCH'&&/^[A-Za-z0-9_-]{1,128}$/.test(parts[2]))
+      return 'admin-user-update';
+    if(parts.length!==2)return;
+    if(parts[1]==='overview'&&method==='GET')return 'admin-overview';
+    if(parts[1]==='users'&&method==='GET')return 'admin-users';
+    if(parts[1]==='settings')return method==='GET'?'admin-settings-read':method==='PUT'?'admin-settings-save':undefined;
+    return;
+  }
   if(parts.length!==2||parts[0]!=='assessments')return;
   if(parts[1]==='active'&&method==='GET')return 'assessment-active';
   if(parts[1]==='draft')return method==='GET'?'assessment-draft':method==='PUT'?'assessment-save':undefined;
@@ -93,7 +104,14 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     if(cancelling&&!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     let signedQuery='',rawBody='';
     if(coach){
-      if(query.size)return new Response(null,{status:422,headers:noStore});
+      if(query.size){
+        const field=coach==='hr-report'?'org':coach==='admin-users'?'cursor':null;
+        const value=field?query.get(field):null;
+        if(query.size!==1||!value||
+          !(field==='org'?/^[a-z0-9][a-z0-9-]{0,62}$/:/^[A-Za-z0-9_-]{1,128}$/).test(value))
+          return new Response(null,{status:422,headers:noStore});
+        signedQuery='?'+field+'='+value;
+      }
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
@@ -165,7 +183,8 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody);
+        operation,active,signedQuery,coach==='admin-user-update'?path[2]:
+          thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});
       const response=new Response(actual.stream??actual.body,{

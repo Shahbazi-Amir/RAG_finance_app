@@ -436,3 +436,18 @@
   .coach-fields,.coach-metrics{grid-template-columns:minmax(0,1fr)}
 }
 .answer-markdown-chart>summary{cursor:pointer;font-weight:650;min-height:34px}
+
+.coach-nav-expanded{grid-template-columns:repeat(6,minmax(0,1fr))}
+.coach-admin-table{overflow:auto;margin-block:12px;border:1px solid #dbeafe;border-radius:10px;background:#fff}
+.coach-admin-table table{border-collapse:collapse;min-width:42rem;width:100%;text-align:right}
+.coach-admin-table :is(td,th){padding:8px;vertical-align:top;border-bottom:1px solid #e2e8f0}
+.coach-admin-table thead th{background:#eff6ff}
+.coach-admin-member{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-block:4px}
+.coach-admin-member :is(select,input),.coach-organization-picker select{font:inherit;margin-inline-start:6px;min-height:36px}
+.coach-hr-distribution{list-style:none;padding:0;display:grid;gap:8px}
+.coach-hr-distribution li{display:grid;grid-template-columns:4rem 5rem minmax(0,1fr);align-items:center;gap:8px}
+.coach-hr-distribution progress{width:100%;block-size:.8rem}
+.coach-hr-distribution [data-color="green"] progress{accent-color:#15803d}
+.coach-hr-distribution [data-color="yellow"] progress{accent-color:#a16207}
+.coach-hr-distribution [data-color="red"] progress{accent-color:#b91c1c}
+@media(max-width:760px){.coach-nav-expanded{grid-template-columns:repeat(3,minmax(0,1fr))}}
