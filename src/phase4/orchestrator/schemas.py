@@ -1,0 +1,27 @@
+"""Decision contract for the orchestrator."""
+
+from dataclasses import dataclass
+
+ALLOWED_ACTIONS = frozenset({"DIRECT_REPLY", "CLARIFY", "CALL_RAG"})
+INTENT_ACTIONS = {
+    "GREETING_SMALLTALK": {"DIRECT_REPLY"},
+    "IDENTITY_CAPABILITIES": {"DIRECT_REPLY"},
+    "INCOMPLETE_OR_AMBIGUOUS": {"CLARIFY"},
+    "OUT_OF_SCOPE": {"DIRECT_REPLY"},
+    "INVESTMENT_SIGNAL_GUARDRAIL": {"DIRECT_REPLY"},
+    "FOLLOW_UP_RAG": {"CALL_RAG"},
+    "FINANCIAL_KB": {"CALL_RAG"},
+    "PERSONAL_CALC_NEEDED": {"CLARIFY", "CALL_RAG"},
+}
+ALLOWED_INTENTS = frozenset(INTENT_ACTIONS)
+
+
+@dataclass(frozen=True)
+class OrchestratorDecision:
+    action: str
+    intent: str
+    reply_text: str | None = None
+    standalone_query: str | None = None
+    safety_flag: str | None = None
+    fallback_used: bool = False
+    latency_ms: int = 0

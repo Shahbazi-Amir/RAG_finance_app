@@ -240,9 +240,8 @@ def _has_financial_cue(question):
     return bool(_FINANCIAL_CUES.search(normalized_query(question)))
 
 
-def build_scope_router(diagnostic_root, gateway_settings):
-    """Build a bounded, fail-safe pre-RAG scope classifier on the pinned HTTPS gateway."""
-    from urllib import parse, request
+def _pinned_gateway_settings(diagnostic_root, gateway_settings):
+    from urllib import parse
 
     receipt_sha = "7c4d5a8867ef4ac62cbf7171185d92e74f1be6f6214a35abbcf04be0de77b37e"
     receipt = None
@@ -277,6 +276,15 @@ def build_scope_router(diagnostic_root, gateway_settings):
             or not receipt or receipt.get("http_status") != 200
             or hashlib.sha256(endpoint.encode()).hexdigest() != receipt["identity"]["endpoint_fingerprint_sha256"]):
         raise ValueError("GATEWAY_SETTINGS_INVALID")
+
+    return endpoint, secret
+
+
+def build_scope_router(diagnostic_root, gateway_settings):
+    """Build a bounded, fail-safe pre-RAG scope classifier on the pinned HTTPS gateway."""
+    from urllib import request
+
+    endpoint, secret = _pinned_gateway_settings(diagnostic_root, gateway_settings)
 
     class NoRedirect(request.HTTPRedirectHandler):
         def redirect_request(self, *args):
@@ -387,12 +395,13 @@ def _response_cache_version(worker_version, gateway_source):
 
 
 class ArvanLiveDispatch:
-    def __init__(self, worker_socket, generate, store=None, *, rewrite=None, scope_router=None):
+    def __init__(self, worker_socket, generate, store=None, *, rewrite=None, scope_router=None, orchestrator=None):
         self.worker_socket = worker_socket
         self.generate = generate
         self.store = store
         self.rewrite = rewrite
         self.scope_router = scope_router
+        self.orchestrator = orchestrator
         self.telemetry = None
         self.attempt_ids = {}
         self.attempt_deadlines = {}
@@ -474,13 +483,18 @@ class ArvanLiveDispatch:
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
             raise DispatchClaimDenied()
+        from src.phase4.orchestrator.router import Orchestrator, gateway_transport
+
         try:
-            scope_router = build_scope_router(diagnostic_root, gateway_settings)
+            transport = gateway_transport(*_pinned_gateway_settings(diagnostic_root, gateway_settings))
         except (ValueError, KeyError, TypeError, OSError):
-            logging.getLogger(__name__).warning("ARVAN_SCOPE_ROUTER_CONFIG_FALLBACK_TO_RAG")
-            scope_router = None
+            def transport(payload, timeout):
+                raise ValueError("ORCHESTRATOR_GATEWAY_UNAVAILABLE")
+
+        orchestrator = Orchestrator(model=ARVAN_ANSWER_MODEL, transport=transport,
+                                    rewrite_follow_up=rewrite_follow_up)
         service = cls(worker_socket, generate, LiveAnswerStore(state),
-                      rewrite=rewrite_follow_up, scope_router=scope_router)
+                      rewrite=rewrite_follow_up, orchestrator=orchestrator)
         service.producer_issue_category = producer_issue_category
         if service._exchange({"probe": True}, 5) != {"ready": True}:
             raise DispatchClaimDenied()
@@ -625,6 +639,9 @@ class ArvanLiveDispatch:
         self._observe("start", binding.attempt_id)
         watchdog.start()
         try:
+            if self.orchestrator is not None:
+                self._submit(self.routing, self._orchestrate, key, binding, message_id, question, turns)
+                return
             contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
             reply = conversational_reply(question)
             if (contextual and not turns) or reply:
@@ -647,6 +664,29 @@ class ArvanLiveDispatch:
             # Queue ownership stays with the sender until submit succeeds.
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR", release=slot is not None)
             raise DispatchClaimDenied() from None
+
+    def _orchestrate(self, key, binding, message_id, question, turns):
+        try:
+            decision = self.orchestrator.route(question, turns, trace_id=binding.attempt_trace_id)
+            if self._is_cancelled(key):
+                self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
+                return
+            if decision.action == "CALL_RAG":
+                self._schedule_retrieval(key, binding, message_id, decision.standalone_query, turns)
+                return
+            outcome = "CONVERSATIONAL" if decision.action == "DIRECT_REPLY" else "CLARIFICATION"
+            result = {"state": "READY", "outcome": outcome, "claims": [], "reply": decision.reply_text}
+            if self.store is not None:
+                self._save_ready(key, binding, message_id, result, {
+                    "cache_hit": False, "contextualized": False,
+                })
+            self._finish(key, result)
+        except TimeoutError:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
+        except sqlite3.Error:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
+        except Exception:
+            self._finish(key, self._result("UNKNOWN"), reason="LIVE_EXECUTION_ERROR")
 
     def _contextualize(self, key, binding, message_id, question, turns):
         try:
@@ -700,7 +740,7 @@ class ArvanLiveDispatch:
                 else:
                     self._finish(key, result)
                 return
-        if (self.scope_router is not None and share and self.store is not None
+        if (self.orchestrator is None and self.scope_router is not None and share and self.store is not None
                 and len(question) <= 400 and not _has_financial_cue(question)):
             self._submit(self.routing, self._route_and_retrieve, key, binding, message_id, question, turns, share)
             return
