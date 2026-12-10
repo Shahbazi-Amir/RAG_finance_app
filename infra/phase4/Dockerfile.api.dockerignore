@@ -1,0 +1,15 @@
+.git
+**/.git
+docs/archive
+.tmp_domain_sources
+artifacts
+**/node_modules
+**/.next
+**/__pycache__
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.sqlite
+**/*.sqlite3
+**/*.dump

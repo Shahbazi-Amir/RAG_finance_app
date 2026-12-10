@@ -1,0 +1,196 @@
+name: ${P4_PROJECT:?isolated Compose project required}
+x-locked: &locked
+  init: true
+  restart: unless-stopped
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 256
+x-health: &health
+  interval: 5s
+  timeout: 3s
+  retries: 48
+services:
+  postgres:
+    image: ${P4_POSTGRES_IMAGE}
+    restart: unless-stopped
+    command: ["postgres", "-c", "${P4_PG_SSL}", "-c", "ssl_cert_file=/run/p4-pg-tls/server.crt", "-c", "ssl_key_file=/run/p4-pg-tls/server.key"]
+    networks: [private]
+    environment:
+      POSTGRES_DB: ${P4_DB_NAME}
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/p4-db/postgres-password
+      POSTGRES_INITDB_ARGS: --auth-host=scram-sha-256
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ${P4_STATE_DIR}/db-secrets:/run/p4-db:ro
+      - ${P4_PG_TLS_PATH}:/run/p4-pg-tls:ro
+    healthcheck:
+      <<: *health
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d \"$$POSTGRES_DB\""]
+  qdrant:
+    <<: *locked
+    image: ${P4_QDRANT_IMAGE}
+    networks: [private]
+    volumes: [qdrant:/qdrant/storage]
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/6333; printf 'GET /readyz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; grep -m1 '^HTTP/1.1 200' <&3"]
+  keycloak:
+    <<: *locked
+    image: ${P4_KEYCLOAK_IMAGE}
+    entrypoint: ["/bin/bash", "-ec", "export KC_DB_PASSWORD=\"$$(cat /run/p4-db/keycloak-password)\"; exec /opt/keycloak/bin/kc.sh start"]
+    networks:
+      private: {ipv4_address: 172.30.94.30}
+    environment:
+      KC_HTTP_ENABLED: "true"
+      KC_HOSTNAME: ${P4_PUBLIC_ORIGIN}
+      KC_HOSTNAME_STRICT: "true"
+      KC_PROXY_HEADERS: xforwarded
+      KC_PROXY_TRUSTED_ADDRESSES: 172.30.94.10
+      KC_HEALTH_ENABLED: "true"
+      KC_DB: postgres
+      KC_DB_URL: ${P4_KC_DB_URL}
+      KC_DB_USERNAME: keycloak
+    volumes:
+      - ${P4_STATE_DIR}/idp-secrets:/run/p4-db:ro
+      - ../arvan-staging/themes/moshaver-mali:/opt/keycloak/themes/moshaver-mali:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "bash", "-ec", "exec 3<>/dev/tcp/127.0.0.1/9000; printf 'GET /health/ready HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n' >&3; grep -m1 '^HTTP/1.1 200' <&3"]
+  worker:
+    <<: *locked
+    profiles: [production]
+    image: ${P4_WORKER_IMAGE}
+    pull_policy: never
+    network_mode: none
+    user: "11001:11001"
+    entrypoint: ["/bin/sh", "-ec", "rm -f /ipc/retrieval.sock; exec /opt/rag-finance-staging/.venv-onnx-probe/bin/python -B /opt/nb23-v4/worker.py /opt/nb23-v4/engine.py /work/repo /inputs/artifacts --socket /ipc/retrieval.sock"]
+    volumes:
+      - ${P4_RUNTIME_DIR}/worker/.venv-onnx-probe:/opt/rag-finance-staging/.venv-onnx-probe:ro
+      - ${P4_RUNTIME_DIR}/worker/.python:/opt/rag-finance-staging/.python:ro
+      - ${P4_RUNTIME_DIR}/worker/hf:/opt/rag-finance-staging/hf:ro
+      - ${P4_RUNTIME_DIR}/worker/repo:/work/repo:ro
+      - ${P4_RUNTIME_DIR}/worker/artifacts:/inputs/artifacts:ro
+      - ${P4_STATE_DIR}/ipc:/ipc
+    healthcheck:
+      <<: *health
+      test: ["CMD", "/opt/rag-finance-staging/.venv-onnx-probe/bin/python", "-c", "import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect('/ipc/retrieval.sock'); s.sendall(b'{\"probe\":true}\n'); assert s.makefile('rb').readline()==b'{\"ready\":true}\n'"]
+  api:
+    <<: *locked
+    image: ${P4_PROJECT}-api:local
+    build: {context: ../.., dockerfile: infra/phase4/Dockerfile.api}
+    networks:
+      private: {ipv4_address: 172.30.94.20}
+      egress: {}
+    command: ["python3", "-m", "infra.phase4.entrypoint"]
+    tmpfs: ["/run/p4-scratch:rw,mode=0700,uid=11001,gid=11001"]
+    environment:
+      DEPLOY_MODE: ${DEPLOY_MODE}
+      P4_DB_NAME: ${P4_DB_NAME}
+      P4_PUBLIC_ORIGIN: ${P4_PUBLIC_ORIGIN}
+      API_RUNNER_EXECUTION_MODE: LIVE_DISPATCH
+      ARVAN_INPUT_REPO: /work/repo
+      ARVAN_DIAGNOSTIC_ROOT: /inputs/artifacts
+      ARVAN_ENGINE_FILE: /run/p4-api/engine.py
+      ARVAN_API_SCRATCH: /run/p4-scratch
+      ARVAN_WORKER_SOCKET: /ipc/retrieval.sock
+      STATE_DIRECTORY: /run/p4-state
+      CREDENTIALS_DIRECTORY: /run/p4-api
+    volumes:
+      - ${P4_API_MOUNT}:/run/p4-api:ro
+      - ${P4_STATE_DIR}/sqlite:/run/p4-state
+      - ${P4_STATE_DIR}/ipc:/ipc
+      - ${P4_WORKER_REPO}:/work/repo:ro
+      - ${P4_WORKER_ARTIFACTS}:/inputs/artifacts:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+      qdrant: {condition: service_healthy}
+      worker: {condition: service_healthy, required: false}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python3", "-m", "infra.phase4.entrypoint", "health"]
+  oidc-bootstrap:
+    <<: *locked
+    profiles: [production]
+    image: ${P4_PROJECT}-api:local
+    network_mode: service:api
+    command: ["python3", "-m", "apps.api.private_oidc_bootstrap_asgi", "--config", "/run/p4-oidc/bootstrap-private.json"]
+    volumes:
+      - ${P4_RUNTIME_DIR}/oidc:/run/p4-oidc:ro
+    depends_on:
+      api: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "python3", "-m", "infra.phase4.entrypoint", "oidc-health"]
+  web:
+    <<: *locked
+    image: ${P4_PROJECT}-web:local
+    build: {context: ../.., dockerfile: infra/phase4/Dockerfile.web}
+    network_mode: service:api
+    environment:
+      DEPLOY_MODE: ${DEPLOY_MODE}
+      PHASE3_APP_MODE: ${P4_APP_MODE}
+      AUTH_RUNTIME_PROFILE: ${P4_AUTH_PROFILE}
+      AUTH_STAGING_CONFIG_FILE: /run/p4-web/web-private.json
+    volumes:
+      - ${P4_WEB_MOUNT}:/run/p4-web:ro
+      - ${P4_STATE_DIR}/web:/run/p4-web-state
+    depends_on:
+      api: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+      oidc-bootstrap: {condition: service_healthy, required: false}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000'+(process.env.DEPLOY_MODE==='production'?'/api/product-capabilities':'/phase4-preview')).then(async r=>process.exit(r.ok&&(process.env.DEPLOY_MODE!=='production'||(await r.json()).send_mode==='LIVE_DISPATCH')?0:1)).catch(()=>process.exit(1))"]
+  proxy:
+    image: ${P4_NGINX_IMAGE}
+    restart: unless-stopped
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      private: {ipv4_address: 172.30.94.10, aliases: ["${P4_HOST}"]}
+      edge: {}
+    ports:
+      - "80:80"
+      - "${P4_TLS_PORT_BIND}"
+    volumes:
+      - ${P4_STATE_DIR}/proxy:/etc/nginx/conf.d:ro
+      - ${P4_STATE_DIR}/proxy:/run/p4-proxy:ro
+      - ${P4_PROXY_TLS_PATH}:/run/p4-public-tls:ro
+    depends_on:
+      api: {condition: service_healthy}
+      web: {condition: service_healthy}
+      keycloak: {condition: service_healthy}
+    healthcheck:
+      <<: *health
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/healthz"]
+  migrate:
+    profiles: [ops]
+    image: ${P4_PROJECT}-api:local
+    networks: [private]
+    environment:
+      DEPLOY_MODE: ${DEPLOY_MODE}
+      P4_DB_NAME: ${P4_DB_NAME}
+    command: ["python3", "-m", "infra.phase4.entrypoint", "migrate"]
+    volumes: [ "${P4_MIGRATION_MOUNT}:/run/p4-migrate:ro" ]
+  smoke:
+    profiles: [ops]
+    image: ${P4_PROJECT}-api:local
+    network_mode: service:api
+    environment:
+      DEPLOY_MODE: ${DEPLOY_MODE}
+      P4_PUBLIC_ORIGIN: ${P4_PUBLIC_ORIGIN}
+    command: ["python3", "-m", "infra.phase4.entrypoint", "smoke"]
+    volumes: [ "${P4_SMOKE_MOUNT}:/run/p4-smoke:ro" ]
+networks:
+  private:
+    internal: true
+    ipam: {config: [{subnet: 172.30.94.0/24}]}
+  # Separate outbound access for the reviewed product and OIDC clients.
+  egress: {}
+  edge: {}
+volumes:
+  postgres: {}
+  qdrant: {}

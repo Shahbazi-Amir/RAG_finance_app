@@ -1,5 +1,6 @@
 """Check AVX2, deployment inputs and the domain bundle without exposing values."""
 
+import argparse
 from dataclasses import asdict, dataclass
 import json
 import os
@@ -7,10 +8,8 @@ from pathlib import Path
 import platform
 import re
 import subprocess
+from shutil import disk_usage
 from urllib.parse import urlsplit
-
-from psycopg import Error
-from psycopg.conninfo import conninfo_to_dict
 
 from src.phase4.domain.validator import load_configuration
 
@@ -86,6 +85,9 @@ def _gateway(environ):
 
 
 def _dsn_check(environ, name, role):
+    from psycopg import Error
+    from psycopg.conninfo import conninfo_to_dict
+
     try:
         value = environ.get(name, "").strip()
         options = conninfo_to_dict(value) if value else {}
@@ -128,8 +130,45 @@ def run_preflight(environ=None, *, avx2_check=check_avx2, domain_check=load_conf
     return checks
 
 
+def bootstrap_preflight(mode, storage, *, avx2_check=check_avx2, meminfo=Path("/proc/meminfo")):
+    """Host checks before Docker or the Python API environment is available."""
+    cpu = avx2_check()
+    if mode == "ip_test" and not cpu.passed:
+        cpu = Check("avx2", True, cpu.detail + " Isolated preview does not load the frozen Worker.")
+    try:
+        memory_kib = int(next(line.split()[1] for line in meminfo.read_text().splitlines()
+                              if line.startswith("MemTotal:")))
+    except (OSError, ValueError, StopIteration, IndexError):
+        memory_kib = 0
+    ram_min = 8 if mode == "production" else 3
+    disk_min = 30 if mode == "production" else 12
+    path = Path(storage)
+    while not path.exists():
+        path = path.parent
+    try:
+        free = disk_usage(path).free
+    except OSError:
+        free = 0
+    checks = [
+        cpu,
+        Check("ram", memory_kib >= ram_min * 1024**2, f"{memory_kib // 1024} MiB visible; need {ram_min} GiB."),
+        Check("disk", free >= disk_min * 1024**3, f"{free // 1024**3} GiB free; need {disk_min} GiB."),
+    ]
+    try:
+        load_configuration()
+    except (OSError, ValueError):
+        checks.append(Check("domain_configuration", False, "Active domain bundle did not validate."))
+    else:
+        checks.append(Check("domain_configuration", True, "Active domain bundle validated."))
+    return checks
+
+
 def main():
-    checks = run_preflight()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bootstrap", choices=("ip_test", "production"))
+    parser.add_argument("--storage", default="/var/lib/docker")
+    args = parser.parse_args()
+    checks = bootstrap_preflight(args.bootstrap, args.storage) if args.bootstrap else run_preflight()
     ok = all(check.passed for check in checks)
     print(json.dumps({"ok": ok, "checks": [asdict(check) for check in checks]}, ensure_ascii=False))
     return 0 if ok else 1
