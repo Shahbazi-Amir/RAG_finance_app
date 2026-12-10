@@ -1,0 +1,132 @@
+"""Transactional migration and release verification for a Phase 3 baseline."""
+
+from dataclasses import dataclass
+from hashlib import sha256
+from pathlib import Path
+import re
+
+from src.phase4.domain.validator import load_configuration
+
+
+MIGRATION_DIR = Path(__file__).resolve().parents[3] / "infra/postgres/migrations"
+MIGRATIONS = (
+    "018_financial_snapshots.up.sql",
+    "019_assessments.up.sql",
+    "020_action_tasks.up.sql",
+    "021_admin_and_b2b_hr.up.sql",
+    "022_domain_assessment.up.sql",
+)
+_POLICIES = {
+    "financial_snapshots": ("owner_only", "history_app", True),
+    "assessment_versions": ("visible_version", "history_app", False),
+    "assessment_attempts": ("owner_only", "history_app", True),
+    "action_tasks": ("owner_only", "history_app", True),
+    "organizations": ("member_only", "history_app", False),
+    "organization_members": ("owner_only", "history_app", False),
+    "system_settings": ("coach_management", None, True),
+}
+_OUTER_TRANSACTION = re.compile(r"\s*BEGIN;\s*(.*?)\s*COMMIT;\s*", re.DOTALL)
+
+
+class MigrationError(RuntimeError):
+    """A safe, operator-facing migration or verification error."""
+
+
+@dataclass(frozen=True)
+class MigrationResult:
+    applied: tuple[str, ...]
+    already_applied: tuple[str, ...]
+    assessment_version: str
+    question_count: int
+
+
+def _load_migration(directory, name):
+    raw = (directory / name).read_bytes()
+    statement = _OUTER_TRANSACTION.fullmatch(raw.decode("utf-8"))
+    if not statement or not statement[1].strip():
+        raise MigrationError(f"Unexpected transaction wrapper in {name}")
+    return name, sha256(raw).hexdigest(), statement[1]
+
+
+def _verify(conn, assessment):
+    rows = conn.execute(
+        """SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity, o.rolname,
+                  p.policyname, p.roles, p.qual, p.with_check, p.cmd, p.permissive
+           FROM pg_catalog.pg_class c
+           JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+           JOIN pg_catalog.pg_roles o ON o.oid = c.relowner
+           LEFT JOIN pg_catalog.pg_policies p
+             ON p.schemaname = n.nspname AND p.tablename = c.relname
+           WHERE n.nspname = 'coach_l1' AND c.relkind IN ('r','p')"""
+    ).fetchall()
+    for table, (policy, role, write_guard) in _POLICIES.items():
+        matches = [row for row in rows if row[0] == table and row[4] == policy]
+        if len(matches) != 1:
+            raise MigrationError(f"Missing expected RLS policy on {table}")
+        _, enabled, forced, owner, _, roles, using, check, command, permissive = matches[0]
+        if (not enabled or not forced or set(roles) != {role or owner} or permissive != "PERMISSIVE"
+                or command != ("ALL" if write_guard else "SELECT")
+                or not using or (role and "app.owner_id" not in using)
+                or (write_guard and (not check or role and "app.owner_id" not in check))):
+            raise MigrationError(f"Invalid RLS policy on {table}")
+    app_role = conn.execute(
+        "SELECT rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'history_app'"
+    ).fetchone()
+    if app_role != (False, False):
+        raise MigrationError("history_app must have neither superuser nor BYPASSRLS")
+
+    # The migration owner verifies the catalog while holding an exclusive lock.
+    # This transactional toggle is never visible to another session.
+    conn.execute("ALTER TABLE coach_l1.assessment_versions NO FORCE ROW LEVEL SECURITY")
+    active = conn.execute(
+        """SELECT version_code, questions_json, scoring_rules_json
+           FROM coach_l1.assessment_versions WHERE owner_id IS NULL AND is_active"""
+    ).fetchall()
+    conn.execute("ALTER TABLE coach_l1.assessment_versions FORCE ROW LEVEL SECURITY")
+    expected = (assessment["version_code"], assessment["questions_json"], assessment["scoring_rules_json"])
+    if len(assessment["questions_json"]) != 15 or active != [expected]:
+        raise MigrationError("Expected the configured published 15-question assessment")
+    return expected[0], len(expected[1])
+
+
+def run_migrations(conn, directory=MIGRATION_DIR):
+    """Apply 018–022 exactly once per checksum, then verify within the same transaction."""
+    patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
+    _, _, assessment = load_configuration()
+    applied, existing = [], []
+    with conn.transaction():
+        conn.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED")
+        conn.execute("SET LOCAL search_path = pg_catalog")
+        conn.execute("SELECT pg_catalog.pg_advisory_xact_lock(18022, 4)")
+        baseline = conn.execute(
+            """SELECT to_regclass('auth_l1.owners') IS NOT NULL AS auth_ready,
+                      to_regclass('history_l1.folders') IS NOT NULL AS history_ready,
+                      current_user <> 'history_app' AS migration_role"""
+        ).fetchone()
+        if baseline != (True, True, True):
+            raise MigrationError("Requires Phase 3 through migration 017 and the migration owner")
+
+        conn.execute("CREATE SCHEMA IF NOT EXISTS coach_release")
+        conn.execute("REVOKE ALL ON SCHEMA coach_release FROM PUBLIC, history_app")
+        conn.execute(
+            """CREATE TABLE IF NOT EXISTS coach_release.migrations (
+                   name text PRIMARY KEY, sha256 text NOT NULL,
+                   applied_at timestamptz NOT NULL DEFAULT clock_timestamp()
+               )"""
+        )
+        conn.execute("REVOKE ALL ON coach_release.migrations FROM PUBLIC, history_app")
+        recorded = dict(conn.execute("SELECT name, sha256 FROM coach_release.migrations").fetchall())
+        if set(recorded) != set(MIGRATIONS[:len(recorded)]):
+            raise MigrationError("Phase 4 migration ledger is not a prefix of this release")
+        for name, checksum, sql in patches:
+            if name in recorded:
+                if recorded[name] != checksum:
+                    raise MigrationError(f"Checksum mismatch: {name}")
+                existing.append(name)
+            else:
+                conn.execute(sql)
+                conn.execute("INSERT INTO coach_release.migrations (name, sha256) VALUES (%s, %s)",
+                             (name, checksum))
+                applied.append(name)
+        version, questions = _verify(conn, assessment)
+    return MigrationResult(tuple(applied), tuple(existing), version, questions)
