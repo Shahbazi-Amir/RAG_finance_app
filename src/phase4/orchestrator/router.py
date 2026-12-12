@@ -1,6 +1,7 @@
 """Bounded model routing with a deterministic retrieval fallback."""
 
 from dataclasses import replace
+from contextvars import ContextVar
 import json
 import logging
 import re
@@ -8,11 +9,37 @@ from time import monotonic
 from urllib import request
 
 from .prompts import SYSTEM_PROMPT
-from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, OrchestratorDecision
+from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
 
 TIMEOUT_SECONDS = 9
 MAX_RESPONSE_BYTES = 16384
 logger = logging.getLogger(__name__)
+_card_choice = ContextVar("memar_card_choice", default=None)
+_card_listener = ContextVar("memar_card_listener", default=None)
+
+
+def listen_for_memar_card(question, callback):
+    """Connect the existing presentation loader with the model's decision in this worker."""
+    decision = _card_choice.get()
+    _card_choice.set(None)
+    _card_listener.set(None)
+    if decision is not None and decision[0] is question:
+        if decision[1]:
+            callback(decision[1])
+    else:
+        _card_listener.set((question, callback))
+
+
+def _publish_card_choice(question, card):
+    listener = _card_listener.get()
+    _card_listener.set(None)
+    _card_choice.set(None)
+    if listener is not None and listener[0] is question:
+        if card:
+            listener[1](card)
+    else:
+        _card_choice.set((question, card))
+
 
 
 def gateway_transport(endpoint, secret):
@@ -49,7 +76,7 @@ def _parse(content, turns):
     fenced = re.fullmatch(r"```json[ \t]*\r?\n(.*?)\r?\n```", content, re.DOTALL)
     doc = json.loads(fenced[1] if fenced else content, object_pairs_hook=_unique_fields)
     if not isinstance(doc, dict) or doc.keys() - {
-        "action", "intent", "reply_text", "standalone_query", "safety_flag",
+        "action", "intent", "reply_text", "standalone_query", "safety_flag", "memar_card",
     }:
         raise ValueError("ROUTER_INVALID_FIELDS")
     action, intent = doc["action"], doc["intent"]
@@ -66,7 +93,12 @@ def _parse(content, turns):
         raise ValueError("ROUTER_INVALID_REPLY")
     if flag != ("NO_SIGNAL" if intent == "INVESTMENT_SIGNAL_GUARDRAIL" else None):
         raise ValueError("ROUTER_INVALID_SAFETY_FLAG")
-    return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag)
+    card = doc.get("memar_card")
+    if card is not None and (not isinstance(card, str) or card not in MEMAR_CARDS
+                             or intent not in ("FINANCIAL_KB", "FOLLOW_UP_RAG")):
+        raise ValueError("ROUTER_INVALID_MEMAR_CARD")
+    return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
+                                memar_card=card)
 
 
 class Orchestrator:
@@ -128,4 +160,5 @@ class Orchestrator:
             "latency_ms": decision.latency_ms, "fallback_used": decision.fallback_used,
             "memory_turns": len(turns),
         }))
+        _publish_card_choice(question, decision.memar_card)
         return decision

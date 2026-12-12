@@ -4,6 +4,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {api,HistoryFailure,type CoachCard,type ChatUiCard} from '../history/client';
 import {BidiText} from './answer-markdown';
 import {MyReviews} from './review-panels';
+import {MemarChatCard,MemarProfile,WorksheetPanel} from './memar-panels';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
 export {BidiText} from './answer-markdown';
 
@@ -66,6 +67,8 @@ export function ChatUiCards({cards,onNavigate,onAdd,csrf}:{
         </dl>
         {onNavigate&&<button type="button" className="secondary" onClick={()=>onNavigate('assessment')}>رفتن به آزمون</button>}
       </section>;
+      if(card.kind!=='action_30d')return <MemarChatCard key={card.kind} card={card} csrf={csrf}
+        onProfile={onNavigate?()=>onNavigate('profile'):undefined}/>;
       return <section key={card.kind} className="coach-result" dir="rtl">
         <strong>اقدام پیشنهادی <bdi>۳۰</bdi>روزه</strong>
         <span><BidiText text={card.title}/></span>
@@ -214,6 +217,9 @@ function ProfilePanel({csrf}:{csrf:string}){
       <div><dt>پوشش صندوق اضطراری</dt><dd><bdi>{metrics.emergency_coverage_months===null?'—':number.format(metrics.emergency_coverage_months)}</bdi> ماه</dd></div>
       <div><dt>وضعیت سلامت مالی</dt><dd><Status status={metrics.status}/></dd></div>
     </dl>}
+    {loaded&&<MemarProfile csrf={csrf} refresh={reviewRefresh} onSave={()=>{setReviewRefresh(value=>value+1);
+      void coachApi<ProfileData>('profile').then(show).catch(cause=>setError(requestError(cause)));
+    }}/>}
     {loaded&&<MyReviews key={reviewRefresh} csrf={csrf} sourceType="profile_risk" canRequest={Boolean(metrics)}/>}
   </>;
 }
@@ -431,6 +437,8 @@ function ActionsPanel({csrf}:{csrf:string}){
   }
   return <>
     <h2>برنامه اقدام</h2>
+    <WorksheetPanel csrf={csrf} onActions={()=>void coachApi<{items:ActionTask[]}>('actions')
+      .then(data=>setTasks(data.items)).catch(cause=>setError(requestError(cause)))}/>
     {error&&<p role="alert">{error}</p>}
     <div className="coach-form-footer">
       <button type="button" disabled={Boolean(busy)||loading} onClick={()=>void add(true)}>ساخت برنامهٔ پیشنهادی</button>

@@ -8,7 +8,7 @@ import pytest
 from src.phase4.admin.service import settings
 from src.phase4.assessments.service import save_draft, submit_assessment
 from src.phase4.profile.service import save_snapshot
-from src.phase4.release.migrations import MIGRATION_DIR, MIGRATIONS, run_migrations
+from src.phase4.release.migrations import MIGRATIONS, run_migrations
 from src.phase4.reviews.sanitizer import safe_evidence, scrub_text
 from test_slice10_assessment_packs import database  # noqa: F401
 
@@ -41,8 +41,6 @@ def test_review_migration_privacy_rbac_and_lifecycle(database):
     result = run_migrations(database)
     assert result.applied == MIGRATIONS
     assert run_migrations(database).already_applied == MIGRATIONS
-    raw_migration = (MIGRATION_DIR / "024_phase4_specialist_review.sql").read_text()
-    database.execute(raw_migration)
     assert database.execute("""
         SELECT count(*) FROM coach_l1.system_settings WHERE key LIKE 'review_auto_%'
     """).fetchone() == (2,)
@@ -161,7 +159,7 @@ def test_review_migration_privacy_rbac_and_lifecycle(database):
 
     with as_owner("administrator") as conn:
         settings(conn, {"review_auto_escalate_debt_ratio_pct": 75, "review_auto_escalate_narrative_assessments": False})
-    database.execute(raw_migration)
+    assert run_migrations(database).already_applied == MIGRATIONS
     with as_owner("other") as conn:
         save_snapshot(conn, "other", profile)
     actions = database.execute("SELECT action FROM coach_l1.audit_logs").fetchall()

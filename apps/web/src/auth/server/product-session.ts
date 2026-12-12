@@ -63,6 +63,12 @@ async function privateConfig(){
 const coachRoutes={
   'profile-read':['GET','/v1/profile'],
   'profile-save':['POST','/v1/profile'],
+  'memar-summary':['GET','/v1/profile/memar-summary'],
+  'memar-profile-save':['PUT','/v1/profile/memar-summary'],
+  'worksheet-list':['GET','/v1/worksheets'],
+  'worksheet-create':['POST','/v1/worksheets'],
+  'worksheet-update':['PUT','/v1/worksheets/'],
+  'worksheet-actions':['POST','/v1/worksheets/'],
   'assessment-active':['GET','/v1/assessments/active'],
   'assessment-draft':['GET','/v1/assessments/draft'],
   'assessment-save':['PUT','/v1/assessments/draft'],
@@ -108,14 +114,16 @@ export async function productRequest(
   const coachWrite=coach&&coach[0]!=='GET';
   const packVersionAction=/^admin-pack-(update|validate|publish|archive|export)$/.exec(operation)?.[1];
   const reviewAction=/^review-(consent|detail|claim|decision)$/.exec(operation)?.[1];
-  const coachId=reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
+  const worksheetItem=operation==='worksheet-update'||operation==='worksheet-actions';
+  const coachId=worksheetItem?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
   const coachQuery=operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
+    operation==='worksheet-list'?/^(?:\?worksheet_type=(?:purchase_filter|investment_charter|risk_insurance_checklist|money_beliefs))?$/:
     operation==='review-queue'?/^(?:\?(?:status=(?:pending|in_review|approved|needs_clarification|closed)(?:&priority=(?:normal|high|urgent))?|priority=(?:normal|high|urgent)))?$/:
     operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:
     /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
   if(coach&&(!coachQuery.test(query)||!coachId.test(operationId)||
-    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('admin-pack-')?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
+    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -152,7 +160,7 @@ export async function productRequest(
   const c=await privateConfig();
   const packActionSuffix=packVersionAction&&packVersionAction!=='update'?'/'+packVersionAction:'';
   const reviewSuffix=reviewAction&&reviewAction!=='detail'?'/'+reviewAction:'';
-  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix:isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -216,7 +224,7 @@ export async function productRequest(
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         };
         if(metadata.status===200&&(isList||isMessages||operation==='admin-pack-list'||
-          operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail')){
+          operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});
           return;

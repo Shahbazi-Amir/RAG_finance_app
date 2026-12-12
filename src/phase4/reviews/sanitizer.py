@@ -61,8 +61,15 @@ def project_review(row):
 
 def safe_evidence(data):
     numeric = {"monthly_income_toman", "monthly_expenses_toman", "monthly_installments_toman",
-               "emergency_fund_toman", "debt_to_income", "score"}
+               "emergency_fund_toman", "debt_to_income", "score", "amount", "item_count", "completed_steps", "uninsured_count"}
     selected = {key: data[key] for key in numeric & data.keys() if type(data[key]) in (int, float)}
+    for key, allowed in (
+        ("worksheet_type", ("purchase_filter", "investment_charter", "risk_insurance_checklist", "money_beliefs")),
+        ("worksheet_status", ("draft", "active", "completed")),
+        ("recommendation", ("decline", "defer", "consider_alternative", "buy")),
+    ):
+        if data.get(key) in allowed:
+            selected[key] = data[key]
     if data.get("renderer_type") in {"radar_24", "radar_6", "ladder_5", "allocation_band", "standard_likert"}:
         selected["renderer_type"] = data["renderer_type"]
     if type(data.get("narrative_present")) is bool:

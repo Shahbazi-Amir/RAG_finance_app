@@ -409,7 +409,11 @@ export type ChatUiCard=
   | {kind:'financial_health';origin:'profile'|'message';dti?:number|null;savings_rate?:number|null;
       emergency_coverage_months?:number|null;score?:number;status?:'سبز'|'زرد'|'قرمز';savings_shortfall_toman?:string}
   | {kind:'capability_ladder';current:string;next:string|null;focus:string}
-  | {kind:'action_30d';title:string;category:'budget'|'debt'|'savings'|'emergency'|'planning'};
+  | {kind:'action_30d';title:string;category:'budget'|'debt'|'savings'|'emergency'|'planning'}
+  | {kind:'purchase_filter_card';annual_rate_pct:number}
+  | {kind:'investment_charter_card'}
+  | {kind:'three_funds_card';progress_pct:number|null;is_emergency_complete:boolean|null;
+      rates_pct:{emergency:number;savings:number;giving:number}|null};
 
 export function decodeChatUiCards(input:unknown):ChatUiCard[]{
   if(!Array.isArray(input)||input.length>3)return [];
@@ -445,6 +449,20 @@ export function decodeChatUiCards(input:unknown):ChatUiCard[]{
       if(!only(['title','category'])||!text(value.title,160)||
          (category!=='budget'&&category!=='debt'&&category!=='savings'&&category!=='emergency'&&category!=='planning'))continue;
       cards.push({kind,title:value.title,category});
+    }else if(kind==='purchase_filter_card'||kind==='investment_charter_card'||kind==='three_funds_card'){
+      const pct=(input:unknown):input is number=>typeof input==='number'&&Number.isFinite(input)&&input>=0&&input<=100;
+      if(kind==='purchase_filter_card'&&(!only(['annual_rate_pct'])||!pct(value.annual_rate_pct)))continue;
+      if(kind==='investment_charter_card'&&!only([]))continue;
+      if(kind==='three_funds_card'){
+        const rates=value.rates_pct;
+        if(!only(['progress_pct','is_emergency_complete','rates_pct'])||
+          value.progress_pct!==null&&!pct(value.progress_pct)||
+          value.is_emergency_complete!==null&&typeof value.is_emergency_complete!=='boolean'||
+          rates!==null&&(!rates||typeof rates!=='object'||Array.isArray(rates)||
+            Object.keys(rates).length!==3||
+            !['emergency','savings','giving'].every(key=>pct((rates as Record<string,unknown>)[key]))))continue;
+      }
+      cards.push(value as ChatUiCard);
     }else continue;
     kinds.add(kind);
   }

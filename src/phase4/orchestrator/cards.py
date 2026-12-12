@@ -6,6 +6,7 @@ import re
 
 from src.phase4.calculators.currency import normalize_toman
 from src.phase4.calculators.health import calc_financial_health
+from src.phase4.orchestrator.schemas import MEMAR_CARDS
 from src.phase4.domain.ladder import LADDER, assess_ladder, stage_actions
 
 
@@ -106,6 +107,18 @@ def build_presentation(snapshot=None, assessment=None, *, figures=None, summary=
     return ChatPresentation(summary, project_ui_cards(cards), reply)
 
 
+def memar_card(kind, result):
+    if kind == "purchase_filter_card":
+        return {"kind": kind, "annual_rate_pct": result["rules"]["memar_opportunity_cost_annual_rate_pct"]}
+    if kind == "investment_charter_card":
+        return {"kind": kind}
+    funds = result["summary"]["three_funds"] if result["summary"] else None
+    if funds is None:
+        return {"kind": kind, "progress_pct": None, "is_emergency_complete": None, "rates_pct": None}
+    return {"kind": kind, "progress_pct": funds["emergency_progress_pct"],
+            "is_emergency_complete": funds["is_emergency_complete"], "rates_pct": funds["monthly_rates_pct"]}
+
+
 def _number(value):
     return type(value) is int or (type(value) is float and isfinite(value))
 
@@ -120,6 +133,8 @@ def project_ui_cards(cards):
         if not isinstance(card, dict):
             continue
         kind = card.get("kind")
+        if not isinstance(kind, str):
+            continue
         if kind == "financial_health":
             metrics = {"dti", "savings_rate", "emergency_coverage_months", "score", "status"}
             accepted = (
@@ -146,6 +161,21 @@ def project_ui_cards(cards):
             accepted = (card.keys() == {"kind", "title", "category"}
                         and all(isinstance(card[key], str) for key in ("title", "category"))
                         and (card["title"], card["category"]) in _ACTIONS)
+        elif kind in MEMAR_CARDS:
+            def percent(value):
+                return _number(value) and 0 <= value <= 100
+
+            if kind == "purchase_filter_card":
+                accepted = card.keys() == {"kind", "annual_rate_pct"} and percent(card["annual_rate_pct"])
+            elif kind == "investment_charter_card":
+                accepted = card.keys() == {"kind"}
+            else:
+                rates = card.get("rates_pct")
+                accepted = (card.keys() == {"kind", "progress_pct", "is_emergency_complete", "rates_pct"}
+                            and (card["progress_pct"] is None or percent(card["progress_pct"]))
+                            and (card["is_emergency_complete"] is None or type(card["is_emergency_complete"]) is bool)
+                            and (rates is None or isinstance(rates, dict) and rates.keys() == {"emergency", "savings", "giving"}
+                                 and all(percent(value) for value in rates.values())))
         else:
             continue
         if accepted and kind not in kinds:

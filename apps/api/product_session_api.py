@@ -31,6 +31,7 @@ from apps.api.routers.admin import build_admin_router
 from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.assessments import build_assessments_router
 from apps.api.routers.reviews import build_reviews_router
+from apps.api.routers.memar import build_memar_router
 from apps.api.routers.profile import build_profile_router
 from src.phase3.rag_runtime.staging_no_dispatch import prepare_post_commit_no_dispatch
 from src.phase3.rag_runtime.claim_citation_graph import (
@@ -82,7 +83,7 @@ from repository import (
     update_conversation_sidebar, list_folders, mutate_folder,
 )
 from src.phase3.storage.postgres.service_replay import PostgresDurableReplayStore
-from src.phase4.assessments.context import load_chat_presentation, load_context_for_owner
+from src.phase4.assessments.context import attach_memar_card, load_chat_presentation, load_context_for_owner
 from src.phase4.orchestrator.cards import build_presentation, message_finances, project_ui_cards
 
 app = FastAPI(title="Product Session API H1 isolated", docs_url=None,
@@ -255,6 +256,7 @@ app.include_router(build_assessments_router(_signed_history, _HISTORY_ERRORS, _h
 app.include_router(build_actions_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_admin_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_reviews_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_memar_router(_signed_history, _HISTORY_ERRORS, _history_error))
 
 
 def _assessment_chat_context(owner):
@@ -266,10 +268,11 @@ def _assessment_chat_presentation(owner, question):
     try:
         with _conn("history") as conn, conn.transaction():
             conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
-            return load_chat_presentation(conn, owner, figures)
+            presentation = load_chat_presentation(conn, owner, figures)
     except (psycopg.Error, OSError, RuntimeError):
         logging.getLogger(__name__).warning("PHASE4_CHAT_PRESENTATION_UNAVAILABLE")
-        return build_presentation(figures=figures)
+        presentation = build_presentation(figures=figures)
+    return attach_memar_card(presentation, _conn, owner, question)
 
 _HISTORY_EVENT_LOCK = threading.Lock()
 

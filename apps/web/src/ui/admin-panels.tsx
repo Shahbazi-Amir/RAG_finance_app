@@ -12,8 +12,22 @@ type Membership={org_slug:string;org_name:string;role:Role;is_active:boolean};
 type User={user_id:string;has_profile:boolean;submitted_assessments:number;completed_actions:number;memberships:Membership[]};
 type UserPage={items:User[];next_cursor:string|null};
 type Knowledge={status:'unconfigured'|'ready'|'maintenance'|'disabled';label?:string};
+const memarRules={
+  memar_emergency_rate_pct:['سهم اضطراری (درصد)',10],
+  memar_savings_rate_initial_pct:['سهم اولیهٔ پس‌انداز (درصد)',5],
+  memar_savings_rate_post_emergency_pct:['پس‌انداز پس از تکمیل اضطراری (درصد)',15],
+  memar_giving_rate_pct:['سهم یاری دیگران (درصد)',5],
+  memar_emergency_months_min:['حداقل ماه اضطراری',3],
+  memar_emergency_months_max:['حداکثر ماه اضطراری',9],
+  memar_emergency_months_default:['ماه اضطراری پیش‌فرض',6],
+  memar_housing_debt_cap_pct:['سقف اجاره و اقساط (درصد)',50],
+  memar_opportunity_cost_annual_rate_pct:['نرخ سالانهٔ هزینه‌فرصت (درصد)',30],
+} as const;
+type MemarRule=keyof typeof memarRules;
+const ruleKeys=Object.keys(memarRules) as MemarRule[];
+const defaultRules=Object.fromEntries(ruleKeys.map(key=>[key,String(memarRules[key][1])])) as Record<MemarRule,string>;
 type Settings={threshold_version?:string;knowledge_sources?:Knowledge;
-  review_auto_escalate_debt_ratio_pct?:number;review_auto_escalate_narrative_assessments?:boolean};
+  review_auto_escalate_debt_ratio_pct?:number;review_auto_escalate_narrative_assessments?:boolean}&Partial<Record<MemarRule,number>>;
 type Overview={users:number;profiles:number;submitted_assessments:number;action_completion_rate:number;knowledge_sources:Knowledge};
 type StatusKey='green'|'yellow'|'red';
 type Priority='debt'|'savings'|'emergency';
@@ -54,6 +68,7 @@ export function AdminPanel({csrf}:{csrf:string}){
   const [version,setVersion]=useState('');
   const [debtThreshold,setDebtThreshold]=useState('50');
   const [narrative,setNarrative]=useState(true);
+  const [financialRules,setFinancialRules]=useState(defaultRules);
   const [sourceStatus,setSourceStatus]=useState<Knowledge['status']>('unconfigured');
   const [sourceLabel,setSourceLabel]=useState('');
   const [loaded,setLoaded]=useState(false);
@@ -73,6 +88,7 @@ export function AdminPanel({csrf}:{csrf:string}){
       setVersion(settings.threshold_version??'');
       setDebtThreshold(String(settings.review_auto_escalate_debt_ratio_pct??50));
       setNarrative(settings.review_auto_escalate_narrative_assessments??true);
+      setFinancialRules(Object.fromEntries(ruleKeys.map(key=>[key,String(settings[key]??memarRules[key][1])])) as Record<MemarRule,string>);
       setSourceStatus(settings.knowledge_sources?.status??'unconfigured');
       setSourceLabel(settings.knowledge_sources?.label??'');
     }).catch(error=>{if(!signal.aborted)setError(errorMessage(error));})
@@ -112,6 +128,7 @@ export function AdminPanel({csrf}:{csrf:string}){
         ...(version.trim()?{threshold_version:version.trim()}:{}),
         review_auto_escalate_debt_ratio_pct:Number(debtThreshold),
         review_auto_escalate_narrative_assessments:narrative,
+        ...Object.fromEntries(ruleKeys.map(key=>[key,Number(financialRules[key])])),
         ...(sourceLabel.trim()?{knowledge_sources:{label:sourceLabel.trim(),status:sourceStatus}}:{}),
       },csrf);
       const knowledge=result.knowledge_sources;
@@ -174,6 +191,16 @@ export function AdminPanel({csrf}:{csrf:string}){
             <label className="coach-choice"><input type="checkbox" checked={narrative}
               onChange={event=>setNarrative(event.target.checked)}/>ارجاع خودکار پاسخ‌های تشریحی</label>
           </div>
+          <fieldset>
+            <legend>قواعد مالی معمار عمارت</legend>
+            <div className="coach-fields">{ruleKeys.map(key=>{
+              const months=key.includes('_months_');
+              return <label key={key}>{memarRules[key][0]}
+                <input type="number" min={months?3:0} max={months?9:100} step={1} required value={financialRules[key]}
+                  onChange={event=>setFinancialRules({...financialRules,[key]:event.target.value})}/>
+              </label>;
+            })}</div>
+          </fieldset>
           <button type="submit">ذخیرهٔ تنظیمات</button>
         </fieldset>
       </form>

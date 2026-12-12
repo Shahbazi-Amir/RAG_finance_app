@@ -2,6 +2,8 @@
 
 from dataclasses import dataclass
 
+MEMAR_CARDS = frozenset({"purchase_filter_card", "three_funds_card", "investment_charter_card"})
+
 ALLOWED_ACTIONS = frozenset({"DIRECT_REPLY", "CLARIFY", "CALL_RAG"})
 INTENT_ACTIONS = {
     "GREETING_SMALLTALK": {"DIRECT_REPLY"},
@@ -25,3 +27,5 @@ class OrchestratorDecision:
     safety_flag: str | None = None
     fallback_used: bool = False
     latency_ms: int = 0
+
+    memar_card: str | None = None

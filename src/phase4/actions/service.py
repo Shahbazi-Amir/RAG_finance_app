@@ -39,6 +39,16 @@ def _insert(conn, owner, title, category, priority, source, key=None):
     ).fetchone()
 
 
+def worksheet_action(conn, owner, title, key):
+    row = _insert(conn, owner, title, "planning", "medium", "manual", key)
+    if row is not None:
+        return row
+    return conn.execute(
+        f"SELECT {_COLUMNS} FROM coach_l1.action_tasks WHERE user_id=%s AND suggestion_key=%s",
+        (owner, key),
+    ).fetchone()
+
+
 def _suggest(conn, owner):
     snapshot = latest_snapshot(conn, owner)
     attempt = conn.execute(

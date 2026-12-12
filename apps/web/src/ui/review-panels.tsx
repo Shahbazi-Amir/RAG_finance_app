@@ -12,7 +12,9 @@ type Case={case_code:string;status:keyof typeof statuses;priority:keyof typeof p
   verified_by_specialist?:boolean;final_specialist_response?:string|null;clarification?:string|null};
 type Evidence={answers?:{question:number;value:string}[];narrative_present?:boolean;renderer_type?:string;
   monthly_income_toman?:number;monthly_expenses_toman?:number;monthly_installments_toman?:number;
-  emergency_fund_toman?:number;debt_to_income?:number;score?:number};
+  emergency_fund_toman?:number;debt_to_income?:number;score?:number;worksheet_type?:string;
+  worksheet_status?:string;recommendation?:string;amount?:number;item_count?:number;
+  completed_steps?:number;uninsured_count?:number};
 type Detail=Case&{anonymized_payload_json:Evidence;ai_draft_analysis:{summary:string;next_step:string};
   notes:{visibility:'user_visible'|'internal_specialist';body:string}[];contact_identity?:Contact;
   claimed_by_me?:boolean;can_decide:boolean};
@@ -119,6 +121,29 @@ const metrics=[
   ['debt_to_income','نسبت اقساط به درآمد'],['score','نمرهٔ آزمون'],
 ] as const;
 
+const worksheetKinds:Record<string,string>={
+  purchase_filter:'فیلتر خرید و هزینه‌فرصت',investment_charter:'منشور سرمایه‌گذاری',
+  risk_insurance_checklist:'پوشش ریسک و بیمهٔ دارایی‌ها',money_beliefs:'نگرش‌های مالی',
+};
+const purchaseRecommendations:Record<string,string>={
+  buy:'خرید',defer:'تعویق',consider_alternative:'بررسی جایگزین',decline:'انصراف',
+};
+
+function WorksheetEvidence({evidence}:{evidence:Evidence}){
+  if(!evidence.worksheet_type)return null;
+  return <section>
+    <h4>{worksheetKinds[evidence.worksheet_type]}</h4>
+    <dl className="coach-metrics">
+      {(['item_count','completed_steps','uninsured_count'] as const).map((key,i)=>evidence[key]!==undefined&&
+        <div key={key}><dt>{['تعداد موارد','گام‌های تکمیل‌شده','موارد بدون پوشش'][i]}</dt>
+          <dd><bdi>{number.format(evidence[key])}</bdi></dd></div>)}
+      {evidence.recommendation&&<div><dt>نتیجهٔ فیلتر</dt>
+        <dd>{purchaseRecommendations[evidence.recommendation]}</dd></div>}
+      {evidence.amount!==undefined&&<div><dt>مبلغ ثبت‌شده</dt><dd><bdi>{number.format(evidence.amount)} تومان</bdi></dd></div>}
+    </dl>
+  </section>;
+}
+
 export function SpecialistPanel({csrf}:{csrf:string}){
   const [items,setItems]=useState<Case[]>([]);
   const [status,setStatus]=useState('');
@@ -190,6 +215,7 @@ export function SpecialistPanel({csrf}:{csrf:string}){
             <dd><bdi>{number.format(key==='debt_to_income'?100*value:value)}{key==='debt_to_income'?'٪':
               key==='score'?'':' تومان'}</bdi></dd></div>;
         })}</dl>
+        <WorksheetEvidence evidence={detail.anonymized_payload_json}/>
         {detail.anonymized_payload_json.narrative_present&&<p>کاربر یادداشت تشریحی ثبت کرده است.</p>}
         {Boolean(detail.anonymized_payload_json.answers?.length)&&<details><summary>پاسخ‌های ساخت‌یافته</summary>
           <ul>{detail.anonymized_payload_json.answers?.map(answer=><li key={answer.question}>

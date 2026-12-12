@@ -12,6 +12,15 @@ import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
 function coachOperation(parts:string[],method:string):CoachOperation|undefined{
+  if(parts[0]==='profile'&&parts[1]==='memar-summary'&&parts.length===2)
+    return method==='GET'?'memar-summary':method==='PUT'?'memar-profile-save':undefined;
+  if(parts[0]==='worksheets'){
+    if(parts.length===1)return method==='GET'?'worksheet-list':method==='POST'?'worksheet-create':undefined;
+    if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(parts[1]??''))return;
+    if(parts.length===2&&method==='PUT')return 'worksheet-update';
+    if(parts.length===3&&parts[2]==='to-actions'&&method==='POST')return 'worksheet-actions';
+    return;
+  }
   if(parts[0]==='reviews'){
     if(parts.length===2&&parts[1]==='my'&&method==='GET')return 'review-my';
     if(parts.length===2&&parts[1]==='request'&&method==='POST')return 'review-request';
@@ -133,7 +142,13 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     if(cancelling&&!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     let signedQuery='',rawBody='';
     if(coach){
-      if(coach==='review-queue'){
+      if(coach==='worksheet-list'){
+        const kind=query.get('worksheet_type');
+        if(query.size!==Number(kind!==null)||kind!==null&&
+           !['purchase_filter','investment_charter','risk_insurance_checklist','money_beliefs'].includes(kind))
+          return new Response(null,{status:422,headers:noStore});
+        if(kind!==null)signedQuery='?worksheet_type='+kind;
+      }else if(coach==='review-queue'){
         const status=query.get('status'),priority=query.get('priority');
         if(query.size!==Number(status!==null)+Number(priority!==null)||
            status!==null&&!['pending','in_review','approved','needs_clarification','closed'].includes(status)||
@@ -154,7 +169,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
-        const bounded=await boundedJsonBody(request,coach.startsWith('admin-pack-')?60_000:coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096);
+        const bounded=await boundedJsonBody(request,coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096);
         if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
         try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
         catch{return new Response(null,{status:422,headers:noStore});}
@@ -222,7 +237,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,coach==='review-consent'?path[1]:
+        operation,active,signedQuery,coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'?path[1]:
           coach&&/^review-(detail|claim|decision)$/.test(coach)?path[2]:coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
           thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)

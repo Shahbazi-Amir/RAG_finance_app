@@ -3,6 +3,8 @@
 import json
 import re
 
+from src.phase4.calculators.memar_engine import DEFAULTS, MONTHS, validate_rules
+
 
 class AccessDenied(Exception):
     """The authenticated owner lacks the required scope."""
@@ -59,9 +61,17 @@ def settings(conn, payload=None):
     if payload is not None:
         if not isinstance(payload, dict) or not payload or payload.keys() - {
             "threshold_version", "knowledge_sources", "review_auto_escalate_debt_ratio_pct",
-            "review_auto_escalate_narrative_assessments",
+            "review_auto_escalate_narrative_assessments", *DEFAULTS,
         }:
             raise ValueError("invalid settings fields")
+        financial_rules = {key: payload[key] for key in DEFAULTS.keys() & payload.keys()}
+        if financial_rules:
+            validate_rules(financial_rules)
+            if set(MONTHS) & financial_rules.keys():
+                conn.execute("SELECT pg_advisory_xact_lock(25,1)")
+                current = _authorized_result(conn, "SELECT coach_l1.coach_admin_settings(NULL) AS result")
+                validate_rules({**DEFAULTS, **{key: current[key] for key in DEFAULTS.keys() & current.keys()},
+                                **financial_rules}, complete=True)
         if "review_auto_escalate_debt_ratio_pct" in payload:
             threshold = payload["review_auto_escalate_debt_ratio_pct"]
             if type(threshold) is not int or not 0 <= threshold <= 100:
