@@ -1815,6 +1815,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             }}
             onChange={e=>setDrafts(all=>({...all,[selected]:e.target.value}))}
             placeholder="سؤال خود را به فارسی بنویسید…"/>
+          {verifiedPage&&<button type="button" className="secondary" onClick={()=>{
+            openCoachTab('profile');
+            window.setTimeout(()=>document.getElementById('document-ingestion')?.scrollIntoView({block:'start'}),75);
+          }}>بارگذاری سند</button>}
           {stoppable?<button type="button" className="secondary" data-testid="history-stop"
             aria-label="توقف ارسال" onClick={()=>stopAttempt(stoppable)}>■ توقف</button>:
           <button type="submit" className="primary" data-testid="history-send"

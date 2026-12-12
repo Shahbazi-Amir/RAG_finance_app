@@ -14,5 +14,6 @@ COPY infra/phase4 /srv/release/infra/phase4
 COPY infra/nb23-v4 /srv/release/infra/nb23-v4
 COPY infra/postgres/migrations /srv/release/infra/postgres/migrations
 COPY scripts/phase4 /srv/release/scripts/phase4
-RUN groupadd -g 11001 api && useradd -u 11001 -g 11001 -m api
+RUN groupadd -g 11001 api && useradd -u 11001 -g 11001 -m api \
+    && install -d -m 0700 -o 11001 -g 11001 /var/lib/ragfinance/uploads
 USER 11001:11001

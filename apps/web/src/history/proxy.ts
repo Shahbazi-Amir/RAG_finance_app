@@ -3,7 +3,7 @@
  * Node regression tests; no test-only implementation of the forwarding path.
  * The core limits application-collected bytes, not upstream Node/proxy buffers.
  */
-import { boundedJsonBody,hasEmptyBody } from './bounded-body.ts';
+import { boundedJsonBody,boundedMultipartBody,hasEmptyBody } from './bounded-body.ts';
 import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
 import {productRequest,type CoachOperation} from '../auth/server/product-session.ts';
@@ -12,6 +12,18 @@ import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
 function coachOperation(parts:string[],method:string):CoachOperation|undefined{
+  if(parts[0]==='documents'){
+    if(parts.length===1&&method==='GET')return 'document-list';
+    if(parts.length===2&&parts[1]==='upload'&&method==='POST')return 'document-upload';
+    const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+    if(parts.length===2&&uuid.test(parts[1]))
+      return method==='GET'?'document-detail':method==='DELETE'?'document-delete':undefined;
+    if(parts[1]!=='drafts'||!uuid.test(parts[2]??''))return;
+    if(parts.length===3&&method==='PUT')return 'document-edit';
+    if(parts.length===4&&method==='POST'&&parts[3]==='confirm')return 'document-confirm';
+    if(parts.length===4&&method==='POST'&&parts[3]==='discard')return 'document-discard';
+    return;
+  }
   if(parts[0]==='profile'&&parts[1]==='memar-summary'&&parts.length===2)
     return method==='GET'?'memar-summary':method==='PUT'?'memar-profile-save':undefined;
   if(parts[0]==='worksheets'){
@@ -141,6 +153,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       return new Response(null,{status:403,headers:noStore});
     if(cancelling&&!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     let signedQuery='',rawBody='';
+    let multipart:{bytes:Uint8Array;contentType:string}|undefined;
     if(coach){
       if(coach==='worksheet-list'){
         const kind=query.get('worksheet_type');
@@ -169,10 +182,21 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
-        const bounded=await boundedJsonBody(request,coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096);
-        if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
-        try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
-        catch{return new Response(null,{status:422,headers:noStore});}
+        if(coach==='document-upload'){
+          const bounded=await boundedMultipartBody(request);
+          if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
+          multipart={bytes:bounded.bytes,contentType:request.headers.get('content-type')??''};
+        }else if(coach==='document-delete'){
+          if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
+        }else{
+          const limit=coach==='document-edit'?350_000:
+            coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:
+            coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096;
+          const bounded=await boundedJsonBody(request,limit);
+          if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
+          try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
+          catch{return new Response(null,{status:422,headers:noStore});}
+        }
       }else if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     }else if(listed||thread){
       if([...query.keys()].some(k=>!(listed?['limit','cursor','view','folder']:['limit','cursor']).includes(k)||
@@ -237,9 +261,10 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'?path[1]:
+        operation,active,signedQuery,coach==='document-detail'||coach==='document-delete'?path[1]:
+          coach&&/^document-(edit|confirm|discard)$/.test(coach)?path[2]:coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'?path[1]:
           coach&&/^review-(detail|claim|decision)$/.test(coach)?path[2]:coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
-          thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody);
+          thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody,multipart);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});
       const response=new Response(actual.stream??actual.body,{

@@ -10,7 +10,7 @@ from src.phase4.assessments.context import attach_memar_card
 from src.phase4.calculators.memar_engine import DEFAULTS, financial_summary, purchase_filter
 from src.phase4.orchestrator.cards import build_presentation, project_ui_cards
 from src.phase4.orchestrator.router import Orchestrator
-from src.phase4.release.migrations import MIGRATION_DIR, MIGRATIONS, run_migrations
+from src.phase4.release.migrations import MIGRATIONS, run_migrations
 from test_slice10_assessment_packs import database  # noqa: F401
 from test_slice7_eval_and_e2e import stack  # noqa: F401
 
@@ -112,8 +112,6 @@ def test_postgres_memar_profile_worksheets_and_review(database):
 
     assert run_migrations(database).applied == MIGRATIONS
     assert run_migrations(database).already_applied == MIGRATIONS
-    migration = (MIGRATION_DIR / "025_phase4_memar_financial_engine.sql").read_text()
-    database.execute(migration)
     database.execute("""
         INSERT INTO auth_l1.owners VALUES ('worksheet-reviewer');
         INSERT INTO coach_l1.organizations(name,slug) VALUES ('Test','memar-test');
@@ -177,7 +175,7 @@ def test_postgres_memar_profile_worksheets_and_review(database):
         summary = client.get(extended).json()["summary"]
         assert summary["three_funds"]["monthly_rates_pct"]["savings"] == 19
         assert not summary["budget_circle"]["is_over_housing_debt_cap"]
-        database.execute(migration)
+        assert run_migrations(database).already_applied == MIGRATIONS
         assert client.get(extended).json()["rules"]["memar_savings_rate_post_emergency_pct"] == 19
 
         contents = {

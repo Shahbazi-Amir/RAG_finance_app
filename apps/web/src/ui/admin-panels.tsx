@@ -27,7 +27,7 @@ type MemarRule=keyof typeof memarRules;
 const ruleKeys=Object.keys(memarRules) as MemarRule[];
 const defaultRules=Object.fromEntries(ruleKeys.map(key=>[key,String(memarRules[key][1])])) as Record<MemarRule,string>;
 type Settings={threshold_version?:string;knowledge_sources?:Knowledge;
-  review_auto_escalate_debt_ratio_pct?:number;review_auto_escalate_narrative_assessments?:boolean}&Partial<Record<MemarRule,number>>;
+  review_auto_escalate_debt_ratio_pct?:number;review_auto_escalate_narrative_assessments?:boolean;upload_max_size_mb?:number;vision_extraction_enabled?:boolean}&Partial<Record<MemarRule,number>>;
 type Overview={users:number;profiles:number;submitted_assessments:number;action_completion_rate:number;knowledge_sources:Knowledge};
 type StatusKey='green'|'yellow'|'red';
 type Priority='debt'|'savings'|'emergency';
@@ -68,6 +68,8 @@ export function AdminPanel({csrf}:{csrf:string}){
   const [version,setVersion]=useState('');
   const [debtThreshold,setDebtThreshold]=useState('50');
   const [narrative,setNarrative]=useState(true);
+  const [uploadLimit,setUploadLimit]=useState('10');
+  const [vision,setVision]=useState(false);
   const [financialRules,setFinancialRules]=useState(defaultRules);
   const [sourceStatus,setSourceStatus]=useState<Knowledge['status']>('unconfigured');
   const [sourceLabel,setSourceLabel]=useState('');
@@ -88,6 +90,8 @@ export function AdminPanel({csrf}:{csrf:string}){
       setVersion(settings.threshold_version??'');
       setDebtThreshold(String(settings.review_auto_escalate_debt_ratio_pct??50));
       setNarrative(settings.review_auto_escalate_narrative_assessments??true);
+      setUploadLimit(String(settings.upload_max_size_mb??10));
+      setVision(settings.vision_extraction_enabled??false);
       setFinancialRules(Object.fromEntries(ruleKeys.map(key=>[key,String(settings[key]??memarRules[key][1])])) as Record<MemarRule,string>);
       setSourceStatus(settings.knowledge_sources?.status??'unconfigured');
       setSourceLabel(settings.knowledge_sources?.label??'');
@@ -128,6 +132,7 @@ export function AdminPanel({csrf}:{csrf:string}){
         ...(version.trim()?{threshold_version:version.trim()}:{}),
         review_auto_escalate_debt_ratio_pct:Number(debtThreshold),
         review_auto_escalate_narrative_assessments:narrative,
+        upload_max_size_mb:Number(uploadLimit),vision_extraction_enabled:vision,
         ...Object.fromEntries(ruleKeys.map(key=>[key,Number(financialRules[key])])),
         ...(sourceLabel.trim()?{knowledge_sources:{label:sourceLabel.trim(),status:sourceStatus}}:{}),
       },csrf);
@@ -200,6 +205,15 @@ export function AdminPanel({csrf}:{csrf:string}){
                   onChange={event=>setFinancialRules({...financialRules,[key]:event.target.value})}/>
               </label>;
             })}</div>
+          </fieldset>
+          <fieldset>
+            <legend>بارگذاری اسناد</legend>
+            <div className="coach-fields">
+              <label>سقف فایل (مگابایت)<input type="number" min={1} max={10} step={1} required value={uploadLimit}
+                onChange={event=>setUploadLimit(event.target.value)}/></label>
+              <label className="coach-choice"><input type="checkbox" checked={vision}
+                onChange={event=>setVision(event.target.checked)}/>استخراج بینایی برای عکس و PDF</label>
+            </div>
           </fieldset>
           <button type="submit">ذخیرهٔ تنظیمات</button>
         </fieldset>

@@ -72,6 +72,8 @@ def safe_evidence(data):
             selected[key] = data[key]
     if data.get("renderer_type") in {"radar_24", "radar_6", "ladder_5", "allocation_band", "standard_likert"}:
         selected["renderer_type"] = data["renderer_type"]
+    if data.get("document_import") is True:
+        selected["document_import"] = True
     if type(data.get("narrative_present")) is bool:
         selected["narrative_present"] = data["narrative_present"]
     if "answers" in data:

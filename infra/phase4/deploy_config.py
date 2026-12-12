@@ -25,6 +25,8 @@ _DEFAULTS = {
     "P4_RUNTIME_DIR": "/etc/ragfinance-p4",
     "DOMAIN": "ragfinance.ir",
     "IP_TEST_ALLOW_CIDR": "127.0.0.1/32",
+    "PHASE4_VISION_ENABLED": "false", "PHASE4_VISION_API_URL": "", "PHASE4_VISION_API_KEY": "",
+    "PHASE4_VISION_MODEL": "", "PHASE4_UPLOADS_DIR": "/var/lib/ragfinance/uploads",
 }
 _KEYS = {*_DEFAULTS, "DEPLOY_MODE", "SERVER_HOST", "P4_PROJECT", "P4_STATE_DIR", "P4_DB_NAME"}
 _BACKUP_FILES = {"product.dump", "keycloak.dump", "roles.sql", "qdrant.tar", "sqlite.tar", "bundle.json"}
@@ -36,11 +38,18 @@ def config(path):
     for line in path.read_text().splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        match = re.fullmatch(r"([A-Z][A-Z0-9_]*)=([A-Za-z0-9_.:/@-]+)", line.strip())
-        if not match or match[1] not in _KEYS or match[1] in values:
+        match = re.fullmatch(r"([A-Z][A-Z0-9_]*)=([A-Za-z0-9_.:/@+-]*)", line.strip())
+        if (not match or match[1] not in _KEYS or match[1] in values or
+                not match[2] and match[1] not in {"PHASE4_VISION_API_URL", "PHASE4_VISION_API_KEY", "PHASE4_VISION_MODEL"}):
             raise ValueError("Invalid or duplicate deployment setting.")
         values[match[1]] = match[2]
     values = {**_DEFAULTS, **values}
+    root = Path("/var/lib/ragfinance/uploads")
+    uploads = Path(values["PHASE4_UPLOADS_DIR"])
+    if (values["PHASE4_VISION_ENABLED"] not in ("true", "false") or
+            ".." in uploads.parts or root not in (uploads, *uploads.parents)
+            or values["PHASE4_VISION_API_URL"] and not _https(values["PHASE4_VISION_API_URL"])):
+        raise ValueError("Invalid ingestion configuration.")
     mode = values["DEPLOY_MODE"]
     project, db = values["P4_PROJECT"], values["P4_DB_NAME"]
     if mode not in ("ip_test", "production") or not re.fullmatch(r"ragfinance-p4-[a-z0-9-]{1,40}", project):
@@ -178,7 +187,7 @@ def prepare(values):
     for name, owner, mode in (
         ("db-secrets", 11001, 0o755), ("api", 11001, 0o700), ("idp-secrets", 1000, 0o700),
         ("ipc", 11001, 0o700), ("sqlite", 11001, 0o700), ("web", 11003, 0o700),
-        ("proxy", 0, 0o755), ("empty", 0, 0o755),
+        ("proxy", 0, 0o755), ("empty", 0, 0o755), ("vision", 11001, 0o700),
     ):
         folder = state / name
         folder.mkdir(exist_ok=True)
@@ -204,6 +213,7 @@ def prepare(values):
         password("history-password", "api", 11001)
     else:
         _write(state / "idp-secrets/db-ca.crt", (runtime / "postgres-tls/ca.crt").read_text(), 0o644, 1000)
+    _write(state / "vision/api-key", values["PHASE4_VISION_API_KEY"] + "\n", 0o600, 11001)
     (state / "proxy/live").unlink(missing_ok=True)
     template = (HERE / "proxy" / (values["DEPLOY_MODE"] + ".conf")).read_text()
     _write(state / "proxy/default.conf", template.replace("@@HOST@@", values["P4_HOST"])
@@ -268,7 +278,8 @@ def main():
         values = config(args.env_file)
         if args.command == "env":
             for key, value in values.items():
-                print(key + "=" + value)
+                if key != "PHASE4_VISION_API_KEY":
+                    print(key + "=" + value)
         elif args.command == "prepare":
             prepare(values)
         elif args.command == "inputs" and values["DEPLOY_MODE"] == "production":

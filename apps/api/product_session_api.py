@@ -32,6 +32,7 @@ from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.assessments import build_assessments_router
 from apps.api.routers.reviews import build_reviews_router
 from apps.api.routers.memar import build_memar_router
+from apps.api.routers.documents import build_documents_router
 from apps.api.routers.profile import build_profile_router
 from src.phase3.rag_runtime.staging_no_dispatch import prepare_post_commit_no_dispatch
 from src.phase3.rag_runtime.claim_citation_graph import (
@@ -257,6 +258,7 @@ app.include_router(build_actions_router(_signed_history, _HISTORY_ERRORS, _histo
 app.include_router(build_admin_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_reviews_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_memar_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_documents_router(_signed_history, _HISTORY_ERRORS, _history_error))
 
 
 def _assessment_chat_context(owner):

@@ -95,10 +95,18 @@ services:
       ARVAN_DIAGNOSTIC_ROOT: /inputs/artifacts
       ARVAN_ENGINE_FILE: /run/p4-api/engine.py
       ARVAN_API_SCRATCH: /run/p4-scratch
+      PHASE4_VISION_ENABLED: ${PHASE4_VISION_ENABLED:-false}
+      PHASE4_VISION_API_URL: ${PHASE4_VISION_API_URL:-}
+      PHASE4_VISION_API_KEY: ${PHASE4_VISION_API_KEY:-}
+      PHASE4_VISION_API_KEY_FILE: /run/p4-vision/api-key
+      PHASE4_VISION_MODEL: ${PHASE4_VISION_MODEL:-}
+      PHASE4_UPLOADS_DIR: ${PHASE4_UPLOADS_DIR:-/var/lib/ragfinance/uploads}
       ARVAN_WORKER_SOCKET: /ipc/retrieval.sock
       STATE_DIRECTORY: /run/p4-state
       CREDENTIALS_DIRECTORY: /run/p4-api
     volumes:
+      - uploads:/var/lib/ragfinance/uploads
+      - ${P4_STATE_DIR}/vision:/run/p4-vision:ro
       - ${P4_API_MOUNT}:/run/p4-api:ro
       - ${P4_STATE_DIR}/sqlite:/run/p4-state
       - ${P4_STATE_DIR}/ipc:/ipc
@@ -194,3 +202,4 @@ networks:
 volumes:
   postgres: {}
   qdrant: {}
+  uploads: {}

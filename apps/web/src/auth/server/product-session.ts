@@ -60,9 +60,18 @@ async function privateConfig(){
   return {endpoint,signKey:contents[0],ca:contents[1],cert:contents[2],
     key:contents[3],issuer,audience,kid};
 }
+import {DOCUMENT_MAX_MULTIPART,validMultipart} from '../../history/bounded-body.ts';
+
 const coachRoutes={
   'profile-read':['GET','/v1/profile'],
   'profile-save':['POST','/v1/profile'],
+  'document-upload':['POST','/v1/documents/upload'],
+  'document-list':['GET','/v1/documents'],
+  'document-detail':['GET','/v1/documents/'],
+  'document-delete':['DELETE','/v1/documents/'],
+  'document-edit':['PUT','/v1/documents/drafts/'],
+  'document-confirm':['POST','/v1/documents/drafts/'],
+  'document-discard':['POST','/v1/documents/drafts/'],
   'memar-summary':['GET','/v1/profile/memar-summary'],
   'memar-profile-save':['PUT','/v1/profile/memar-summary'],
   'worksheet-list':['GET','/v1/worksheets'],
@@ -105,17 +114,21 @@ export type CoachOperation=keyof typeof coachRoutes;
 
 export async function productRequest(
   operation:'create-conversation'|'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action'|CoachOperation,active:TrustedActive,
-  query='',operationId='',rawBody=''):Promise<ProductReply>{
+  query='',operationId='',rawBody='',multipart?:{bytes:Uint8Array;contentType:string}):Promise<ProductReply>{
   if(!/^[A-Za-z0-9_-]{43,256}$/.test(active.sessionVerifier)||
      !/^[A-Za-z0-9_-]{1,128}$/.test(active.ownerId)||
      !Number.isSafeInteger(active.epoch)||active.epoch<0||
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
   const coach=Object.hasOwn(coachRoutes,operation)?coachRoutes[operation as CoachOperation]:undefined;
-  const coachWrite=coach&&coach[0]!=='GET';
+  const coachWrite=coach&&coach[0]!=='GET'&&coach[0]!=='DELETE';
+  const isDocumentUpload=operation==='document-upload';
+  if(isDocumentUpload?(!multipart||!validMultipart(multipart.contentType)||!multipart.bytes.length||
+    multipart.bytes.length>DOCUMENT_MAX_MULTIPART||Boolean(rawBody)):Boolean(multipart))deny();
   const packVersionAction=/^admin-pack-(update|validate|publish|archive|export)$/.exec(operation)?.[1];
   const reviewAction=/^review-(consent|detail|claim|decision)$/.exec(operation)?.[1];
   const worksheetItem=operation==='worksheet-update'||operation==='worksheet-actions';
-  const coachId=worksheetItem?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
+  const documentItem=/^document-(detail|delete|edit|confirm|discard)$/.test(operation);
+  const coachId=worksheetItem||documentItem?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
   const coachQuery=operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
     operation==='worksheet-list'?/^(?:\?worksheet_type=(?:purchase_filter|investment_charter|risk_insurance_checklist|money_beliefs))?$/:
@@ -123,7 +136,7 @@ export async function productRequest(
     operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:
     /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
   if(coach&&(!coachQuery.test(query)||!coachId.test(operationId)||
-    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
+    (coachWrite&&!isDocumentUpload?!rawBody||Buffer.byteLength(rawBody)>(operation==='document-edit'?350_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -160,7 +173,7 @@ export async function productRequest(
   const c=await privateConfig();
   const packActionSuffix=packVersionAction&&packVersionAction!=='update'?'/'+packVersionAction:'';
   const reviewSuffix=reviewAction&&reviewAction!=='detail'?'/'+reviewAction:'';
-  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(operation==='document-confirm'?'/confirm':operation==='document-discard'?'/discard':'')+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -171,14 +184,18 @@ export async function productRequest(
     isSources?'/v1/message-requests/retrieved-sources':'/v1/messages';
   const rawQuery=(coach||isCreate||isList||isMessages||isStatus||isEngineStatus||isSources||isLiveResult||isCancel||isSend)?query.slice(1):'';
   const method=coach?.[0]??((isCreate||isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET');
-  const body=isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
+  const body=multipart?Buffer.from(multipart.bytes):isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
     coachWrite||isCreate||isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
+  const documentDigest=isDocumentUpload||operation==='document-edit';
+  const contentType=multipart?.contentType??'application/json';
+  const signedBody=documentDigest?
+    Buffer.from('phase4-document-body-v1\n'+body.length+'\n'+sha(body)+'\n'+contentType,'ascii'):body;
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,
     jti:randomBytes(24).toString('base64url'),method,
     raw_path_sha256:sha(rawPath),raw_query_sha256:sha(rawQuery),
-    body_sha256:sha(body),body_len:body.length,
+    body_sha256:sha(signedBody),body_len:signedBody.length,
     session_ref:active.sessionVerifier,owner_id:active.ownerId,
     epoch:active.epoch,generation:active.generation,
     ...((isSend||isQuota)&&stagingRequested()&&stagingProfile().send_mode==='LIVE_DISPATCH'&&
@@ -198,14 +215,15 @@ export async function productRequest(
       if(!value?.stream){req?.destroy();res?.destroy();}
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
-    const timer=setTimeout(()=>settle(),coach||isDevices||isDeviceAction?8_000:240_000);
+    const timer=setTimeout(()=>settle(),isDocumentUpload?35_000:coach||isDevices||isDeviceAction?8_000:240_000);
     try{
       req=httpsRequest({hostname:c.endpoint.hostname,port:c.endpoint.port,
         method,path:rawPath+query,ca:c.ca,cert:c.cert,key:c.key,
         rejectUnauthorized:true,agent:false,minVersion:'TLSv1.2',
         headers:{
           Authorization:'BFF-Assertion '+token,
-          ...(method!=='GET'?{'Content-Type':'application/json'}:{}),
+          ...(method!=='GET'?{'Content-Type':contentType}:{}),
+          ...(documentDigest?{'X-Document-Body':'sha256-v1'}:{}),
           'Content-Length':String(body.length),
         }},response=>{
         res=response;
@@ -223,7 +241,7 @@ export async function productRequest(
             Number(response.headers['retry-after'])<=3600?{retryAfter:response.headers['retry-after']}:{}),
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         };
-        if(metadata.status===200&&(isList||isMessages||operation==='admin-pack-list'||
+        if(metadata.status===200&&(isList||isMessages||operation.startsWith('document-')||operation==='admin-pack-list'||
           operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});

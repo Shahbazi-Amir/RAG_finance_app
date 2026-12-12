@@ -1,8 +1,9 @@
 """Load a fresh, coarse financial summary for private answer generation."""
 
-from psycopg import Error as DatabaseError
+from psycopg import Connection, Error as DatabaseError
 
 from src.phase4.domain.ladder import assess_ladder
+from src.phase4.ingestion.service import confirmed_chat_summary
 from src.phase4.orchestrator.cards import build_presentation, memar_card
 from src.phase4.orchestrator.router import listen_for_memar_card
 from src.phase4.profile.service import latest_snapshot, memar_summary
@@ -45,7 +46,15 @@ def load_chat_context(conn, owner):
 
 def load_chat_presentation(conn, owner, figures):
     snapshot, assessment = _load_records(conn, owner)
-    return build_presentation(snapshot, assessment, figures=figures, summary=_summarize(snapshot, assessment))
+    summary = _summarize(snapshot, assessment)
+    if isinstance(conn, Connection):
+        try:
+            with conn.transaction():
+                imported = confirmed_chat_summary(conn, owner)
+                summary = "؛ ".join(part for part in (summary, imported) if part)
+        except DatabaseError:
+            pass
+    return build_presentation(snapshot, assessment, figures=figures, summary=summary)
 
 
 def load_context_for_owner(open_history_connection, owner):

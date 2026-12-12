@@ -61,9 +61,15 @@ def settings(conn, payload=None):
     if payload is not None:
         if not isinstance(payload, dict) or not payload or payload.keys() - {
             "threshold_version", "knowledge_sources", "review_auto_escalate_debt_ratio_pct",
-            "review_auto_escalate_narrative_assessments", *DEFAULTS,
+            "review_auto_escalate_narrative_assessments", "upload_max_size_mb", "vision_extraction_enabled", *DEFAULTS,
         }:
             raise ValueError("invalid settings fields")
+        if "upload_max_size_mb" in payload:
+            max_size = payload["upload_max_size_mb"]
+            if type(max_size) is not int or not 1 <= max_size <= 10:
+                raise ValueError("invalid upload size limit")
+        if "vision_extraction_enabled" in payload and type(payload["vision_extraction_enabled"]) is not bool:
+            raise ValueError("invalid vision extraction setting")
         financial_rules = {key: payload[key] for key in DEFAULTS.keys() & payload.keys()}
         if financial_rules:
             validate_rules(financial_rules)

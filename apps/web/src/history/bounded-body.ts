@@ -8,12 +8,23 @@ export type BoundedBody =
   | {ok:true;bytes:Uint8Array}
   | {ok:false;status:413|415|422};
 
-export async function boundedJsonBody(request:Request,maxBytes=HISTORY_MAX_JSON_BYTES):Promise<BoundedBody>{
+export const DOCUMENT_MAX_MULTIPART=10*1024*1024+32*1024;
+export const validMultipart=(value:string)=>/^multipart\/form-data\s*;\s*boundary=(?:"[A-Za-z0-9._+-]{1,70}"|[A-Za-z0-9._+-]{1,70})$/i.test(value);
+
+export function boundedJsonBody(request:Request,maxBytes=HISTORY_MAX_JSON_BYTES):Promise<BoundedBody>{
+  return boundedBody(request,maxBytes,value=>value.split(';')[0].trim().toLowerCase()==='application/json');
+}
+
+export function boundedMultipartBody(request:Request):Promise<BoundedBody>{
+  return boundedBody(request,DOCUMENT_MAX_MULTIPART,validMultipart);
+}
+
+async function boundedBody(request:Request,maxBytes:number,matches:(value:string)=>boolean):Promise<BoundedBody>{
   const declared=request.headers.get('content-length');
   // Like the API, Content-Length is only an early rejection hint.
   if(declared!==null&&(!/^[0-9]+$/.test(declared)||Number(declared)>maxBytes))
     return {ok:false,status:413};
-  if(request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')
+  if(!matches(request.headers.get('content-type')??''))
     return {ok:false,status:415};
   if(!request.body)return {ok:false,status:422};
   const reader=request.body.getReader();

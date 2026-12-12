@@ -4,6 +4,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {api,HistoryFailure,type CoachCard,type ChatUiCard} from '../history/client';
 import {BidiText} from './answer-markdown';
 import {MyReviews} from './review-panels';
+import {DocumentPanel} from './document-panel';
 import {MemarChatCard,MemarProfile,WorksheetPanel} from './memar-panels';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
 export {BidiText} from './answer-markdown';
@@ -188,6 +189,9 @@ function ProfilePanel({csrf}:{csrf:string}){
   }
   return <>
     <h2>وضعیت مالی من</h2>
+    <DocumentPanel csrf={csrf} onApplied={()=>{setReviewRefresh(value=>value+1);
+      void coachApi<ProfileData>('profile').then(show).catch(cause=>setError(requestError(cause)));
+    }}/>
     {loading&&<p role="status">در حال بارگیری وضعیت مالی…</p>}
     {error&&<p role="alert">{error}</p>}
     {loaded&&<form className="coach-form" onSubmit={save}>
