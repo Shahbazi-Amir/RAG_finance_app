@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {api,HistoryFailure,type CoachCard,type ChatUiCard} from '../history/client';
 import {BidiText} from './answer-markdown';
+import {MyReviews} from './review-panels';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
 export {BidiText} from './answer-markdown';
 
@@ -13,9 +14,10 @@ export const coachTabs={
   actions:'برنامه اقدام',
   admin:'پنل مدیریت',
   hr:'گزارش سازمانی HR',
+  specialist:'کارتابل متخصص',
 } as const;
 export type CoachTab=keyof typeof coachTabs;
-type CoachSection=Exclude<CoachTab,'chat'|'admin'|'hr'>;
+type CoachSection=Exclude<CoachTab,'chat'|'admin'|'hr'|'specialist'>;
 type Unit='toman'|'rial';
 
 const number=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
@@ -143,6 +145,7 @@ function ProfilePanel({csrf}:{csrf:string}){
   const [amounts,setAmounts]=useState<Amounts>(emptyAmounts);
   const [unit,setUnit]=useState<Unit>('toman');
   const [metrics,setMetrics]=useState<Metrics|null>(null);
+  const [reviewRefresh,setReviewRefresh]=useState(0);
   const [loading,setLoading]=useState(true);
   const [loaded,setLoaded]=useState(false);
   const [busy,setBusy]=useState(false);
@@ -176,7 +179,7 @@ function ProfilePanel({csrf}:{csrf:string}){
     setBusy(true);setError('');setSaved(false);
     try{
       show(await coachApi<ProfileData>('profile','POST',{...amounts,currency_input_unit:unit},csrf));
-      setSaved(true);
+      setSaved(true);setReviewRefresh(value=>value+1);
     }catch(error){setError(requestError(error));}
     finally{setBusy(false);}
   }
@@ -211,6 +214,7 @@ function ProfilePanel({csrf}:{csrf:string}){
       <div><dt>پوشش صندوق اضطراری</dt><dd><bdi>{metrics.emergency_coverage_months===null?'—':number.format(metrics.emergency_coverage_months)}</bdi> ماه</dd></div>
       <div><dt>وضعیت سلامت مالی</dt><dd><Status status={metrics.status}/></dd></div>
     </dl>}
+    {loaded&&<MyReviews key={reviewRefresh} csrf={csrf} sourceType="profile_risk" canRequest={Boolean(metrics)}/>}
   </>;
 }
 
@@ -382,6 +386,8 @@ function PackAttempt({csrf,pack,onStatus,onSaving}:{
         <span role="status">{pending?'در حال ذخیره…':saved?'ذخیره شد':''}</span>
       </div>
     </form>:!loading&&!error&&<p>آزمون فعالی در دسترس نیست.</p>}
+    {!loading&&<MyReviews key={score?'submitted':'draft'} csrf={csrf} sourceType="assessment"
+      sourceId={assessment?.version_code} canRequest={Boolean(score&&assessment)}/>}
   </>;
 }
 

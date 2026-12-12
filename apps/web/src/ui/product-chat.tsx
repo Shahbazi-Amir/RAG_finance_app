@@ -15,6 +15,7 @@ import ModalShell from './modal-shell';
 import {AnswerMarkdown} from './answer-markdown';
 import {BidiText,ChatUiCards,CoachCards,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
 import {AdminPanel,HrPanel,type CoachAccess} from './admin-panels';
+import {SpecialistPanel} from './review-panels';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
@@ -1190,6 +1191,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const canLoadAccess=verifiedPage&&!sessionInvalidated&&Boolean(logoutCsrf);
   const access=canLoadAccess&&coachAccess?.session===logoutCsrf?coachAccess?.access:undefined;
   const canAdmin=access?.admin===true;
+  const canReview=canAdmin||access?.specialist===true;
   const organizations=access?.organizations??[];
   useEffect(()=>{
     if(!canLoadAccess||!logoutCsrf)return;
@@ -1212,7 +1214,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       window.removeEventListener('focus',refreshAccess);
     };
   },[canLoadAccess,logoutCsrf]);
-  const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length)?'chat':coachTab;
+  const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length||coachTab==='specialist'&&!canReview)?'chat':coachTab;
 
   const messagesFor=verifiedPage?threads[selected]:undefined;
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
@@ -1664,9 +1666,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           onClick={()=>setSidebarCollapsed(value=>!value)}>{sidebarCollapsed?'←':'→'}</button>
         <h1 id="product-main" tabIndex={-1}>{title}</h1>
       </header>
-      <nav className={'coach-nav'+(canAdmin||organizations.length?' coach-nav-expanded':'')} aria-label="بخش‌های مشاور مالی">
+      <nav className={'coach-nav'+(canReview||organizations.length?' coach-nav-expanded':'')} aria-label="بخش‌های مشاور مالی">
         {(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
-          (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)).map(tab=>
+          (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview)).map(tab=>
           <button type="button" key={tab} aria-current={tab===currentCoachTab?'page':undefined}
             aria-controls={'coach-panel-'+tab} onClick={()=>openCoachTab(tab)}><BidiText text={coachTabs[tab]}/></button>)}
       </nav>
@@ -1677,6 +1679,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </section>)}
       {canAdmin&&logoutCsrf&&visitedTabs.has('admin')&&<section id="coach-panel-admin" className="coach-panel"
         hidden={currentCoachTab!=='admin'} aria-label={coachTabs.admin}><AdminPanel csrf={logoutCsrf}/></section>}
+      {canReview&&logoutCsrf&&visitedTabs.has('specialist')&&<section id="coach-panel-specialist" className="coach-panel"
+        hidden={currentCoachTab!=='specialist'} aria-label={coachTabs.specialist}><SpecialistPanel csrf={logoutCsrf}/></section>}
       {organizations.length>0&&visitedTabs.has('hr')&&<section id="coach-panel-hr" className="coach-panel"
         hidden={currentCoachTab!=='hr'} aria-label={coachTabs.hr}><HrPanel organizations={organizations}/></section>}
       <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>

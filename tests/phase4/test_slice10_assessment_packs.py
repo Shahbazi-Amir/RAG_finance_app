@@ -24,7 +24,7 @@ PUBLIC = "/v1/assessments"
 
 
 def test_seed_matches_sql_and_validates():
-    sql_seed = (MIGRATION_DIR / MIGRATIONS[-1]).read_text().split("$packs$")[1]
+    sql_seed = (MIGRATION_DIR / "023_phase4_assessment_packs.sql").read_text().split("$packs$")[1]
     assert json.loads(sql_seed) == list(PACKS.values())
     for pack in PACKS.values():
         validate_pack(pack, publishing=pack["status"] == "published")
@@ -163,7 +163,7 @@ def test_postgres_migrations_and_http_lifecycle(database):
     assert first.applied == second.already_applied == MIGRATIONS
     assert not first.already_applied and not second.applied
     assert first.question_count == 15
-    raw_migration = (MIGRATION_DIR / MIGRATIONS[-1]).read_text()
+    raw_migration = (MIGRATION_DIR / "023_phase4_assessment_packs.sql").read_text()
     database.execute(raw_migration)
     assert database.execute(
         "SELECT count(*) FROM coach_l1.assessment_versions WHERE status = 'published'"

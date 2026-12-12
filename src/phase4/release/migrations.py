@@ -17,6 +17,7 @@ MIGRATIONS = (
     "021_admin_and_b2b_hr.up.sql",
     "022_domain_assessment.up.sql",
     "023_phase4_assessment_packs.sql",
+    "024_phase4_specialist_review.sql",
 )
 _POLICIES = {
     "financial_snapshots": ("owner_only", "history_app", True),
@@ -76,6 +77,11 @@ def _verify(conn, assessment):
             or set(audit_policy[0][5]) != {"history_app"} or audit_policy[0][8] != "INSERT"
             or "app.owner_id" not in (audit_policy[0][7] or "")):
         raise MigrationError("Invalid assessment audit policy")
+    for table in ("specialist_review_requests", "specialist_review_notes", "audit_logs"):
+        policies = [row for row in rows if row[0] == table and row[4] == "specialist_review_management"]
+        if (len(policies) != 1 or policies[0][1:3] != (True, True)
+                or set(policies[0][5]) != {policies[0][3]}):
+            raise MigrationError(f"Invalid specialist review RLS on {table}")
     app_role = conn.execute(
         "SELECT rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'history_app'"
     ).fetchone()
@@ -115,7 +121,7 @@ def _verify(conn, assessment):
 
 
 def run_migrations(conn, directory=MIGRATION_DIR):
-    """Apply 018–023 exactly once per checksum, then verify within the same transaction."""
+    """Apply 018–024 exactly once per checksum, then verify within the same transaction."""
     patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
     _, _, assessment = load_configuration()
     applied, existing = [], []

@@ -119,8 +119,8 @@ def test_seed_idempotence_and_hr_on_temporary_postgres(postgres):
     postgres.execute("CREATE TABLE coach_release.ephemeral_target (marker boolean)")
     for _ in range(2):
         postgres.execute(emitted.stdout)
-    for table, count in (("auth_l1.owners", 7), ("coach_l1.financial_snapshots", 5),
-                         ("coach_l1.assessment_attempts", 5), ("coach_l1.organizations", 2)):
+    for table, count in (("auth_l1.owners", 8), ("coach_l1.financial_snapshots", 5),
+                         ("coach_l1.assessment_attempts", 5), ("coach_l1.organizations", 3)):
         assert postgres.execute(f"SELECT count(*) FROM {table}").fetchone() == (count,)
     postgres.execute("SET ROLE history_app; SELECT set_config('app.owner_id','phase4-preview-hr',false)")
     allowed = postgres.execute("SELECT coach_l1.coach_hr_report(%s)", (ORG_HIGH,)).fetchone()[0]

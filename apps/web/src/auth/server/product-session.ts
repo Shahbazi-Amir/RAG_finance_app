@@ -81,6 +81,13 @@ const coachRoutes={
   'actions-create':['POST','/v1/actions'],
   'actions-update':['PATCH','/v1/actions/'],
   'coach-access':['GET','/v1/coach-access'],
+  'review-request':['POST','/v1/reviews/request'],
+  'review-my':['GET','/v1/reviews/my'],
+  'review-consent':['POST','/v1/reviews/'],
+  'review-queue':['GET','/v1/specialist/reviews'],
+  'review-detail':['GET','/v1/specialist/reviews/'],
+  'review-claim':['POST','/v1/specialist/reviews/'],
+  'review-decision':['POST','/v1/specialist/reviews/'],
   'admin-overview':['GET','/v1/admin/overview'],
   'admin-users':['GET','/v1/admin/users'],
   'admin-user-update':['PATCH','/v1/admin/users/'],
@@ -100,13 +107,15 @@ export async function productRequest(
   const coach=Object.hasOwn(coachRoutes,operation)?coachRoutes[operation as CoachOperation]:undefined;
   const coachWrite=coach&&coach[0]!=='GET';
   const packVersionAction=/^admin-pack-(update|validate|publish|archive|export)$/.exec(operation)?.[1];
-  const coachId=packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
+  const reviewAction=/^review-(consent|detail|claim|decision)$/.exec(operation)?.[1];
+  const coachId=reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
   const coachQuery=operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
+    operation==='review-queue'?/^(?:\?(?:status=(?:pending|in_review|approved|needs_clarification|closed)(?:&priority=(?:normal|high|urgent))?|priority=(?:normal|high|urgent)))?$/:
     operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:
     /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
   if(coach&&(!coachQuery.test(query)||!coachId.test(operationId)||
-    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('admin-pack-')?60_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
+    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('admin-pack-')?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -142,7 +151,8 @@ export async function productRequest(
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
   const c=await privateConfig();
   const packActionSuffix=packVersionAction&&packVersionAction!=='update'?'/'+packVersionAction:'';
-  const rawPath=coach?coach[1]+operationId+packActionSuffix:isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const reviewSuffix=reviewAction&&reviewAction!=='detail'?'/'+reviewAction:'';
+  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix:isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -206,7 +216,7 @@ export async function productRequest(
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         };
         if(metadata.status===200&&(isList||isMessages||operation==='admin-pack-list'||
-          operation==='assessment-packs'||operation==='assessment-pack')){
+          operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});
           return;

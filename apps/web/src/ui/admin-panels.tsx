@@ -5,14 +5,15 @@ import {api,HistoryFailure} from '../history/client';
 import {BidiText} from './coach-panels';
 import {AssessmentPackEditor} from './AssessmentPackEditor';
 
-export type CoachAccess={admin:boolean;organizations:{slug:string;name:string}[]};
+export type CoachAccess={admin:boolean;specialist?:boolean;organizations:{slug:string;name:string}[]};
 
-type Role='member'|'hr_viewer'|'admin';
+type Role='member'|'user'|'hr_viewer'|'specialist'|'admin';
 type Membership={org_slug:string;org_name:string;role:Role;is_active:boolean};
 type User={user_id:string;has_profile:boolean;submitted_assessments:number;completed_actions:number;memberships:Membership[]};
 type UserPage={items:User[];next_cursor:string|null};
 type Knowledge={status:'unconfigured'|'ready'|'maintenance'|'disabled';label?:string};
-type Settings={threshold_version?:string;knowledge_sources?:Knowledge};
+type Settings={threshold_version?:string;knowledge_sources?:Knowledge;
+  review_auto_escalate_debt_ratio_pct?:number;review_auto_escalate_narrative_assessments?:boolean};
 type Overview={users:number;profiles:number;submitted_assessments:number;action_completion_rate:number;knowledge_sources:Knowledge};
 type StatusKey='green'|'yellow'|'red';
 type Priority='debt'|'savings'|'emergency';
@@ -20,7 +21,7 @@ type ReleasedReport={suppressed:false;participation_rate:number;average_score:nu
   distribution:Record<StatusKey,number>;priorities:Priority[]};
 type Report=ReleasedReport|{suppressed:true;min_required:number};
 
-const roles:Record<Role,string>={member:'عضو',hr_viewer:'ناظر HR',admin:'مدیر'};
+const roles:Record<Role,string>={member:'عضو',user:'کاربر',hr_viewer:'ناظر HR',specialist:'متخصص',admin:'مدیر'};
 const sourceStatuses:Record<Knowledge['status'],string>={
   unconfigured:'تنظیم‌نشده',ready:'آماده',maintenance:'در حال نگه‌داری',disabled:'غیرفعال',
 };
@@ -51,6 +52,8 @@ export function AdminPanel({csrf}:{csrf:string}){
   const [users,setUsers]=useState<User[]>([]);
   const [cursor,setCursor]=useState<string|null>(null);
   const [version,setVersion]=useState('');
+  const [debtThreshold,setDebtThreshold]=useState('50');
+  const [narrative,setNarrative]=useState(true);
   const [sourceStatus,setSourceStatus]=useState<Knowledge['status']>('unconfigured');
   const [sourceLabel,setSourceLabel]=useState('');
   const [loaded,setLoaded]=useState(false);
@@ -68,6 +71,8 @@ export function AdminPanel({csrf}:{csrf:string}){
       if(signal.aborted)return;
       setOverview(metrics);setUsers(page.items);setCursor(page.next_cursor);
       setVersion(settings.threshold_version??'');
+      setDebtThreshold(String(settings.review_auto_escalate_debt_ratio_pct??50));
+      setNarrative(settings.review_auto_escalate_narrative_assessments??true);
       setSourceStatus(settings.knowledge_sources?.status??'unconfigured');
       setSourceLabel(settings.knowledge_sources?.label??'');
     }).catch(error=>{if(!signal.aborted)setError(errorMessage(error));})
@@ -105,6 +110,8 @@ export function AdminPanel({csrf}:{csrf:string}){
     try{
       const result=await request<Settings>('admin/settings','PUT',{
         ...(version.trim()?{threshold_version:version.trim()}:{}),
+        review_auto_escalate_debt_ratio_pct:Number(debtThreshold),
+        review_auto_escalate_narrative_assessments:narrative,
         ...(sourceLabel.trim()?{knowledge_sources:{label:sourceLabel.trim(),status:sourceStatus}}:{}),
       },csrf);
       const knowledge=result.knowledge_sources;
@@ -161,7 +168,13 @@ export function AdminPanel({csrf}:{csrf:string}){
                 <option key={status} value={status}>{sourceStatuses[status]}</option>)}
             </select></label>
           </div>
-          <button type="submit" disabled={!version.trim()&&!sourceLabel.trim()}>ذخیرهٔ تنظیمات</button>
+          <div className="coach-fields">
+            <label>آستانهٔ ارجاع نسبت اقساط به درآمد (درصد)<input type="number" min={0} max={100}
+              required value={debtThreshold} onChange={event=>setDebtThreshold(event.target.value)}/></label>
+            <label className="coach-choice"><input type="checkbox" checked={narrative}
+              onChange={event=>setNarrative(event.target.checked)}/>ارجاع خودکار پاسخ‌های تشریحی</label>
+          </div>
+          <button type="submit">ذخیرهٔ تنظیمات</button>
         </fieldset>
       </form>
     </>}

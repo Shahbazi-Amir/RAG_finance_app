@@ -12,6 +12,21 @@ import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
 function coachOperation(parts:string[],method:string):CoachOperation|undefined{
+  if(parts[0]==='reviews'){
+    if(parts.length===2&&parts[1]==='my'&&method==='GET')return 'review-my';
+    if(parts.length===2&&parts[1]==='request'&&method==='POST')return 'review-request';
+    if(parts.length===3&&/^CASE-[A-F0-9]{32}$/.test(parts[1])&&parts[2]==='consent'&&method==='POST')
+      return 'review-consent';
+    return;
+  }
+  if(parts[0]==='specialist'&&parts[1]==='reviews'){
+    if(parts.length===2&&method==='GET')return 'review-queue';
+    if(!/^CASE-[A-F0-9]{32}$/.test(parts[2]??''))return;
+    if(parts.length===3&&method==='GET')return 'review-detail';
+    if(parts.length===4&&method==='POST'&&parts[3]==='claim')return 'review-claim';
+    if(parts.length===4&&method==='POST'&&parts[3]==='decision')return 'review-decision';
+    return;
+  }
   if(parts.length===1&&parts[0]==='profile')
     return method==='GET'?'profile-read':method==='POST'?'profile-save':undefined;
   if(parts.length===1&&parts[0]==='actions')
@@ -118,7 +133,15 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     if(cancelling&&!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
     let signedQuery='',rawBody='';
     if(coach){
-      if(query.size){
+      if(coach==='review-queue'){
+        const status=query.get('status'),priority=query.get('priority');
+        if(query.size!==Number(status!==null)+Number(priority!==null)||
+           status!==null&&!['pending','in_review','approved','needs_clarification','closed'].includes(status)||
+           priority!==null&&!['normal','high','urgent'].includes(priority))
+          return new Response(null,{status:422,headers:noStore});
+        const fields=[status===null?'':'status='+status,priority===null?'':'priority='+priority].filter(Boolean);
+        if(fields.length)signedQuery='?'+fields.join('&');
+      }else if(query.size){
         const field=coach==='hr-report'?'org':coach==='admin-users'?'cursor':
           /^assessment-(active|draft|save|submit)$/.test(coach)?'pack_code':null;
         const value=field?query.get(field):null;
@@ -131,7 +154,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
-        const bounded=await boundedJsonBody(request,coach.startsWith('admin-pack-')?60_000:coach==='assessment-save'&&signedQuery?16_000:4096);
+        const bounded=await boundedJsonBody(request,coach.startsWith('admin-pack-')?60_000:coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096);
         if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
         try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
         catch{return new Response(null,{status:422,headers:noStore});}
@@ -199,7 +222,8 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
+        operation,active,signedQuery,coach==='review-consent'?path[1]:
+          coach&&/^review-(detail|claim|decision)$/.test(coach)?path[2]:coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
           thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});

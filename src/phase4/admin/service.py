@@ -14,7 +14,7 @@ class MemberNotFound(Exception):
 
 USER_ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
 ORG_SLUG = re.compile(r"[a-z0-9][a-z0-9-]{0,62}")
-_ROLES = ("member", "hr_viewer", "admin")
+_ROLES = ("member", "user", "hr_viewer", "specialist", "admin")
 _SOURCE_STATUS = ("unconfigured", "ready", "maintenance", "disabled")
 
 
@@ -57,8 +57,19 @@ def update_user(conn, user_id, payload):
 
 def settings(conn, payload=None):
     if payload is not None:
-        if not isinstance(payload, dict) or not payload or payload.keys() - {"threshold_version", "knowledge_sources"}:
+        if not isinstance(payload, dict) or not payload or payload.keys() - {
+            "threshold_version", "knowledge_sources", "review_auto_escalate_debt_ratio_pct",
+            "review_auto_escalate_narrative_assessments",
+        }:
             raise ValueError("invalid settings fields")
+        if "review_auto_escalate_debt_ratio_pct" in payload:
+            threshold = payload["review_auto_escalate_debt_ratio_pct"]
+            if type(threshold) is not int or not 0 <= threshold <= 100:
+                raise ValueError("invalid review threshold")
+        if "review_auto_escalate_narrative_assessments" in payload and type(
+            payload["review_auto_escalate_narrative_assessments"]
+        ) is not bool:
+            raise ValueError("invalid narrative referral setting")
         if "threshold_version" in payload:
             version = payload["threshold_version"]
             if not isinstance(version, str) or not re.fullmatch(r"[A-Za-z0-9._-]{1,64}", version):

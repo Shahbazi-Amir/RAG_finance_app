@@ -64,6 +64,13 @@ $$;"""]
             statements.append(f"""INSERT INTO coach_l1.organization_members(org_id,user_id,role)
               SELECT id, {_literal(owner)}, {_literal(role)} FROM coach_l1.organizations WHERE slug={_literal(slug)}
               ON CONFLICT DO NOTHING;""")
+    statements.append("""INSERT INTO auth_l1.owners(owner_id)
+        VALUES ('phase4-preview-specialist') ON CONFLICT DO NOTHING;
+        INSERT INTO coach_l1.organizations(name,slug)
+        VALUES ('سازمان آزمون کارتابل','preview-specialist') ON CONFLICT (slug) DO NOTHING;
+        INSERT INTO coach_l1.organization_members(org_id,user_id,role)
+        SELECT id,'phase4-preview-specialist','specialist' FROM coach_l1.organizations WHERE slug='preview-specialist'
+        ON CONFLICT DO NOTHING;""")
     for number, (owner, values) in enumerate(zip(tuple(OWNERS.values())[2:], _PROFILES, strict=True)):
         who = _literal(owner)
         metrics = calc_financial_health(*values)

@@ -3,6 +3,7 @@
 import {useState,type FormEvent} from 'react';
 import {AdminPanel,HrPanel,type CoachAccess} from '../../src/ui/admin-panels';
 import {ChatUiCards,CoachPanel,coachTabs,type CoachTab} from '../../src/ui/coach-panels';
+import {SpecialistPanel} from '../../src/ui/review-panels';
 import {api,decodeChatUiCards,type ChatUiCard} from '../../src/history/client';
 
 const actors={'member-1':'عضو ۱','member-2':'عضو ۲','member-3':'عضو ۳','member-4':'عضو ۴','member-5':'عضو ۵',
@@ -53,7 +54,7 @@ export default function Preview(){
       {access&&<>
         <nav className="coach-nav" aria-label="بخش‌های مشاور مالی">
           {(Object.keys(coachTabs) as CoachTab[]).filter(key=>(key!=='admin'||access.admin)&&
-            (key!=='hr'||access.organizations.length>0)).map(key=>
+            (key!=='hr'||access.organizations.length>0)&&(key!=='specialist'||access.admin||access.specialist)).map(key=>
             <button type="button" key={key} aria-current={tab===key?'page':undefined} onClick={()=>setTab(key)}>{coachTabs[key]}</button>)}
         </nav>
         <section className="coach-panel" key={actor+'-'+tab+(tab==='actions'?revision:'')}>
@@ -67,7 +68,7 @@ export default function Preview(){
               <ChatUiCards cards={result.cards} onNavigate={setTab} csrf="preview" onAdd={()=>setRevision(value=>value+1)}/>
             </div>}
           </>:tab==='admin'?<AdminPanel csrf="preview"/>:
-            tab==='hr'?<HrPanel organizations={access.organizations}/>:<CoachPanel section={tab} csrf="preview"/>}
+            tab==='hr'?<HrPanel organizations={access.organizations}/>:tab==='specialist'?<SpecialistPanel csrf="preview"/>:<CoachPanel section={tab} csrf="preview"/>}
         </section>
       </>}
     </section>
