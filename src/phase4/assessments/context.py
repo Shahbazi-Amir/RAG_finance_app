@@ -12,7 +12,11 @@ def _load_records(conn, owner):
     snapshot = latest_snapshot(conn, owner)
     attempt = conn.execute(
         """SELECT computed_result_json FROM coach_l1.assessment_attempts
-           WHERE user_id = %s AND status = 'submitted'
+           WHERE user_id = %s AND status = 'submitted' AND computed_result_json ? 'status'
+             AND EXISTS (
+                 SELECT 1 FROM coach_l1.assessment_versions v WHERE v.id = version_id
+                   AND COALESCE(to_jsonb(v)->>'pack_code', 'quick_15') = 'quick_15'
+             )
            ORDER BY submitted_at DESC, version_id DESC LIMIT 1""", (owner,),
     ).fetchone()
     return snapshot, attempt["computed_result_json"] if attempt else None

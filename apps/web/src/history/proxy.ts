@@ -20,6 +20,16 @@ function coachOperation(parts:string[],method:string):CoachOperation|undefined{
     return 'actions-update';
   if(parts.length===1&&parts[0]==='coach-access'&&method==='GET')return 'coach-access';
   if(parts.length===2&&parts[0]==='hr'&&parts[1]==='report'&&method==='GET')return 'hr-report';
+  if(parts[0]==='admin'&&parts[1]==='assessment-packs'){
+    if(parts.length===2)return method==='GET'?'admin-pack-list':method==='POST'?'admin-pack-create':undefined;
+    if(parts.length===3&&parts[2]==='import'&&method==='POST')return 'admin-pack-import';
+    if(!/^[1-9][0-9]{0,18}$/.test(parts[2]??''))return;
+    if(parts.length===3&&method==='PUT')return 'admin-pack-update';
+    if(parts.length===4&&method==='GET'&&parts[3]==='export')return 'admin-pack-export';
+    if(parts.length===4&&method==='POST'&&['validate','publish','archive'].includes(parts[3]))
+      return 'admin-pack-'+parts[3] as CoachOperation;
+    return;
+  }
   if(parts[0]==='admin'){
     if(parts.length===3&&parts[1]==='users'&&method==='PATCH'&&/^[A-Za-z0-9_-]{1,128}$/.test(parts[2]))
       return 'admin-user-update';
@@ -28,6 +38,10 @@ function coachOperation(parts:string[],method:string):CoachOperation|undefined{
     if(parts[1]==='users'&&method==='GET')return 'admin-users';
     if(parts[1]==='settings')return method==='GET'?'admin-settings-read':method==='PUT'?'admin-settings-save':undefined;
     return;
+  }
+  if(parts[0]==='assessments'&&parts[1]==='packs'&&method==='GET'){
+    if(parts.length===2)return 'assessment-packs';
+    if(parts.length===3&&/^[a-z0-9][a-z0-9_-]{0,47}$/.test(parts[2]))return 'assessment-pack';
   }
   if(parts.length!==2||parts[0]!=='assessments')return;
   if(parts[1]==='active'&&method==='GET')return 'assessment-active';
@@ -105,17 +119,19 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     let signedQuery='',rawBody='';
     if(coach){
       if(query.size){
-        const field=coach==='hr-report'?'org':coach==='admin-users'?'cursor':null;
+        const field=coach==='hr-report'?'org':coach==='admin-users'?'cursor':
+          /^assessment-(active|draft|save|submit)$/.test(coach)?'pack_code':null;
         const value=field?query.get(field):null;
         if(query.size!==1||!value||
-          !(field==='org'?/^[a-z0-9][a-z0-9-]{0,62}$/:/^[A-Za-z0-9_-]{1,128}$/).test(value))
+          !(field==='org'?/^[a-z0-9][a-z0-9-]{0,62}$/:
+            field==='pack_code'?/^[a-z0-9][a-z0-9_-]{0,47}$/:/^[A-Za-z0-9_-]{1,128}$/).test(value))
           return new Response(null,{status:422,headers:noStore});
         signedQuery='?'+field+'='+value;
       }
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
-        const bounded=await boundedJsonBody(request,4096);
+        const bounded=await boundedJsonBody(request,coach.startsWith('admin-pack-')?60_000:coach==='assessment-save'&&signedQuery?16_000:4096);
         if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
         try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
         catch{return new Response(null,{status:422,headers:noStore});}
@@ -183,7 +199,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,coach==='admin-user-update'?path[2]:
+        operation,active,signedQuery,coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
           thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});

@@ -1,9 +1,10 @@
 """Transactional migration and release verification for a Phase 3 baseline."""
 
+import json
+import re
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import Path
-import re
 
 from src.phase4.domain.validator import load_configuration
 
@@ -15,6 +16,7 @@ MIGRATIONS = (
     "020_action_tasks.up.sql",
     "021_admin_and_b2b_hr.up.sql",
     "022_domain_assessment.up.sql",
+    "023_phase4_assessment_packs.sql",
 )
 _POLICIES = {
     "financial_snapshots": ("owner_only", "history_app", True),
@@ -69,6 +71,11 @@ def _verify(conn, assessment):
                 or not using or (role and "app.owner_id" not in using)
                 or (write_guard and (not check or role and "app.owner_id" not in check))):
             raise MigrationError(f"Invalid RLS policy on {table}")
+    audit_policy = [row for row in rows if row[0] == "assessment_pack_audit" and row[4] == "assessment_audit_insert"]
+    if (len(audit_policy) != 1 or audit_policy[0][1:3] != (True, True)
+            or set(audit_policy[0][5]) != {"history_app"} or audit_policy[0][8] != "INSERT"
+            or "app.owner_id" not in (audit_policy[0][7] or "")):
+        raise MigrationError("Invalid assessment audit policy")
     app_role = conn.execute(
         "SELECT rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'history_app'"
     ).fetchone()
@@ -78,19 +85,37 @@ def _verify(conn, assessment):
     # The migration owner verifies the catalog while holding an exclusive lock.
     # This transactional toggle is never visible to another session.
     conn.execute("ALTER TABLE coach_l1.assessment_versions NO FORCE ROW LEVEL SECURITY")
-    active = conn.execute(
+    baseline = conn.execute(
         """SELECT version_code, questions_json, scoring_rules_json
-           FROM coach_l1.assessment_versions WHERE owner_id IS NULL AND is_active"""
+           FROM coach_l1.assessment_versions WHERE owner_id IS NULL AND version_code = %s
+             AND pack_code = 'quick_15'""", (assessment["version_code"],),
+    ).fetchone()
+    catalog = conn.execute(
+        """SELECT version_code, pack_code, renderer_type, status, is_active
+           FROM coach_l1.assessment_versions WHERE owner_id IS NULL"""
     ).fetchall()
     conn.execute("ALTER TABLE coach_l1.assessment_versions FORCE ROW LEVEL SECURITY")
     expected = (assessment["version_code"], assessment["questions_json"], assessment["scoring_rules_json"])
-    if len(assessment["questions_json"]) != 15 or active != [expected]:
+    if (len(assessment["questions_json"]) != 15 or baseline != expected
+            or any(active != (pack == "quick_15" and status == "published")
+                   for _, pack, _, status, active in catalog if pack is not None)):
         raise MigrationError("Expected the configured published 15-question assessment")
+    seeded = {row[:3] for row in catalog}
+    packs = json.loads((Path(__file__).resolve().parents[1] / "domain/packs/memar.json").read_text())
+    if not {(pack["version_code"], pack["pack_code"], pack["renderer_type"]) for pack in packs}.issubset(seeded):
+        raise MigrationError("Missing official assessment pack versions")
+    index = conn.execute(
+        """SELECT i.indisunique, i.indisvalid, pg_get_expr(i.indpred, i.indrelid),
+                  pg_get_indexdef(i.indexrelid, 1, true)
+           FROM pg_index i WHERE i.indexrelid = to_regclass('coach_l1.assessment_one_published_per_pack')"""
+    ).fetchone()
+    if index != (True, True, "(status = 'published'::text)", "pack_code"):
+        raise MigrationError("Missing unique published pack index")
     return expected[0], len(expected[1])
 
 
 def run_migrations(conn, directory=MIGRATION_DIR):
-    """Apply 018–022 exactly once per checksum, then verify within the same transaction."""
+    """Apply 018–023 exactly once per checksum, then verify within the same transaction."""
     patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
     _, _, assessment = load_configuration()
     applied, existing = [], []

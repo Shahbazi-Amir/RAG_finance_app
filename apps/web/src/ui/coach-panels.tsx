@@ -3,6 +3,7 @@
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {api,HistoryFailure,type CoachCard,type ChatUiCard} from '../history/client';
 import {BidiText} from './answer-markdown';
+import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
 export {BidiText} from './answer-markdown';
 
 export const coachTabs={
@@ -213,12 +214,69 @@ function ProfilePanel({csrf}:{csrf:string}){
   </>;
 }
 
-type Question={id:string;text:string;choices:Record<string,string>};
-type Assessment={version_code:string;title:string;questions_json:Question[];submitted_result?:Score|null};
+type Question={id:string;text:string;group?:string;choices?:Record<string,string>};
+type PackCard={pack_code:string;title:string;description:string;renderer_type:string;completion_status:'draft'|'submitted'|null};
+type Assessment={version_code:string;title:string;renderer_type:string;questions_json:Question[];submitted_result?:Score|null};
 type Draft=Assessment&{revision:number;answers_json:Record<string,string>};
-type Score={score:number;status:string};
+type Score={score?:number;status?:string;selected_title?:string;system_title?:string;stage_difference?:number;
+  total?:number;allocation?:{equity:number;fixed_income:number}}&Partial<RadarResult>;
+
+function PackResult({score,title}:{score:Score;title:string}){
+  return <>
+    {score.axes&&<RadarWheelChart title={title} result={score as RadarResult}/>}
+    {score.score!==undefined&&<span><bdi>{number.format(score.score)}</bdi> از <bdi>۱۰۰</bdi></span>}
+    {score.status&&<Status status={score.status}/>}
+    {score.selected_title&&<p>پلهٔ انتخابی · {score.selected_title}</p>}
+    {score.system_title&&<p>پلهٔ محاسبه‌شده · {score.system_title}
+      {score.stage_difference===0?' (یکسان با انتخاب شما)':null}
+      {score.stage_difference!==undefined&&score.stage_difference!==null&&score.stage_difference!==0&&
+        <> (انتخاب شما {number.format(Math.abs(score.stage_difference))} پله
+          {score.stage_difference>0?' بالاتر':' پایین‌تر'} است)</>}
+    </p>}
+    {score.allocation&&<p>امتیاز <bdi>{number.format(score.total??0)}</bdi> ·
+      سهامی <bdi>{number.format(score.allocation.equity)}٪</bdi> ·
+      درآمد ثابت <bdi>{number.format(score.allocation.fixed_income)}٪</bdi></p>}
+  </>;
+}
 
 function AssessmentPanel({csrf}:{csrf:string}){
+  const [packs,setPacks]=useState<PackCard[]>([]);
+  const [selection,setSelection]=useState('');
+  const [saving,setSaving]=useState(false);
+  const [error,setError]=useState('');
+  const [loading,setLoading]=useState(true);
+  useEffect(()=>{
+    const controller=new AbortController();
+    void coachApi<{items:PackCard[]}>('assessments/packs','GET',undefined,undefined,controller.signal)
+      .then(({items})=>{setPacks(items);setSelection(items[0]?.pack_code??'');})
+      .catch(error=>{if(!controller.signal.aborted)setError(requestError(error));})
+      .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    return ()=>controller.abort();
+  },[]);
+  return <>
+    <h2>آزمون سلامت</h2>
+    {loading&&<p role="status">در حال بارگیری بسته‌ها…</p>}
+    {error&&<p role="alert">{error}</p>}
+    {!loading&&!error&&!packs.length&&<p>آزمون فعالی در دسترس نیست.</p>}
+    <div className="coach-metrics" aria-label="بسته‌های آزمون">
+      {packs.map(pack=><button type="button" className={selection===pack.pack_code?undefined:'secondary'} key={pack.pack_code}
+        aria-pressed={selection===pack.pack_code} disabled={saving} onClick={()=>setSelection(pack.pack_code)}>
+        <strong>{pack.title}</strong>
+        {pack.description&&<span> · {pack.description}</span>}
+        {pack.completion_status&&<span> · {pack.completion_status==='submitted'?'تکمیل شده':'در حال تکمیل'}</span>}
+      </button>)}
+    </div>
+    {selection&&<PackAttempt key={selection} csrf={csrf} pack={selection} onSaving={setSaving}
+      onStatus={status=>setPacks(current=>current.map(item=>item.pack_code===selection?
+        {...item,completion_status:status}:item))}/>}
+  </>;
+}
+
+function PackAttempt({csrf,pack,onStatus,onSaving}:{
+  csrf:string;pack:string;onStatus:(status:'draft'|'submitted')=>void;onSaving:(saving:boolean)=>void;
+}){
+  const query='?pack_code='+pack;
+  const [previous,setPrevious]=useState<Score|null>(null);
   const [assessment,setAssessment]=useState<Assessment|null>(null);
   const [answers,setAnswers]=useState<Record<string,string>>({});
   const [score,setScore]=useState<Score|null>(null);
@@ -231,70 +289,92 @@ function AssessmentPanel({csrf}:{csrf:string}){
   const latestAnswers=useRef<Record<string,string>>({});
   const queue=useRef(Promise.resolve());
   const failed=useRef(false);
+  const inFlight=useRef(0);
   useEffect(()=>{
     const controller=new AbortController();
     const signal=controller.signal;
-    void Promise.all([
-      coachApi<{assessment:Assessment|null}>('assessments/active','GET',undefined,undefined,signal),
-      coachApi<{draft:Draft|null}>('assessments/draft','GET',undefined,undefined,signal),
-    ]).then(([active,{draft}])=>{
-      setAssessment(draft?.questions_json?draft:active.assessment);
-      if(draft){
-        latestAnswers.current=draft.answers_json;setAnswers(draft.answers_json);
-        revision.current=draft.revision;setSaved(true);
-      }else if(active.assessment?.submitted_result)setScore(active.assessment.submitted_result);
+    void coachApi<{assessment:Assessment;draft:Draft|null;attempt:{computed_result_json:Score}|null}>(
+      'assessments/packs/'+pack,'GET',undefined,undefined,signal
+    ).then(({assessment:active,draft,attempt})=>{
+      const currentDraft=draft?.questions_json?draft:null;
+      setAssessment(currentDraft??active);
+      if(currentDraft){
+        latestAnswers.current=currentDraft.answers_json;setAnswers(currentDraft.answers_json);
+        revision.current=currentDraft.revision;setSaved(true);
+      }else if(active.submitted_result)setScore(active.submitted_result);
+      else if(attempt)setPrevious(attempt.computed_result_json);
     }).catch(error=>{if(!signal.aborted)setError(requestError(error));})
       .finally(()=>{if(!signal.aborted)setLoading(false);});
     return ()=>controller.abort();
-  },[]);
+  },[pack]);
   function saveAnswer(id:string,answer:string){
     if(!assessment)return;
     const updated={...latestAnswers.current,[id]:answer};
     latestAnswers.current=updated;
     setAnswers(updated);setSaved(false);setPending(value=>value+1);
+    inFlight.current++;
+    onSaving(true);
     queue.current=queue.current.then(async ()=>{
       try{
         if(failed.current)return;
-        const {draft}=await coachApi<{draft:Draft}>('assessments/draft','PUT',{
+        const {draft}=await coachApi<{draft:Draft}>('assessments/draft'+query,'PUT',{
           version_code:assessment.version_code,revision:revision.current,answers:updated,
         },csrf);
         revision.current=draft.revision;
+        onStatus('draft');
         if(latestAnswers.current===updated)setSaved(true);
       }catch(error){
         failed.current=true;
         setError(requestError(error)+' پاسخ‌های تأییدشده پس از بازخوانی بازیابی می‌شوند.');
-      }finally{setPending(value=>value-1);}
+      }finally{
+        inFlight.current--;
+        setPending(value=>value-1);
+        if(inFlight.current===0)onSaving(false);
+      }
     });
   }
   async function submit(event:FormEvent){
     event.preventDefault();
     if(!assessment||pending||!saved||submitting)return;
-    setSubmitting(true);setError('');
+    setSubmitting(true);setError('');onSaving(true);
     try{
-      const data=await coachApi<{attempt:{computed_result_json:Score}}>('assessments/submit','POST',{
+      const data=await coachApi<{attempt:{computed_result_json:Score}}>('assessments/submit'+query,'POST',{
         version_code:assessment.version_code,revision:revision.current,
       },csrf);
       setScore(data.attempt.computed_result_json);
+      onStatus('submitted');
     }catch(error){setError(requestError(error));}
-    finally{setSubmitting(false);}
+    finally{setSubmitting(false);onSaving(false);}
   }
   return <>
-    <h2>آزمون سلامت</h2>
     {loading&&<p role="status">در حال بارگیری آزمون…</p>}
     {error&&<p role="alert">{error}</p>}
     {score?<div className="coach-result" role="status">
       <strong>نتیجهٔ ثبت‌شده</strong>
-      <span><bdi>{number.format(score.score)}</bdi> از <bdi>۱۰۰</bdi></span>
-      <Status status={score.status}/>
+      <PackResult score={score} title={assessment?.title??'نتیجهٔ آزمون'}/>
     </div>:assessment?<form className="coach-form" onSubmit={submit}>
       <h3>{assessment.title}</h3>
-      {assessment.questions_json.map(question=><fieldset key={question.id} disabled={submitting||Boolean(error&&!saved)}>
-        <legend><BidiText text={question.text}/></legend>
-        {Object.entries(question.choices).map(([id,label])=><label className="coach-choice" key={id}>
+      {previous&&<details><summary>نتیجهٔ نسخهٔ پیشین</summary>
+        <PackResult score={previous} title={assessment.title}/></details>}
+      {assessment.questions_json.map((question,index)=><fieldset key={question.id} disabled={submitting||Boolean(error&&!saved)}>
+        <legend><BidiText text={question.group?number.format(index+1)+' · '+question.group+' · '+question.text:question.text}/></legend>
+        {assessment.renderer_type==='radar_6'&&<label>
+          میزان رضایت <bdi>{answers[question.id]===undefined?'انتخاب نشده':number.format(Number(answers[question.id]))}</bdi>
+          <input type="range" min="0" max="100" step="5" value={answers[question.id]??'50'}
+            onChange={event=>saveAnswer(question.id,event.target.value)}/>
+          {answers[question.id]===undefined&&<button type="button" className="secondary"
+            onClick={()=>saveAnswer(question.id,'50')}>ثبت ۵۰</button>}
+        </label>}
+        {Object.entries(question.choices??{}).map(([id,label])=><label className="coach-choice" key={id}>
           <input type="radio" name={question.id} value={id} checked={answers[question.id]===id}
             onChange={()=>saveAnswer(question.id,id)}/><BidiText text={label}/>
         </label>)}
       </fieldset>)}
+      {assessment.renderer_type==='ladder_5'&&<label>یادداشت کوتاه
+        <textarea maxLength={500} disabled={submitting} value={answers._note??''}
+          onChange={event=>setAnswers(current=>({...current,_note:event.target.value}))}
+          onBlur={event=>{if((latestAnswers.current._note??'')!==event.target.value)saveAnswer('_note',event.target.value);}}/>
+      </label>}
       <div className="coach-form-footer">
         <button type="submit" disabled={submitting||pending>0||!saved||assessment.questions_json.some(q=>!answers[q.id])}>
           {submitting?'در حال ثبت…':'ثبت نهایی آزمون'}

@@ -3,6 +3,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {api,HistoryFailure} from '../history/client';
 import {BidiText} from './coach-panels';
+import {AssessmentPackEditor} from './AssessmentPackEditor';
 
 export type CoachAccess={admin:boolean;organizations:{slug:string;name:string}[]};
 
@@ -119,6 +120,7 @@ export function AdminPanel({csrf}:{csrf:string}){
     {error&&<p role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
     {overview&&<>
+      <AssessmentPackEditor csrf={csrf}/>
       <dl className="coach-metrics">
         <Metric label="کاربران ثبت‌شده" value={overview.users}/>
         <Metric label="کاربران دارای پروفایل" value={overview.profiles}/>

@@ -67,6 +67,16 @@ const coachRoutes={
   'assessment-draft':['GET','/v1/assessments/draft'],
   'assessment-save':['PUT','/v1/assessments/draft'],
   'assessment-submit':['POST','/v1/assessments/submit'],
+  'assessment-packs':['GET','/v1/assessments/packs'],
+  'assessment-pack':['GET','/v1/assessments/packs/'],
+  'admin-pack-list':['GET','/v1/admin/assessment-packs'],
+  'admin-pack-create':['POST','/v1/admin/assessment-packs'],
+  'admin-pack-import':['POST','/v1/admin/assessment-packs/import'],
+  'admin-pack-update':['PUT','/v1/admin/assessment-packs/'],
+  'admin-pack-validate':['POST','/v1/admin/assessment-packs/'],
+  'admin-pack-publish':['POST','/v1/admin/assessment-packs/'],
+  'admin-pack-archive':['POST','/v1/admin/assessment-packs/'],
+  'admin-pack-export':['GET','/v1/admin/assessment-packs/'],
   'actions-read':['GET','/v1/actions'],
   'actions-create':['POST','/v1/actions'],
   'actions-update':['PATCH','/v1/actions/'],
@@ -89,12 +99,14 @@ export async function productRequest(
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
   const coach=Object.hasOwn(coachRoutes,operation)?coachRoutes[operation as CoachOperation]:undefined;
   const coachWrite=coach&&coach[0]!=='GET';
-  const coachId=operation==='actions-update'?/^[a-f0-9]{32}$/:
+  const packVersionAction=/^admin-pack-(update|validate|publish|archive|export)$/.exec(operation)?.[1];
+  const coachId=packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
   const coachQuery=operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
-    operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:/^$/;
+    operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:
+    /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
   if(coach&&(!coachQuery.test(query)||!coachId.test(operationId)||
-    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>4096:Boolean(rawBody))))deny();
+    (coachWrite?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('admin-pack-')?60_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -129,7 +141,8 @@ export async function productRequest(
       (stagingRequested()?!stagingSendEnabled():
         process.env.AUTH_CI_PRODUCT_CHAT_MODE!=='NO_DISPATCH_ONLY')))deny();
   const c=await privateConfig();
-  const rawPath=coach?coach[1]+operationId:isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const packActionSuffix=packVersionAction&&packVersionAction!=='update'?'/'+packVersionAction:'';
+  const rawPath=coach?coach[1]+operationId+packActionSuffix:isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -192,7 +205,8 @@ export async function productRequest(
             Number(response.headers['retry-after'])<=3600?{retryAfter:response.headers['retry-after']}:{}),
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         };
-        if(metadata.status===200&&(isList||isMessages)){
+        if(metadata.status===200&&(isList||isMessages||operation==='admin-pack-list'||
+          operation==='assessment-packs'||operation==='assessment-pack')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});
           return;
