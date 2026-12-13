@@ -78,7 +78,7 @@ def save_draft(conn, owner, payload):
     renderer = definition.get("renderer_type")
     choices = {question["id"]: question.get("choices", {}) for question in version["questions_json"]}
     if renderer == "radar_6":
-        choices = dict.fromkeys(choices, {str(value) for value in range(0, 101, 5)})
+        choices = dict.fromkeys(choices, {str(value) for value in range(101)})
     if renderer == "ladder_5" and isinstance(answers, dict) and "_note" in answers:
         note = answers["_note"]
         if not isinstance(note, str) or len(note) > 500 or "\x00" in note:

@@ -1,7 +1,9 @@
 'use client';
 
+
 import {useEffect,useState,type FormEvent} from 'react';
-import {api,HistoryFailure} from '../history/client';
+import {persianError as errorMessage} from './persian-errors';
+import {api} from '../history/client';
 import {BidiText} from './coach-panels';
 import {AssessmentPackEditor} from './AssessmentPackEditor';
 
@@ -47,13 +49,6 @@ const format=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:1});
 async function request<T>(path:string,method:'GET'|'PUT'|'PATCH'='GET',
                           body?:unknown,csrf?:string,signal?:AbortSignal):Promise<T>{
   return await api(path,method,body,signal,csrf) as T;
-}
-
-function errorMessage(error:unknown){
-  if(error instanceof HistoryFailure&&(error.status===401||error.status===403))
-    return 'دسترسی به این بخش مجاز نیست یا نشست پایان یافته است.';
-  if(error instanceof HistoryFailure&&error.status===422)return 'مقادیر فرم را بررسی کنید.';
-  return 'دریافت یا ذخیرهٔ اطلاعات انجام نشد. دوباره تلاش کنید.';
 }
 
 function Metric({label,value,percent=false}:{label:string;value:number|string;percent?:boolean}){

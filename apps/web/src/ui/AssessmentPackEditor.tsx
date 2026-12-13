@@ -1,5 +1,7 @@
 'use client';
 
+import {FormError,persianError} from './persian-errors';
+
 import {financialDisplayLabel} from './coach-panels';
 
 import {useEffect,useState} from 'react';
@@ -28,8 +30,7 @@ async function request<T>(csrf:string,path='',method='GET',body?:unknown):Promis
     body:method==='GET'?undefined:JSON.stringify(body??{})});
   const data=await response.json().catch(()=>null);
   if(!response.ok){
-    throw new Error(typeof data?.detail==='string'&&data.detail?data.detail:
-      response.status===403?'دسترسی مدیر لازم است.':'عملیات مدیریت بسته انجام نشد.');
+    throw new FormError(response.status);
   }
   return data as T;
 }
@@ -54,7 +55,7 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
   useEffect(()=>{
     let mounted=true;
     void request<{items:Version[]}>(csrf).then(({items})=>{if(mounted)setVersions(items);})
-      .catch(cause=>{if(mounted)setError(String(cause.message));});
+      .catch(cause=>{if(mounted)setError(persianError(cause));});
     return ()=>{mounted=false;};
   },[csrf]);
 
@@ -72,7 +73,7 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
     if(busy)return;
     setBusy(true);setError('');setNotice('');
     try{await action();}
-    catch(cause){setError(cause instanceof Error?cause.message:'عملیات انجام نشد.');}
+    catch(cause){setError(persianError(cause));}
     finally{setBusy(false);}
   }
 

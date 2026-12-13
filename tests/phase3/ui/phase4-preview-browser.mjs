@@ -5,7 +5,8 @@ import {mkdtemp,readFile,rm,writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {once} from 'node:events';
 
-const origin='http://127.0.0.1:31840';
+const webPort=Number(process.env.P4_BROWSER_TEST_PORT??31840);
+const origin='http://127.0.0.1:'+webPort;
 const distDir='.next-phase4-'+process.pid;
 const webConfig='apps/web/tsconfig.json';
 const nextEnv='apps/web/next-env.d.ts';
@@ -33,8 +34,8 @@ const model=createServer(async (req,res)=>{
     'سلام':['DIRECT_REPLY','GREETING_SMALLTALK','سلام، خوش آمدید!'],
     'ممنون':['DIRECT_REPLY','GREETING_SMALLTALK','خواهش می‌کنم!'],
     'سه صندوق من':['CALL_RAG','FINANCIAL_KB',null,'three_funds_card'],
-    'درآمد ماهانهٔ من ۴۵ میلیون تومان شد':['CALL_RAG','PERSONAL_CALC_NEEDED',null,'profile_update'],
-    'اگر درآمد کسی ۵۰ میلیون تومان بود چه می‌شد؟':['CALL_RAG','FINANCIAL_KB'],
+    'درآمد ماهانه من ۴۵ میلیون تومان شد، ثبتش کن':['CALL_RAG','PERSONAL_CALC_NEEDED',null,'profile_update'],
+    'اگر درآمد کسی ۴۵ میلیون تومان باشد چطور پس‌انداز کند؟':['CALL_RAG','FINANCIAL_KB'],
     'پاسخ آهسته':['DIRECT_REPLY','GREETING_SMALLTALK','پاسخ رسید.'],
     'خطای آزمایشی':['DIRECT_REPLY','GREETING_SMALLTALK','تلاش مجدد موفق شد.'],
   }[question]??['DIRECT_REPLY','OUT_OF_SCOPE','لطفاً یک پرسش مالی بپرسید.'];
@@ -63,8 +64,8 @@ try{
   start(chromeBinary,['--headless','--disable-background-networking','--disable-component-update',
     '--no-first-run','--remote-debugging-port=0','--user-data-dir='+profile,'about:blank'],{stdio:'ignore'});
   start('bash',['scripts/phase4/run_local_mac_preview.sh'],{env:{...process.env,P4_LOCAL_PG_BIN:pgBin,
-    P4_LOCAL_PREVIEW_STATE_DIR:profile+'/pg',P4_LOCAL_PREVIEW_WEB_PORT:'31840',
-    P4_LOCAL_PREVIEW_API_PORT:'31841',P4_LOCAL_PREVIEW_PG_PORT:'31842',P4_LOCAL_PREVIEW_DIST_DIR:distDir,
+    P4_LOCAL_PREVIEW_STATE_DIR:profile+'/pg',P4_LOCAL_PREVIEW_WEB_PORT:String(webPort),
+    P4_LOCAL_PREVIEW_API_PORT:String(webPort+1),P4_LOCAL_PREVIEW_PG_PORT:String(webPort+2),P4_LOCAL_PREVIEW_DIST_DIR:distDir,
     PHASE4_PREVIEW_LLM_KEY:'browser-fixture',PHASE4_PREVIEW_LLM_MODEL:'browser-fixture',
     PHASE4_PREVIEW_LLM_URL:'http://127.0.0.1:'+model.address().port}});
   const pages=await until('Chrome and Next startup',async ()=>{
@@ -147,6 +148,9 @@ try{
   });
   await call('Page.navigate',{url:origin+'/phase4-preview'});
   await fill(input,'سلام');
+  const railLineTop=await read('document.querySelector(".rail-nav").getBoundingClientRect().top');
+  assert.equal(await read('document.querySelectorAll(".history-sidebar-scroll .nav-thread").length'),0);
+  assert.equal(await read('Math.round(document.querySelector(".history-sidebar-scroll").getBoundingClientRect().height)'),396);
   const initialHeight=await read(query(input)+'.offsetHeight');
   await enter(8);
   assert.match(await textBox(),/\n/);
@@ -270,24 +274,72 @@ try{
   await expectText('#coach-panel-assessment','شروع آزمون');
   // Slice 14 uses real profile and document APIs in the temporary PostgreSQL cluster.
   const snapshot=()=>read("fetch('/api/history/profile').then(response=>response.json())");
+  const unified=()=>read(`(()=>{
+    const modal=document.querySelector('dialog.unified-modal[open]');
+    if(!modal)return false;
+    const rect=modal.getBoundingClientRect(), header=modal.querySelector('header').getBoundingClientRect();
+    const footer=modal.querySelector('footer').getBoundingClientRect();
+    const body=modal.querySelector('.unified-modal-body');
+    return Math.abs((rect.left+rect.right)/2-innerWidth/2)<3&&Math.abs((rect.top+rect.bottom)/2-innerHeight/2)<3&&
+      rect.height<=innerHeight*.88+2&&header.top>=rect.top&&footer.bottom<=rect.bottom&&getComputedStyle(body).overflowY==='auto';
+  })()`);
   const fieldFor=async label=>await until(label,()=>read(`(()=>{const label=[...document.querySelectorAll('dialog[open] label')]
     .find(element=>element.textContent.trim()===${JSON.stringify(label)}&&element.htmlFor);
     return label?'[id='+JSON.stringify(label.htmlFor)+']':null;})()`));
   await click('.rail-nav button','داشبورد مالی من');
-  await click('.dashboard-heading button','ویرایش اعداد مالی');
+  const noNestedScroll=selector=>read(`(()=>[...document.querySelectorAll(${JSON.stringify(selector+' *')})]
+    .filter(node=>!node.closest('dialog')&&node.getClientRects().length)
+    .every(node=>!['auto','scroll'].includes(getComputedStyle(node).overflowY)))()`);
+  assert.ok(await noNestedScroll('#coach-panel-profile'));
+  await expectText('.context-strip','جبران کسری جریان نقد');
+  await click('button[aria-label="ویرایش جریان نقد ماهانه"]');
+  await expectText(dialog,'ویرایش جریان نقد ماهانه');
   const incomeInput=await fieldFor('درآمد ماهانه (تومان)');
+  assert.ok(await unified());
   await fill(incomeInput,'۹۰۷۷۶۰۰۰');
   assert.equal(await read(query(incomeInput)+'.value'),'90,776,000');
   await expectText(dialog+' .money-field small','۹۰ میلیون و ۷۷۶ هزار تومان');
-  const expenseSlider=dialog+' input[aria-label="هزینهٔ ماهانه بدون اقساط (تومان)، تنظیم کشیدنی"]';
-  await read(query(expenseSlider)+'.focus()');
-  await call('Input.dispatchKeyEvent',{type:'keyDown',key:'Home',code:'Home',windowsVirtualKeyCode:36});
-  await call('Input.dispatchKeyEvent',{type:'keyUp',key:'Home',code:'Home',windowsVirtualKeyCode:36});
-  assert.equal(await read(query(await fieldFor('هزینهٔ ماهانه بدون اقساط (تومان)'))+'.value'),'0');
-  await editButton('ذخیرهٔ جزئیات مالی');
+  assert.equal(await read('document.querySelectorAll("input[type=range]").length'),0);
+  const expenseInput=await fieldFor('هزینهٔ ماهانه بدون اقساط (تومان)');
+  await fill(expenseInput,'۰');
+  await click(dialog+' [aria-label="انتخاب سریع هزینهٔ ماهانه بدون اقساط (تومان)"] button','+۵ میلیون');
+  assert.equal(await read(query(expenseInput)+'.value'),'5,000,000');
+  assert.equal(await read('document.querySelectorAll("dialog[open] .month-options").length'),0);
+  await editButton('ذخیرهٔ تغییرات');
   await expectText('.finance-toast','اعداد مالی ثبت شدند.');
-  assert.equal(await read('Boolean(document.querySelector("dialog.coach-drawer[open]"))'),false);
   assert.equal((await snapshot()).amounts.monthly_income_toman,'90776000');
+  await expectText('.context-strip','تکمیل صندوق اضطراری');
+
+  await click('button[aria-label="ویرایش مدل سه‌صندوقی"]');
+  await expectText(dialog,'ویرایش مدل سه‌صندوقی');
+  assert.ok(await unified());
+  assert.equal(await read('document.querySelector("dialog[open]").textContent.includes("درآمد ماهانه (تومان)")'),false);
+  await click(dialog+' .month-options button','۹ ماه');
+  assert.equal(await read(query(await fieldFor('هدف صندوق اضطراری (ماه)'))+'.value'),'9');
+  assert.ok(await read('Boolean(document.querySelector("dialog[open] .fund-editor details:not([open])"))'));
+  await editButton('ذخیرهٔ تغییرات');
+  await until('section saved',()=>read('!document.querySelector("dialog[open]")'));
+
+  await click('button[aria-label="ویرایش جزئیات بودجه و ترازنامه"]');
+  await expectText(dialog,'ردیف‌های بودجهٔ ماهانه');
+  assert.ok(await unified());
+  assert.equal(await read('document.querySelectorAll("dialog[open] .fund-editor").length'),0);
+  await choose(dialog+' select','monthly_needs_amount');
+  await fill(await fieldFor('نیاز ماهانه'),'۲۰۰۰۰۰۰');
+  await editButton('ذخیرهٔ تغییرات');
+  await until('section saved',()=>read('!document.querySelector("dialog[open]")'));
+  await until('budget saved',()=>read(`fetch('/api/history/profile/memar-summary').then(r=>r.json()).then(data=>
+    data.profile.monthly_needs_amount==='2000000'&&data.profile.emergency_months_target===9&&data.profile.monthly_income==='90776000')`));
+
+  await click('button[aria-label="تنظیم پلهٔ من"]');
+  await expectText(dialog,'پله‌ای را انتخاب کنید');
+  await click(dialog+' input[type=radio]');
+  await editButton('ثبت پلهٔ من');
+  await expectText('.ladder-selected','پلهٔ انتخابی شما');
+  await click('.finance-analysis button','مشاهدهٔ تحلیل کامل');
+  await expectText(dialog,'نقاط قوت');
+  await expectText(dialog,'گام‌های عملی');
+  await editButton('بستن');
 
   const excel=profile+'/slice14.xlsx';
   execFileSync(process.env.P4_LOCAL_PYTHON??'/tmp/p4-local-python/bin/python',['-c',
@@ -299,33 +351,146 @@ try{
   await call('DOM.setFileInputFiles',{files:[excel],nodeId});
   await editButton('بارگذاری و پیش‌نمایش');
   const stagedIncome=await fieldFor('درآمد ماهانه');
+  assert.ok(await unified());
   assert.equal(await read(query(stagedIncome)+'.value'),'42,000,000');
-  assert.equal(await read(`Boolean(document.querySelector('dialog[open] input[aria-label="درآمد ماهانه، تنظیم کشیدنی"]'))`),true);
+  assert.ok(await read(`Boolean(document.querySelector('dialog[open] [aria-label="انتخاب سریع درآمد ماهانه"] button'))`));
   await editButton('تأیید و ثبت نهایی');
   await expectText('.finance-toast','سند ثبت شد.');
-  assert.equal(await read('Boolean(document.querySelector("dialog.coach-overlay[open]"))'),false);
+  assert.equal(await read('Boolean(document.querySelector("dialog.unified-modal[open]"))'),false);
   assert.equal((await snapshot()).amounts.monthly_income_toman,'42000000');
 
   await newChat();
-  await fill(input,'اگر درآمد کسی ۵۰ میلیون تومان بود چه می‌شد؟');
+  await fill(input,'گر درآمد کسی ۴۵ میلیون تومان باشد چطور پس‌انداز کند؟');
   await enter();
   await reply('این سناریو فرضی است');
   assert.equal(await read(`Boolean(document.querySelector('[aria-label="پیشنهاد ثبت در پرونده"]'))`),false);
-  await fill(input,'درآمد ماهانهٔ من ۴۵ میلیون تومان شد');
+  await reply('۹٬۰۰۰٬۰۰۰ تومان');
+  assert.equal(await read(`document.querySelectorAll('[data-testid="chat-ui-cards"] > *').length`),0);
+  await fill(input,'درآمد ماهانه من ۴۵ میلیون تومان شد، ثبتش کن');
   await enter();
-  await expectText('[aria-label="پیشنهاد ثبت در پرونده"]','۴۵٬۰۰۰٬۰۰۰ تومان');
+  await expectText('[aria-label="پیشنهاد ثبت در پرونده"]','۴۵ میلیون تومان');
   assert.equal((await snapshot()).amounts.monthly_income_toman,'42000000');
-  await click('[aria-label="پیشنهاد ثبت در پرونده"] button','تأیید و ثبت در پروندهٔ مالی');
-  await expectText('[aria-label="پیشنهاد ثبت در پرونده"]','در پروندهٔ مالی ثبت شد.');
+  await click('[aria-label="پیشنهاد ثبت در پرونده"] button','انصراف');
+  assert.equal(await read('document.querySelectorAll(".profile-proposal").length'),0);
+  assert.equal((await snapshot()).amounts.monthly_income_toman,'42000000');
+  await fill(input,'درآمد ماهانه من ۴۵ میلیون تومان شد، ثبتش کن');
+  await enter();
+  await click('[aria-label="پیشنهاد ثبت در پرونده"] button','تأیید و ثبت');
+  await expectText('.profile-proposal-saved','در پروندهٔ مالی ثبت شد.');
+  assert.equal(await read('document.querySelectorAll(".profile-proposal-saved button").length'),0);
   const saved=await snapshot();
   assert.equal(saved.amounts.monthly_income_toman,'45000000');
   await expectText('.context-strip button',saved.snapshot.computed_metrics.score.toLocaleString('fa-IR'));
 
   await click('.rail-nav button','آزمون‌ها و ارزیابی');
-  await click('#coach-panel-assessment button','تحلیل در چت');
-  await reply('سه گام عملی فوری');
-  assert.equal(await read('document.querySelectorAll(".message-set").length'),1);
-  assert.ok(await read('document.querySelector(".history-answer").textContent.includes("۴۵٬۰۰۰٬۰۰۰")'));
+  await expectText('#coach-panel-assessment','هنوز ارزیابی ثبت نشده است.');
+  await expectText('.assessment-catalog','سنجش سلامت و سواد مالی');
+  assert.ok(await noNestedScroll('#coach-panel-assessment'));
+  assert.ok(await read(`[...document.querySelectorAll('.assessment-catalog article')]
+    .find(card=>card.textContent.includes('سنجش سلامت و سواد مالی')).textContent.includes('شروع نشده')`));
+  assert.equal(await read('document.querySelector(".assessment-catalog").textContent.includes("خودارزیابی پلکان")'),false);
+  const assessmentCard=label=>until(label,()=>read(`(()=>{
+    const card=[...document.querySelectorAll('.assessment-catalog article')].find(item=>item.textContent.includes(${JSON.stringify(label)}));
+    if(!card)return false;
+    card.querySelector('button').click();return true;
+  })()`));
+  const wheelCard=()=>assessmentCard('خودآزمایی ۲۴سؤالی');
+  const wizard='.assessment-wizard';
+  const wizardButton=(label)=>click(wizard+' button',label);
+  const option=()=>click(wizard+' input[type=radio]');
+  await wheelCard();
+  await expectText(wizard,'سؤال ۱ از ۲۴');
+  assert.equal(await read('document.querySelectorAll(".assessment-wizard :is(legend,progress,fieldset)").length'),0);
+  await wizardButton('بعدی');
+  await expectText(wizard,'سؤال ۲ از ۲۴');
+  await option();
+  await wizardButton('بعدی');
+  await expectText(wizard,'سؤال ۳ از ۲۴');
+  await wizardButton('قبلی');
+  await expectText(wizard,'سؤال ۲ از ۲۴');
+  assert.equal(await read('document.querySelector(".assessment-wizard").textContent.includes("ذخیره شد")'),false);
+  assert.ok(await read(`(()=>{
+    const button=document.querySelector('.assessment-wizard > button'),panel=button.closest('.coach-panel');
+    return button.getBoundingClientRect().top>=panel.getBoundingClientRect().top;
+  })()`));
+  await click('.rail-nav button','داشبورد مالی من');
+  await expectText(dialog,'خروج از آزمون');
+  assert.ok(await unified());
+  await editButton('ادامهٔ آزمون');
+  await expectText(wizard,'سؤال ۲ از ۲۴');
+  await wizardButton('بازگشت به آزمون‌ها');
+  await editButton('خروج بدون ذخیره');
+  await wheelCard();
+  await expectText(wizard,'سؤال ۱ از ۲۴');
+  await wizardButton('بعدی');
+  assert.equal(await read('document.querySelectorAll(".assessment-wizard input:checked").length'),0);
+  await option();
+  await click('.rail-nav button','داشبورد مالی من');
+  await editButton('ذخیره و خروج');
+  await expectText('.dashboard-overview','امتیاز سلامت مالی');
+  await click('.rail-nav button','آزمون‌ها و ارزیابی');
+  await wheelCard();
+  await expectText(wizard,'سؤال ۱ از ۲۴');
+  await wizardButton('بعدی');
+  assert.equal(await read('document.querySelectorAll(".assessment-wizard input:checked").length'),1);
+  for(let step=2;step<24;step++)await wizardButton('بعدی');
+  await wizardButton('ثبت نهایی آزمون');
+  await expectText(wizard,'سؤال ۱ هنوز بی‌پاسخ است');
+  for(let step=1;step<=24;step++){
+    if(step!==2)await option();
+    if(step<24)await wizardButton('بعدی');
+  }
+  await wizardButton('ثبت نهایی آزمون');
+  await expectText('.assessment-result','گزارش تحلیلی و برنامهٔ پیشنهادی');
+  assert.equal(await read('document.querySelectorAll(".assessment-result svg text").length'),6);
+  assert.equal(await read('document.querySelectorAll(".wheel-domains > div").length'),6);
+  assert.ok(await read('document.querySelector(".assessment-result svg").textContent.includes("خرج و")'));
+  await wizardButton('بازگشت به آزمون‌ها');
+
+  await click('.assessment-summary button','مشاهدهٔ تحلیل کامل');
+  await expectText(dialog,'گزارش تحلیلی و برنامهٔ پیشنهادی');
+  await editButton('بستن');
+
+  await assessmentCard('ارزیابی رضایت شغلی');
+  for(const [index,phrase] of ['جذابیت خودِ کارتان','سرپرست مستقیم','تناسب حقوق','همکاران خود','ارتقای شغلی','ادامهٔ همکاری'].entries()){
+    await expectText(wizard+' .wizard-question h4',phrase);
+    if(index===0)await fill(wizard+' .satisfaction-controls input','۸۷');
+    else await click(wizard+' .satisfaction-controls button','۸۰');
+    if(index<5)await wizardButton('بعدی');
+  }
+  await wizardButton('ثبت نهایی آزمون');
+  await expectText('.assessment-result','گزارش تحلیلی و برنامهٔ پیشنهادی');
+  await expectText('.wheel-domains','۸۷٪');
+  assert.equal(await read('document.querySelectorAll(".assessment-result svg text").length'),6);
+  await wizardButton('بازگشت به آزمون‌ها');
+
+  await click('.rail-nav button','برنامه اقدام و کاربرگ‌ها');
+  await click('.actions-heading button','ساخت برنامهٔ پیشنهادی');
+  await until('actions generated',()=>read('document.querySelectorAll(".coach-actions .action-effect").length>0'));
+  assert.ok(await noNestedScroll('#coach-panel-actions'));
+  await click('.coach-actions input[type=checkbox]');
+  await expectText('.action-progress','۱ از');
+  await until('purchase worksheet',()=>read(`(()=>{
+    const card=[...document.querySelectorAll('.worksheet-grid article')].find(item=>item.textContent.includes('فیلتر خرید'));
+    if(!card)return false;
+    card.querySelector('button').click();return true;
+  })()`));
+  const purchaseInput=await fieldFor('مبلغ خرید به تومان');
+  assert.ok(await unified());
+  await fill(purchaseInput,'یغا');
+  assert.equal(await read(query(purchaseInput)+'.value'),'');
+  await expectText(dialog+' .money-field','مبلغ را با رقم وارد کنید.');
+  assert.equal(await read('document.querySelector("dialog[open]").textContent.includes("invalid currency amount")'),false);
+  await editButton('۵ میلیون');
+  assert.equal(await read(query(purchaseInput)+'.value'),'5,000,000');
+  await fill(purchaseInput,'۳۰۰۰۰۰۰');
+  assert.equal(await read(query(purchaseInput)+'.value'),'3,000,000');
+  await editButton('محاسبه و ذخیرهٔ کاربرگ');
+  await expectText(dialog,'کاربرگ ذخیره شد.');
+  assert.equal(await read('document.querySelectorAll(".purchase-result .coach-metrics > div").length'),3);
+  assert.equal(await read('new Set([...document.querySelectorAll(".purchase-result .coach-metrics > div")].map(card=>card.offsetWidth)).size'),1);
+  assert.equal(await read('document.querySelector("dialog[open]").textContent.includes("ارسال به کارتابل متخصص")'),false);
+  await editButton('بستن');
   assert.ok(await read(`(()=>{
     const tree=document.querySelector('.history-sidebar-scroll');
     const nav=document.querySelector('.rail-nav');
@@ -334,11 +499,162 @@ try{
     rows.style.height='3000px';
     tree.append(rows);
     const expanded=nav.getBoundingClientRect();
-    const valid=tree.scrollHeight>tree.clientHeight&&expanded.bottom<innerHeight&&expanded.top-hit.top<300;
+    const valid=tree.scrollHeight>tree.clientHeight&&expanded.bottom<innerHeight&&Math.abs(expanded.top-hit.top)<1;
     rows.remove();
     return valid;
   })()`));
-  console.log('PASS: Chrome preview composer, concurrent sends, retry, clipboard, folders, history, cards, role isolation, dashboard, assessment, Slice 14 money forms and two-way chat.');
+  assert.ok(Math.abs((await read('document.querySelector(".rail-nav").getBoundingClientRect().top'))-railLineTop)<1);
+  // The parity suite above deliberately simulates a failed fetch. Measure errors only in the clean matrix.
+  const browserErrors=[];
+  ws.addEventListener('message',event=>{
+    const {method,params}=JSON.parse(event.data);
+    if(method==='Runtime.exceptionThrown'){
+      browserErrors.push(params.exceptionDetails.exception?.description??params.exceptionDetails.text);
+    }else if(method==='Runtime.consoleAPICalled'&&params.type==='error'){
+      browserErrors.push(params.args.map(arg=>arg.value??arg.description).join(' '));
+    }else if(method==='Log.entryAdded'&&params.entry.level==='error'){
+      browserErrors.push(params.entry.text);
+    }
+  });
+  await call('Runtime.enable');
+  await call('Log.enable');
+  await call('Log.clear');
+  // CDP may replay pre-enable exceptions. Let that buffered delivery finish before loading the matrix.
+  await call('Runtime.evaluate',{expression:'0'});
+  browserErrors.length=0;
+
+  async function loadHistory(count){
+    const threads=Array.from({length:count},(_,index)=>({
+      id:(index+1).toString(16).padStart(32,'0'),
+      title:'گفت‌وگوی آزمایشی '+(index+1),
+      turns:[{id:'viewport-'+index,question:'سلام',reply:'سلام، خوش آمدید!'}],
+    }));
+    const saved=JSON.stringify({actor:'member-1',threads:{'member-1':threads},folders:{'member-1':[]},selections:{}});
+    // Install test data before hydration so the previous page's pagehide handler cannot overwrite it.
+    const {identifier}=await call('Page.addScriptToEvaluateOnNewDocument',{
+      source:`sessionStorage.setItem('phase4-preview-history-v1',${JSON.stringify(saved)});`,
+    });
+    try{
+      const loaded=new Promise(resolve=>{
+        const listener=event=>{
+          if(JSON.parse(event.data).method!=='Page.loadEventFired')return;
+          ws.removeEventListener('message',listener);
+          resolve();
+        };
+        ws.addEventListener('message',listener);
+      });
+      await call('Page.navigate',{url:origin+'/phase4-preview'});
+      await loaded;
+      await until('history '+count,()=>read(`Boolean(document.querySelector('.preview-question')) &&
+        document.querySelectorAll('.history-sidebar-scroll .nav-thread').length===${count}`));
+    }finally{
+      await call('Page.removeScriptToEvaluateOnNewDocument',{identifier});
+    }
+  }
+  await call('Page.enable');
+  await loadHistory(0);
+  const emptyAnchor=await read('document.querySelector(".rail-nav").getBoundingClientRect().y');
+  await loadHistory(6);
+  const fullAnchor=await read('document.querySelector(".rail-nav").getBoundingClientRect().y');
+
+  const matrixFailures=[];
+  const surfaces=[
+    ['chat','چت','',input],
+    ['profile','داشبورد','داشبورد مالی من','.funds-overview .financial-edit:not(:disabled)'],
+    ['assessment','آزمون','آزمون‌ها و ارزیابی','.assessment-summary button'],
+    ['actions','اقدام‌ها','برنامه اقدام و کاربرگ‌ها','.coach-actions li'],
+  ];
+  for(const [width,height] of [[1440,900],[768,1024],[390,844]]){
+    const failing=[];
+    const firstError=width===1440?0:browserErrors.length;
+    await call('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:width<821});
+    for(const [key,mobileLabel,desktopLabel,ready] of surfaces){
+      if(width<821)await click('.mobile-nav button',mobileLabel);
+      else if(key==='chat')await newChat();
+      else await click('.rail-nav button',desktopLabel);
+      const selector='#coach-panel-'+key;
+      await until(key+' viewport page',()=>read(`Boolean(document.querySelector(${JSON.stringify(selector+' '+ready)}))`));
+      const problems=await read(`(()=>{
+        const panel=document.querySelector(${JSON.stringify(selector)});
+        const shell=document.querySelector('.preview-shell');
+        const mobile=${width===390};
+        const problems=[];
+        const visible=node=>node.getClientRects().length&&getComputedStyle(node).visibility!=='hidden'&&!node.closest('dialog');
+        const rectFits=node=>{
+          const rect=node.getBoundingClientRect();
+          return rect.left>=-1&&rect.top>=-1&&rect.right<=innerWidth+1&&rect.bottom<=innerHeight+1;
+        };
+        if(innerWidth!==${width}||document.documentElement.scrollWidth>innerWidth)problems.push('horizontal overflow or wrong viewport');
+        if(Math.abs(shell.getBoundingClientRect().height-innerHeight)>1)problems.push('shell height');
+        if(!document.querySelector('.context-strip').textContent.includes('اولویت فعلی'))problems.push('current priority did not render');
+        const primary=panel.querySelector('.history-message-pane')??panel;
+        if(!['auto','scroll'].includes(getComputedStyle(primary).overflowY))problems.push('missing primary scroller');
+        const nested=[...panel.querySelectorAll('*')].filter(node=>node!==primary&&visible(node)&&
+          ['auto','scroll'].includes(getComputedStyle(node).overflowY)&&
+          !node.matches('textarea,pre,.answer-markdown-table'));
+        if(nested.length)problems.push('nested scrolling: '+nested.map(node=>node.className||node.tagName).join(', '));
+        for(const node of document.querySelectorAll('.workspace-heading,.workspace-heading button,.mobile-nav button,.history-compose button')){
+          if(visible(node)&&(!rectFits(node)||node.matches('button')&&node.scrollWidth>node.clientWidth+1))
+            problems.push('clipped shell control: '+node.textContent.trim());
+        }
+        const controls=[...panel.querySelectorAll('button,summary,.profile-connection'),...document.querySelectorAll('.workspace-heading button,.mobile-nav button')];
+        if(mobile){
+          const undersized=controls.filter(node=>visible(node)&&!node.disabled&&
+            (node.getBoundingClientRect().width<43.5||node.getBoundingClientRect().height<43.5));
+          if(undersized.length)problems.push('touch targets: '+undersized.map(node=>node.textContent.trim()).join(', '));
+          for(const grid of panel.querySelectorAll('.dashboard-grid,.coach-metrics')){
+            if(visible(grid)&&getComputedStyle(grid).gridTemplateColumns.split(' ').length>1)problems.push('multi-column mobile grid: '+grid.className);
+          }
+        }
+        for(const control of panel.querySelectorAll('button,summary')){
+          if(!visible(control)||control.disabled)continue;
+          control.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});
+          const rect=control.getBoundingClientRect();
+          const clip=control.closest('.coach-panel,.history-message-pane')?.getBoundingClientRect();
+          if(!rectFits(control)||(clip&&(rect.top<clip.top-1||rect.bottom>clip.bottom+1)))
+            problems.push('unreachable control: '+control.textContent.trim());
+        }
+        panel.scrollTop=0;
+        return [...new Set(problems)];
+      })()`);
+      failing.push(...problems.map(problem=>key+': '+problem));
+
+      const modalTrigger={profile:'button[aria-label="ویرایش جریان نقد ماهانه"]',
+        assessment:'.assessment-summary button',actions:'.worksheet-grid button'}[key];
+      if(modalTrigger){
+        await click(modalTrigger);
+        await until('modal at '+width+' '+key,()=>read(`Boolean(document.querySelector('dialog.unified-modal[open]'))`));
+        const modalProblems=await read(`(()=>{
+          const dialog=document.querySelector('dialog.unified-modal[open]');
+          const frame=dialog.getBoundingClientRect(), body=dialog.querySelector('.unified-modal-body');
+          const boxes=[dialog,dialog.querySelector('header'),...dialog.querySelectorAll('header button,footer button')];
+          const problems=[];
+          for(const node of boxes){
+            const rect=node.getBoundingClientRect();
+            if(rect.left<0||rect.right>innerWidth+1||rect.top<0||rect.bottom>innerHeight+1||
+              rect.top<frame.top-1||rect.bottom>frame.bottom+1)problems.push('clipped modal '+node.tagName);
+            if(${width===390}&&node.tagName==='BUTTON'&&(rect.width<43.5||rect.height<43.5))problems.push('small modal button '+node.textContent);
+          }
+          if(${width===390}&&[...body.querySelectorAll('button,summary')].some(node=>
+            node.getClientRects().length&&!node.disabled&&(node.offsetWidth<44||node.offsetHeight<44)))problems.push('small control inside modal body');
+          if(body.scrollWidth>body.clientWidth+1)problems.push('modal body horizontal overflow');
+          if(frame.height>innerHeight*.88+2)problems.push('modal height exceeds 88dvh');
+          if(document.documentElement.scrollWidth>innerWidth)problems.push('modal widened page');
+          return problems;
+        })()`);
+        failing.push(...modalProblems.map(problem=>key+': '+problem));
+        await click('dialog[open] button[aria-label="بستن پنجره"]');
+        await until('modal closed',()=>read('!document.querySelector("dialog[open]")'));
+      }
+    }
+    failing.push(...browserErrors.slice(firstError).map(error=>'console: '+error));
+    if(width===1440&&Math.abs(emptyAnchor-fullAnchor)>.5)failing.push('sidebar divider moved from '+emptyAnchor+' to '+fullAnchor);
+    console.log(`Viewport ${width}×${height}: ${failing.length?'FAIL '+failing.join(' | '):'PASS (4 pages, zero console errors)'}`);
+    matrixFailures.push(...failing.map(issue=>width+'×'+height+' '+issue));
+  }
+  assert.deepEqual(matrixFailures,[]);
+  console.log(`Chrome sidebar divider 0 → 6 threads: ${emptyAnchor}px → ${fullAnchor}px`);
+  console.log('PASS: Chrome preview composer, concurrent sends, retry, clipboard, folders, history, cards, role isolation, dashboard, assessment, unified modals, wizard drafts, reports, amount validation and chat privacy.');
 } finally {
   ws?.close();
   for(const proc of children.reverse()){

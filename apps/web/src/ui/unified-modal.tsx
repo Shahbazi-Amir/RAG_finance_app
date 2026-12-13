@@ -1,0 +1,38 @@
+'use client';
+
+import {createContext,useCallback,useContext,useId,useState,type ReactNode,type Ref} from 'react';
+import {createPortal} from 'react-dom';
+import ModalShell from './modal-shell';
+
+const Footer=createContext<HTMLDivElement|null>(null);
+
+export function ModalActions({children,target}:{children:ReactNode;target?:HTMLElement|null}){
+  const inherited=useContext(Footer);
+  return target||inherited?createPortal(children,(target||inherited)!):null;
+}
+
+export function UnifiedModal({title,children,ref,footerRef}:{
+  title:string;children:ReactNode;ref:Ref<HTMLDialogElement>;footerRef?:(node:HTMLDivElement|null)=>void;
+}){
+  const heading=useId();
+  const [footer,setFooter]=useState<HTMLDivElement|null>(null);
+  const bindFooter=useCallback((node:HTMLDivElement|null)=>{setFooter(node);footerRef?.(node);},[footerRef]);
+  return <ModalShell ref={ref} className="unified-modal" aria-labelledby={heading} aria-label={title}
+    onInvalidCapture={event=>{
+      const field=event.target;
+      if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement||field instanceof HTMLTextAreaElement){
+        field.setCustomValidity(field.validity.valueMissing?'این فیلد را تکمیل کنید.':'مقدار این فیلد را بررسی کنید.');
+      }
+    }}
+    onInputCapture={event=>{
+      const field=event.target;
+      if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement||field instanceof HTMLTextAreaElement)field.setCustomValidity('');
+    }}>
+    <header className="unified-modal-header">
+      <h2 id={heading}>{title}</h2>
+      <form method="dialog"><button type="submit" className="secondary" aria-label="بستن پنجره">بستن</button></form>
+    </header>
+    <div className="unified-modal-body"><Footer.Provider value={footer}>{children}</Footer.Provider></div>
+    <footer className="unified-modal-footer" ref={bindFooter}/>
+  </ModalShell>;
+}

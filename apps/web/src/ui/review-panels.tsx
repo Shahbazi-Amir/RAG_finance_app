@@ -1,5 +1,7 @@
 'use client';
 
+import {FormError,persianError} from './persian-errors';
+
 import {useEffect,useState} from 'react';
 
 const statuses={pending:'در صف',in_review:'در حال بررسی',approved:'تأییدشده',
@@ -26,10 +28,7 @@ async function request<T>(csrf:string,path:string,body?:unknown,signal?:AbortSig
     headers:body===undefined?undefined:{'Content-Type':'application/json','X-CSRF-Token':csrf},
     body:body===undefined?undefined:JSON.stringify(body)});
   const data=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(typeof data?.detail==='string'?data.detail:
-    response.status===403?'دسترسی به این پرونده مجاز نیست.':
-    response.status===404?'پرونده یا دادهٔ ثبت‌شده پیدا نشد.':
-    response.status===409?'وضعیت پرونده تغییر کرده است. آن را دوباره باز کنید.':'عملیات بررسی انجام نشد.');
+  if(!response.ok)throw new FormError(response.status);
   return data as T;
 }
 
@@ -49,8 +48,8 @@ function consentPayload(granted:boolean,contact:Contact){
   return {granted,...(granted&&Object.keys(values).length?{contact_identity:values}:{})};
 }
 
-export function MyReviews({csrf,sourceType,sourceId,canRequest=true}:{
-  csrf:string;sourceType:'profile_risk'|'assessment';sourceId?:string;canRequest?:boolean;
+export function MyReviews({csrf,sourceType,sourceId,canRequest=true,requestLabel="ارسال برای بررسی متخصص",compact=false}:{
+  csrf:string;sourceType:'profile_risk'|'assessment';sourceId?:string;canRequest?:boolean;requestLabel?:string;compact?:boolean;
 }){
   const [items,setItems]=useState<Case[]>([]);
   const [granted,setGranted]=useState(false);
@@ -64,7 +63,7 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true}:{
   useEffect(()=>{
     const controller=new AbortController();
     void request<{items:Case[]}>(csrf,'reviews/my',undefined,controller.signal)
-      .then(data=>setItems(data.items)).catch(cause=>{if(!controller.signal.aborted)setError(cause.message);});
+      .then(data=>setItems(data.items)).catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
     return ()=>controller.abort();
   },[csrf]);
 
@@ -75,7 +74,7 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true}:{
       const {items}=await request<{items:Case[]}>(csrf,'reviews/my');
       setItems(items);setConsentCase('');setEditContact({});setContact({});setGranted(false);
       setNotice(path==='reviews/request'?'پرونده برای بررسی ثبت شد. '+changed.case_code:'رضایت پرونده به‌روزرسانی شد.');
-    }catch(cause){setError(cause instanceof Error?cause.message:'ثبت انجام نشد.');}
+    }catch(cause){setError(persianError(cause));}
     finally{setBusy(false);}
   }
 
@@ -88,8 +87,9 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true}:{
       <label className="coach-choice"><input type="checkbox" checked={granted}
         onChange={event=>setGranted(event.target.checked)}/>اجازهٔ نمایش نام و اطلاعات تماس برای مشاورهٔ مستقیم</label>
       {granted&&<ContactFields contact={contact} setContact={setContact}/>}
-      <button type="submit" disabled={busy}>ارسال برای بررسی متخصص</button>
+      <button type="submit" disabled={busy}>{requestLabel}</button>
     </form>}
+    {!compact&&<>
     <h3>پاسخ‌های بررسی‌شده</h3>
     {!items.length&&<p>پرونده‌ای برای بررسی ثبت نشده است.</p>}
     {items.map(item=><article key={item.case_code} className="coach-result">
@@ -110,6 +110,7 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true}:{
         <button type="button" className="secondary" onClick={()=>setConsentCase('')}>انصراف</button>
       </form>}
     </article>)}
+    </>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
   </section>;
@@ -163,7 +164,7 @@ export function SpecialistPanel({csrf}:{csrf:string}){
     const controller=new AbortController();
     void request<{items:Case[]}>(csrf,listPath,undefined,controller.signal)
       .then(data=>setItems(data.items))
-      .catch(cause=>{if(!controller.signal.aborted)setError(cause.message);})
+      .catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
     return ()=>controller.abort();
   },[csrf,listPath]);
@@ -177,7 +178,7 @@ export function SpecialistPanel({csrf}:{csrf:string}){
         updated.ai_draft_analysis.summary+'\n\n'+updated.ai_draft_analysis.next_step);
       setNote('');
       if(action){const data=await request<{items:Case[]}>(csrf,listPath);setItems(data.items);}
-    }catch(cause){setError(cause instanceof Error?cause.message:'دریافت پرونده انجام نشد.');}
+    }catch(cause){setError(persianError(cause));}
     finally{setBusy(false);}
   }
 

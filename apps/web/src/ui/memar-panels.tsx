@@ -1,8 +1,11 @@
 'use client';
 
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {FormError,persianError} from './persian-errors';
+
+import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
 import {createPortal} from 'react-dom';
-import ModalShell from './modal-shell';
+import {UnifiedModal,ModalActions} from './unified-modal';
+import {SectionGuideCard} from './section-guide-card';
 import {MoneyField,MonthsField} from './money-field';
 import {BidiText} from './answer-markdown';
 import type {ChatUiCard} from '../history/client';
@@ -64,8 +67,7 @@ async function request<T>(csrf:string,path:string,method='GET',body?:unknown,sig
   const response=await fetch('/api/history/'+path,{method,signal,credentials:'same-origin',cache:'no-store',
     ...(body===undefined?{}:{headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)})});
   const data=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(typeof data?.detail==='string'?data.detail:
-    response.status===403?'دسترسی به این بخش مجاز نیست.':'دریافت یا ذخیرهٔ اطلاعات انجام نشد.');
+  if(!response.ok)throw new FormError(response.status);
   return data as T;
 }
 
@@ -141,39 +143,109 @@ function Rows<T,>({title,values,change,empty,render}:{title:string;values:T[];ch
   </fieldset>;
 }
 
-export function MemarProfile({csrf,refresh,onSave,editTarget,indicators}:{
-  csrf:string;refresh:number;onSave:()=>void;editTarget:HTMLElement|null;indicators:ReactNode;
+const sectionTitles={cash:'ویرایش جریان نقد ماهانه',funds:'ویرایش مدل سه‌صندوقی',balance:'ویرایش جزئیات بودجه و ترازنامه'};
+type FinanceSection=keyof typeof sectionTitles;
+const budgetLabels={monthly_needs_amount:'نیاز ماهانه',monthly_wants_amount:'خواستهٔ ماهانه',monthly_housing_rent:'اجارهٔ ماهانه'};
+type BudgetField=keyof typeof budgetLabels;
+const budgetFields=Object.keys(budgetLabels) as BudgetField[];
+
+export function EditSection({label,onClick,disabled=false,text='ویرایش'}:{
+  label:string;onClick:()=>void;disabled?:boolean;text?:string;
 }){
+  return <button type="button" className="secondary financial-edit" disabled={disabled}
+    aria-label={text==='ویرایش'?'ویرایش '+label:text} onClick={onClick}>
+    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+      <path d="m15 5 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15z"/>
+    </svg>
+    {text}
+  </button>;
+}
+
+function emptyProfile(rules:ProfileResponse['rules']):FinancialForm{
+  return {currency_input_unit:'toman',monthly_income:'0',monthly_expenses:'0',monthly_installments:'0',
+    emergency_fund:'0',emergency_fund_balance:'0',savings_fund_balance:'0',giving_fund_balance:'0',
+    emergency_months_target:rules.memar_emergency_months_default,
+    monthly_needs_amount:'0',monthly_wants_amount:'0',monthly_housing_rent:'0',
+    funds_meta_json:{},cash_items_json:[],assets_json:[],debts_json:[]};
+}
+
+export function MemarProfile({csrf,refresh,onSave,cashTarget,indicators,onBalanceData}:{
+  csrf:string;refresh:number;onSave:()=>void;cashTarget:HTMLElement|null;indicators:ReactNode;onBalanceData:(hasBalances:boolean)=>void;
+}){
+  const formId=useId();
+  const dialog=useRef<HTMLDialogElement>(null);
   const [data,setData]=useState<ProfileResponse>();
   const [form,setForm]=useState<FinancialForm>();
+  const [editing,setEditing]=useState<FinanceSection>();
+  const [budgetRows,setBudgetRows]=useState<BudgetField[]>([]);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
-  const [notice,setNotice]=useState('');
+  const [editError,setEditError]=useState('');
   useEffect(()=>{
     const controller=new AbortController();
     void request<ProfileResponse>(csrf,'profile/memar-summary','GET',undefined,controller.signal)
-      .then(result=>{setData(result);setForm(result.profile??undefined);setError('');})
-      .catch(cause=>{if(!controller.signal.aborted)setError(cause.message);});
+      .then(result=>{
+        if(controller.signal.aborted)return;
+        setData(result);
+        const sheet=result.summary?.balance_sheet;
+        onBalanceData(Boolean(sheet&&[sheet.cash_total,sheet.funds_total,sheet.assets_total,sheet.debts_total].some(amount=>BigInt(amount)!==0n)));
+        setError('');
+      })
+      .catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
     return ()=>controller.abort();
-  },[csrf,refresh]);
+  },[csrf,refresh,onBalanceData]);
   const summary=data?.summary;
   const rules=data?.rules;
-  function change(patch:Partial<FinancialForm>){setForm(current=>current?{...current,...patch}:current);setNotice('');}
+  const stored=data?.profile;
+  function open(section:FinanceSection){
+    if(!data||busy||dialog.current?.open)return;
+    const initial=data.profile??emptyProfile(data.rules);
+    setForm(initial);
+    setBudgetRows(budgetFields.filter(key=>BigInt(initial[key])!==0n));
+    setEditing(section);
+    setEditError('');
+    dialog.current?.showModal();
+  }
+  function change(patch:Partial<FinancialForm>){setForm(current=>current?{...current,...patch}:current);}
   async function save(){
-    if(!form)return;
-    setBusy(true);setError('');setNotice('');
+    if(!form||!editing||busy)return;
+    setBusy(true);setEditError('');
     try{
-      const funds_meta_json=Object.fromEntries(Object.entries(form.funds_meta_json).map(([key,meta])=>
-        [key,{...meta,...(meta.goals?{goals:meta.goals.map(goal=>goal.trim()).filter(Boolean)}:{})}]));
-      const changed=await request<ProfileResponse>(csrf,'profile/memar-summary','PUT',{...form,funds_meta_json});
-      setData(changed);setForm(changed.profile??undefined);setNotice('جزئیات مالی ذخیره شد.');onSave();
-    }catch(cause){setError(cause instanceof Error?cause.message:'ذخیره انجام نشد.');}
+      const latest=await request<ProfileResponse>(csrf,'profile/memar-summary');
+      const current=latest.profile??emptyProfile(latest.rules);
+      const base={currency_input_unit:'toman',monthly_income:current.monthly_income,monthly_expenses:current.monthly_expenses,
+        monthly_installments:current.monthly_installments,emergency_fund:current.emergency_fund};
+      let changes:Partial<FinancialForm>;
+      if(editing==='cash'){
+        if(JSON.stringify(stored?.debts_json??[])!==JSON.stringify(current.debts_json)){
+          throw new FormError(409);
+        }
+        changes={monthly_income:form.monthly_income,monthly_expenses:form.monthly_expenses,
+          monthly_installments:form.monthly_installments,...(form.debts_json.length?{debts_json:form.debts_json}:{})};
+      }else if(editing==='funds'){
+        const funds_meta_json=Object.fromEntries(Object.entries(form.funds_meta_json).map(([key,meta])=>
+          [key,{...meta,...(meta.goals?{goals:meta.goals.map(goal=>goal.trim()).filter(Boolean)}:{})}]));
+        changes={emergency_fund:form.emergency_fund_balance,emergency_fund_balance:form.emergency_fund_balance,
+          savings_fund_balance:form.savings_fund_balance,giving_fund_balance:form.giving_fund_balance,
+          emergency_months_target:form.emergency_months_target,funds_meta_json};
+      }else{
+        changes={monthly_needs_amount:form.monthly_needs_amount,monthly_wants_amount:form.monthly_wants_amount,
+          monthly_housing_rent:form.monthly_housing_rent,cash_items_json:form.cash_items_json,
+          assets_json:form.assets_json,debts_json:form.debts_json,
+          ...(current.debts_json.length&&!form.debts_json.length?{monthly_installments:'0'}:{})};
+      }
+      const changed=await request<ProfileResponse>(csrf,'profile/memar-summary','PUT',{...base,...changes});
+      setData(changed);
+      dialog.current?.close();
+      onSave();
+    }catch(cause){setEditError(persianError(cause));}
     finally{setBusy(false);}
   }
   const balances=fundKeys.map(kind=>Number(summary?.three_funds.balances[kind]??0));
   const total=balances.reduce((sum,value)=>sum+value,0);
   let offset=0;
   return <>
+    {cashTarget&&createPortal(<EditSection label="جریان نقد ماهانه" disabled={!data} onClick={()=>open('cash')}/>,cashTarget)}
     <div className="dashboard-grid dashboard-details">
       <section className="dashboard-card key-indicators">
         <h3>شاخص‌های کلیدی</h3>
@@ -183,7 +255,7 @@ export function MemarProfile({csrf,refresh,onSave,editTarget,indicators}:{
         </dl>
       </section>
       <section className="dashboard-card funds-overview">
-        <h3>مدل سه‌صندوقی</h3>
+        <div className="financial-card-heading"><h3>مدل سه‌صندوقی</h3><EditSection label="مدل سه‌صندوقی" disabled={!data} onClick={()=>open('funds')}/></div>
         <div className="funds-overview-content">
     <svg className="fund-donut" viewBox="0 0 120 120" role="img" aria-label="سهم صندوق‌ها از مجموع موجودی">
       <circle cx="60" cy="60" r="46" fill="none" stroke="#e2e8f0" strokeWidth="14"/>
@@ -208,9 +280,12 @@ export function MemarProfile({csrf,refresh,onSave,editTarget,indicators}:{
     </section>
     </div>
     {error&&<p role="alert">{error}</p>}
-    {summary&&<details className="dashboard-card financial-details">
-      <summary>جزئیات بودجه و ترازنامه</summary>
-      <FundSummary funds={summary.three_funds} meta={form?.funds_meta_json??{}}/>
+    <section className="dashboard-card financial-details">
+      <div className="financial-card-heading"><h3>جزئیات بودجه و ترازنامه</h3>
+        <EditSection label="جزئیات بودجه و ترازنامه" disabled={!data} onClick={()=>open('balance')}/>
+      </div>
+      {summary?<details><summary>نمایش جزئیات</summary>
+      <FundSummary funds={summary.three_funds} meta={stored?.funds_meta_json??{}}/>
     <dl className="coach-metrics">
       <div><dt>وجه نقد و صندوق‌ها</dt><dd><BidiText text={amount(summary.balance_sheet.cash_total)}/> + <BidiText text={amount(summary.balance_sheet.funds_total)}/></dd></div>
       <div><dt>دارایی‌ها</dt><dd><BidiText text={amount(summary.balance_sheet.assets_total)}/></dd></div>
@@ -218,52 +293,71 @@ export function MemarProfile({csrf,refresh,onSave,editTarget,indicators}:{
       <div><dt>سهم دارایی‌های درآمدزا</dt><dd><bdi dir="ltr">{pct(summary.balance_sheet.income_generating_ratio_pct)}</bdi></dd></div>
       <div><dt>پوشش بیمهٔ دارایی‌ها</dt><dd><bdi dir="ltr">{pct(summary.balance_sheet.insured_assets_ratio_pct)}</bdi></dd></div>
     </dl>
-    {(form?.assets_json.length??0)>0&&<ul>{form?.assets_json.map((asset,i)=><li key={i}>
+    {(stored?.assets_json.length??0)>0&&<ul>{stored?.assets_json.map((asset,i)=><li key={i}>
       {asset.title} · {asset.is_income_generating?'درآمدزا':'غیردرآمدزا'} · {asset.is_insured?'✓ بیمه‌شده':'بدون پوشش'}
     </li>)}</ul>}
-    {(form?.debts_json.length??0)>0&&<div className="coach-admin-table"><table>
+    {(stored?.debts_json.length??0)>0&&<div className="financial-debt-table"><table>
       <thead><tr><th>بدهی</th><th>مانده</th><th>قسط ماهانه</th><th>تاریخ تسویه</th></tr></thead>
-      <tbody>{form?.debts_json.map((debt,i)=><tr key={i}><th>{debt.title}</th>
+      <tbody>{stored?.debts_json.map((debt,i)=><tr key={i}><th>{debt.title}</th>
         <td><BidiText text={amount(debt.balance)}/></td><td><BidiText text={amount(debt.monthly_installment)}/></td>
         <td><bdi dir="ltr">{debt.settlement_date??'—'}</bdi></td></tr>)}</tbody>
     </table></div>}
     <NeedsCircle budget={summary.budget_circle}/>
-    </details>}
-    {form&&rules&&editTarget&&createPortal(<section><h3>صندوق‌ها، بودجه و ترازنامه</h3>
-      <form className="coach-form" onSubmit={event=>{event.preventDefault();void save();}}>
-        <fieldset disabled={busy}>
-          <legend>درآمد، هزینه و اقساط</legend>
+    </details>:<p>با ثبت اقلام، جزئیات این بخش نمایش داده می‌شود.</p>}
+    </section>
+    <UnifiedModal ref={dialog} title={editing?sectionTitles[editing]:'ویرایش اعداد مالی'}>
+    {form&&rules&&editing&&<><SectionGuideCard section="finance"/>
+      <form className="coach-form" id={formId} onSubmit={event=>{event.preventDefault();void save();}}>
+        <fieldset disabled={busy} className="focused-editor-fields">
+          {editing==='cash'&&<>
           <div className="coach-fields">
-            <MoneyField slider label="درآمد ماهانه (تومان)" value={form.monthly_income}
+            <MoneyField presets="monthly" label="درآمد ماهانه (تومان)" value={form.monthly_income}
               onChange={monthly_income=>change({monthly_income})} required/>
-            <MoneyField slider label="هزینهٔ ماهانه بدون اقساط (تومان)" value={form.monthly_expenses}
+            <MoneyField presets="monthly" label="هزینهٔ ماهانه بدون اقساط (تومان)" value={form.monthly_expenses}
               onChange={monthly_expenses=>change({monthly_expenses})} required/>
-            {form.debts_json.length===0?<MoneyField slider label="اقساط ماهانه (تومان)" value={form.monthly_installments}
+            {form.debts_json.length===0?<MoneyField presets="monthly" label="اقساط ماهانه (تومان)" value={form.monthly_installments}
               onChange={monthly_installments=>change({monthly_installments})} required/>:
-              <p>اقساط ماهانه از ردیف‌های بدهی در پایین فرم محاسبه می‌شود.</p>}
+              form.debts_json.map((debt,index)=><MoneyField key={index} label={'قسط ماهانهٔ '+debt.title}
+                value={debt.monthly_installment} required onChange={monthly_installment=>change({
+                  debts_json:form.debts_json.map((item,i)=>i===index?{...item,monthly_installment}:item),
+                })}/>)}
           </div>
-        </fieldset>
-        <fieldset disabled={busy}>
-          <legend>صندوق‌ها و ترازنامه</legend>
+          </>}
+          {editing==='funds'&&<>
           <MonthsField label="هدف صندوق اضطراری (ماه)" min={rules.memar_emergency_months_min}
             max={rules.memar_emergency_months_max} required value={String(form.emergency_months_target)}
             onChange={value=>change({emergency_months_target:Number(value)})}/>
-          {fundKeys.map(kind=>{
+          <div className="coach-fields fund-editor">{fundKeys.map(kind=>{
             const key=fundAmounts[kind],meta=form.funds_meta_json[kind]??{};
             const update=(patch:Partial<FundData>)=>change({funds_meta_json:{...form.funds_meta_json,[kind]:{...meta,...patch}}});
-            return <fieldset key={kind}><legend>{fundsNames[kind]}</legend><div className="coach-fields">
-              <MoneyField label="مانده به تومان" value={form[key]} onChange={value=>change({[key]:value})} required/>
-              <Input label="نام بانک" value={meta.bank??''} onChange={bank=>update({bank})}/>
-              <Input label="نام حساب" value={meta.account??''} onChange={account=>update({account})}/>
+            return <section className="fund-editor-item" key={kind}><h4>{fundsNames[kind]}</h4>
+              <MoneyField label="موجودی فعلی (تومان)" value={form[key]} onChange={value=>change({[key]:value})} required/>
+              <details><summary>جزئیات حساب بانکی</summary><div className="coach-fields"><Input label="نام بانک" value={meta.bank??''} onChange={bank=>update({bank})}/>
+              <Input label="نام حساب" value={meta.account??''} onChange={account=>update({account})}/></div></details>
               {kind==='savings'&&<Area label="هدف‌های پس‌انداز (هر سطر یک هدف)"
                 value={(meta.goals??[]).join('\n')} onChange={value=>update({goals:value.split('\n')})} limit={1500}/>}
-            </div></fieldset>;
-          })}
-          <div className="coach-fields">
-            {(['monthly_needs_amount','monthly_wants_amount','monthly_housing_rent'] as const).map((field,index)=>
-              <MoneyField key={field} label={['نیاز ماهانه','خواستهٔ ماهانه','اجارهٔ ماهانه'][index]}
-                value={form[field]} onChange={value=>change({[field]:value})} required/>)}
-          </div>
+            </section>;
+          })}</div>
+          </>}
+          {editing==='balance'&&<>
+          <fieldset><legend>ردیف‌های بودجهٔ ماهانه</legend>
+            <div className="coach-fields">{budgetFields.filter(key=>budgetRows.includes(key)).map(key=><div key={key} className="budget-edit-row">
+              <MoneyField label={budgetLabels[key]} value={form[key]} onChange={value=>change({[key]:value})} required/>
+              <button type="button" className="secondary" aria-label={'حذف '+budgetLabels[key]} onClick={()=>{
+                change({[key]:'0'});
+                setBudgetRows(rows=>rows.filter(row=>row!==key));
+              }}>حذف ردیف</button>
+            </div>)}</div>
+            {budgetFields.some(key=>!budgetRows.includes(key))&&<label>افزودن ردیف بودجه
+              <select value="" onChange={event=>{
+                const key=event.target.value as BudgetField;
+                if(key)setBudgetRows(rows=>[...rows,key]);
+              }}>
+                <option value="">انتخاب نوع ردیف…</option>
+                {budgetFields.filter(key=>!budgetRows.includes(key)).map(key=><option key={key} value={key}>{budgetLabels[key]}</option>)}
+              </select>
+            </label>}
+          </fieldset>
           <Rows title="وجه نقد و حساب‌ها (جدا از صندوق‌ها)" values={form.cash_items_json}
             change={cash_items_json=>change({cash_items_json})} empty={{title:'',amount:''}} render={(row,update)=><>
               <Input label="عنوان" value={row.title} onChange={title=>update({...row,title})} required/>
@@ -291,12 +385,13 @@ export function MemarProfile({csrf,refresh,onSave,editTarget,indicators}:{
               <Input label="تاریخ تسویه" type="date" value={row.settlement_date??''}
                 onChange={value=>update({...row,settlement_date:value||null})}/>
             </>}/>
-          <button type="submit">ذخیرهٔ جزئیات مالی</button>
+          </>}
+          <ModalActions><button type="submit" form={formId} disabled={busy}>{busy?'در حال ثبت…':'ذخیرهٔ تغییرات'}</button></ModalActions>
         </fieldset>
       </form>
-    {notice&&<p role="status">{notice}</p>}
-    {error&&<p role="alert">{error}</p>}
-    </section>,editTarget)}
+    {editError&&<p role="alert">{editError}</p>}
+    </>}
+    </UnifiedModal>
   </>;
 }
 
@@ -307,7 +402,7 @@ function WorksheetFields({row,change}:{row:Editor;change:(value:Editor['payload_
       <Check label="واقعاً به آن نیاز دارم" value={p.really_need} onChange={really_need=>change({...p,really_need})}/>
       <Check label="همین حالا به آن نیاز دارم" value={p.need_now} onChange={need_now=>change({...p,need_now})}/>
       <Check label="جایگزین مناسب دارم" value={p.has_alternative} onChange={has_alternative=>change({...p,has_alternative})}/>
-      <Input label="مبلغ خرید به تومان" required value={p.amount} onChange={amount=>change({...p,amount})}/>
+      <MoneyField presets="purchase" label="مبلغ خرید به تومان" required value={p.amount} onChange={amount=>change({...p,amount})}/>
       <Area label="یادداشت هزینه‌فرصت" value={p.opportunity_note} onChange={opportunity_note=>change({...p,opportunity_note})} limit={1000}/>
     </>;
   }
@@ -340,6 +435,7 @@ function WorksheetFields({row,change}:{row:Editor;change:(value:Editor['payload_
 }
 
 export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kind;onActions?:()=>void;rate?:number}){
+  const formId=useId();
   const dialog=useRef<HTMLDialogElement>(null);
   const [items,setItems]=useState<Worksheet[]>([]);
   const [row,setRow]=useState<Editor>(()=>fresh(only??'purchase_filter'));
@@ -351,14 +447,14 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
     if(only)return;
     const controller=new AbortController();
     void request<{items:Worksheet[]}>(csrf,'worksheets','GET',undefined,controller.signal)
-      .then(data=>setItems(data.items)).catch(cause=>{if(!controller.signal.aborted)setError(cause.message);});
+      .then(data=>setItems(data.items)).catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
     return ()=>controller.abort();
   },[csrf,only]);
   function change(patch:Partial<Editor>){setRow(current=>({...current,...patch}));setDirty(true);setNotice('');}
   async function run(action:()=>Promise<void>){
     setBusy(true);setNotice('');setError('');
     try{await action();}
-    catch(cause){setError(cause instanceof Error?cause.message:'عملیات انجام نشد.');}
+    catch(cause){setError(persianError(cause));}
     finally{setBusy(false);}
   }
   async function save(){
@@ -379,7 +475,7 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
   }
   const summary=row.computed_summary_json;
   const content=<>
-    <h3>{labels[row.worksheet_type]}</h3>
+    <SectionGuideCard section={row.worksheet_type==='purchase_filter'?'purchase':'worksheet'}/>
     {!only&&items.some(item=>item.worksheet_type===row.worksheet_type)&&<label className="worksheet-picker">
       کاربرگ ذخیره‌شده
       <select value={row.id??''} disabled={busy} onChange={event=>{
@@ -394,7 +490,7 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
       </select>
     </label>}
     {rate!==undefined&&!summary&&<p>نرخ سالانهٔ محاسبه · <bdi dir="ltr">{pct(rate)}</bdi></p>}
-    <form className="coach-form" onSubmit={event=>{event.preventDefault();void run(save);}}>
+    <form className="coach-form" id={formId} onSubmit={event=>{event.preventDefault();void run(save);}}>
       <fieldset disabled={busy}>
         <legend>{labels[row.worksheet_type]}</legend>
         {!only&&<div className="coach-fields">
@@ -404,16 +500,16 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
           </select></label>
         </div>}
         <WorksheetFields row={row} change={payload_json=>change({payload_json})}/>
-        <button type="submit">{row.worksheet_type==='purchase_filter'?'محاسبه و ذخیرهٔ کاربرگ':'ذخیرهٔ کاربرگ'}</button>
+        <ModalActions><button type="submit" form={formId} disabled={busy}>{row.worksheet_type==='purchase_filter'?'محاسبه و ذخیرهٔ کاربرگ':'ذخیرهٔ کاربرگ'}</button></ModalActions>
       </fieldset>
     </form>
-    {summary?.recommendation&&!dirty&&<div className="coach-result">
-      <strong>نتیجهٔ فیلتر · {recommendations[summary.recommendation]}</strong>
+    {summary?.recommendation&&!dirty&&<div className="coach-result purchase-result">
+      <h3>نتیجهٔ فیلتر · {recommendations[summary.recommendation]}</h3>
       <dl className="coach-metrics">{Object.entries(summary.opportunity_cost??{}).map(([year,cost])=><div key={year}>
         <dt>هزینه‌فرصت {currency.format(Number(year))} سال</dt><dd><BidiText text={amount(cost)}/></dd>
       </div>)}</dl>
     </div>}
-    {row.id&&!dirty&&<div className="coach-form-footer">
+    {row.id&&!dirty&&row.worksheet_type!=='purchase_filter'&&<div className="coach-form-footer">
       {['investment_charter','risk_insurance_checklist'].includes(row.worksheet_type)&&
         <button type="button" disabled={busy} onClick={()=>void run(async ()=>{
           const data=await request<{items:unknown[]}>(csrf,'worksheets/'+row.id+'/to-actions','POST',{});
@@ -427,8 +523,8 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
   </>;
-  if(only)return <section dir="rtl">{content}</section>;
   return <section dir="rtl">
+    {only?<button type="button" className="secondary" onClick={()=>open(row)}>باز کردن {labels[only]}</button>:<>
     <h3>کاربرگ‌های عملیاتی مدیریت مالی</h3>
     <div className="dashboard-grid worksheet-grid">
       {(Object.keys(labels) as Kind[]).map(kind=>{
@@ -441,11 +537,8 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
         </article>;
       })}
     </div>
-    <ModalShell ref={dialog} className="coach-overlay" aria-label="ویرایش کاربرگ">
-      <form method="dialog"><button className="secondary" disabled={busy}>بستن</button></form>
-      {content}
-    </ModalShell>
-    {error&&<p role="alert">{error}</p>}
+    </>}
+    <UnifiedModal ref={dialog} title={labels[row.worksheet_type]}>{content}</UnifiedModal>
   </section>;
 }
 

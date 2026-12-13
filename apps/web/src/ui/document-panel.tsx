@@ -1,6 +1,9 @@
 'use client';
 
-import {useEffect,useRef,useState} from 'react';
+import {FormError,persianError} from './persian-errors';
+
+import {useEffect,useId,useRef,useState} from 'react';
+import {ModalActions} from './unified-modal';
 import {MoneyField,MonthsField} from './money-field';
 
 const targets={financial_snapshot:'وضعیت مالی و سه صندوق',worksheet:'کاربرگ',
@@ -53,10 +56,7 @@ async function request<T>(csrf:string,path:string,method='GET',body?:unknown,sig
     headers:method==='GET'?undefined:{'X-CSRF-Token':csrf,...(body===undefined||form?{}:{'Content-Type':'application/json'})},
     body:body===undefined?undefined:form?body:JSON.stringify(body)});
   const data=await response.json().catch(()=>null);
-  if(!response.ok)throw new Error(typeof data?.detail==='string'?data.detail:
-    response.status===413?'حجم فایل یا پیش‌نمایش بیش از حد مجاز است.':
-    response.status===409?'نسخهٔ پیش‌نویس تغییر کرده است. سند را دوباره باز کنید.':
-    response.status===403?'نشست یا دسترسی به سند معتبر نیست.':'عملیات سند انجام نشد.');
+  if(!response.ok)throw new FormError(response.status);
   return data as T;
 }
 
@@ -83,6 +83,7 @@ function RowEditor({group,rows,change}:{group:Group;rows:RecordRow[];change:(row
 }
 
 export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}){
+  const uploadId=useId(),confirmId=useId();
   const [items,setItems]=useState<Document[]>([]);
   const [detail,setDetail]=useState<Detail>();
   const [file,setFile]=useState<File|null>(null);
@@ -102,7 +103,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
   useEffect(()=>{
     const controller=new AbortController();
     void request<{items:Document[]}>(csrf,'','GET',undefined,controller.signal).then(result=>setItems(result.items))
-      .catch(cause=>{if(!controller.signal.aborted)setError(cause.message);});
+      .catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
     return ()=>controller.abort();
   },[csrf]);
 
@@ -120,7 +121,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
   async function run(action:()=>Promise<void>){
     setBusy(true);setError('');setNotice('');
     try{await action();}
-    catch(cause){setError(cause instanceof Error?cause.message:'عملیات سند انجام نشد.');}
+    catch(cause){setError(persianError(cause));}
     finally{setBusy(false);}
   }
   async function upload(){
@@ -168,10 +169,18 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
     draftTarget==='worksheet'&&(!savedPayload?.worksheet||savedPayload.worksheet.worksheet_type!==worksheetType||
       savedPayload.worksheet.title!==worksheetTitle||worksheetJson!==JSON.stringify(savedPayload.worksheet.payload_json,null,2)));
 
+  const purchase=worksheetTemplates.purchase_filter;
+  let purchaseValues=purchase;
+  if(draftTarget==='worksheet'&&worksheetType==='purchase_filter'){
+    try{purchaseValues={...purchase,...JSON.parse(worksheetJson)};}catch{/* Show editable defaults. */}
+  }
+  function changePurchase(patch:Partial<typeof purchase>){
+    setWorksheetJson(JSON.stringify({...purchaseValues,...patch},null,2));
+  }
   const displayName=(doc:Document)=>doc.original_filename;
   return <section id="document-ingestion" dir="rtl" aria-label="بارگذاری اسناد و اکسل">
     <h3>بارگذاری اسناد و اکسل (ورود هوشمند با پیش‌نمایش)</h3>
-    <form className="coach-form" onSubmit={event=>{event.preventDefault();void run(upload);}}>
+    <form className="coach-form" id={uploadId} onSubmit={event=>{event.preventDefault();void run(upload);}}>
       <div onDragOver={event=>event.preventDefault()} onDrop={event=>{
         event.preventDefault();if(!busy)setFile(event.dataTransfer.files[0]??null);
       }} style={{border:'1px dashed #64748b',borderRadius:8,padding:12}}>
@@ -184,7 +193,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
       </select></label>
       {file&&/\.(?:png|jpe?g|webp|pdf)$/i.test(file.name)&&
         <p>در صورت فعال بودن استخراج بینایی، سند برای استخراج به سرویس تنظیم‌شده ارسال می‌شود.</p>}
-      <button type="submit" disabled={!file||busy}>بارگذاری و پیش‌نمایش</button>
+      <ModalActions><button type="submit" form={uploadId} disabled={!file||busy}>بارگذاری و پیش‌نمایش</button></ModalActions>
     </form>
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
@@ -206,7 +215,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
       <h4>پیش‌نمایش <bdi>{displayName(detail.document)}</bdi></h4>
       <p>{methods[detail.document.extraction_method]} · {statuses[detail.draft.status]}</p>
       {detail.draft.warnings_json.length>0&&<ul>{detail.draft.warnings_json.map(text=><li key={text}>{text}</li>)}</ul>}
-      <form className="coach-form" onSubmit={event=>{event.preventDefault();if(!changed)void run(()=>finalize(true));}}>
+      <form className="coach-form" id={confirmId} onSubmit={event=>{event.preventDefault();if(!changed)void run(()=>finalize(true));}}>
         <fieldset disabled={!editing||busy}>
           <legend>مقادیر قابل ثبت</legend>
           <label>هدف ثبت<select value={draftTarget} onChange={event=>setDraftTarget(event.target.value as Target)}>
@@ -222,7 +231,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
             }
             return key==='emergency_months_target'?<MonthsField key={key} label={label} value={value} onChange={change}/>:
               <MoneyField key={key} label={label} value={value} onChange={change}
-                slider={['monthly_income','monthly_expenses','monthly_installments'].includes(key)}/>;
+                presets={['monthly_income','monthly_expenses','monthly_installments'].includes(key)?'monthly':undefined}/>;
           })}</div>
           <details><summary>حساب‌ها، صندوق‌ها، دارایی‌ها و بدهی‌ها</summary>
             {(Object.keys(nestedGroups) as Group[]).map(group=><RowEditor key={group} group={group}
@@ -261,13 +270,24 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
               setWorksheetType(kind);setWorksheetTitle(worksheetLabels[kind]);setWorksheetJson(JSON.stringify(worksheetTemplates[kind],null,2));
             }}>{Object.entries(worksheetLabels).map(([key,label])=><option value={key} key={key}>{label}</option>)}</select></label>
             <label>عنوان<input value={worksheetTitle} required maxLength={160} onChange={event=>setWorksheetTitle(event.target.value)}/></label>
-            <label>مقادیر کاربرگ (JSON)<textarea dir="ltr" rows={7} value={worksheetJson} onChange={event=>setWorksheetJson(event.target.value)}/></label>
+            {worksheetType==='purchase_filter'?<>
+              <MoneyField presets="purchase" label="مبلغ خرید به تومان" value={String(purchaseValues.amount)} required
+                onChange={amount=>changePurchase({amount})}/>
+              {([['really_need','این خرید ضروری است'],['need_now','خرید را اکنون لازم دارم'],
+                ['has_alternative','گزینهٔ جایگزین دارم']] as const).map(([field,label])=><label className="coach-choice" key={field}>
+                <input type="checkbox" checked={Boolean(purchaseValues[field])}
+                  onChange={event=>changePurchase({[field]:event.target.checked})}/>{label}
+              </label>)}
+              <label>یادداشت هزینه‌فرصت<textarea value={purchaseValues.opportunity_note}
+                onChange={event=>changePurchase({opportunity_note:event.target.value})}/></label>
+            </>:<label>مقادیر کاربرگ (JSON)<textarea dir="ltr" rows={7} value={worksheetJson}
+              onChange={event=>setWorksheetJson(event.target.value)}/></label>}
           </>}
-          {editing&&<div className="coach-form-footer">
-            {changed&&<button type="button" className="secondary" onClick={()=>void run(savePreview)}>ذخیرهٔ ویرایش پیش‌نمایش</button>}
-            <button type="submit" disabled={Boolean(changed)}>تأیید و ثبت نهایی</button>
-            <button type="button" className="secondary" onClick={()=>void run(()=>finalize(false))}>انصراف</button>
-          </div>}
+          {editing&&<ModalActions>
+            {changed&&<button type="button" className="secondary" disabled={busy} onClick={()=>void run(savePreview)}>ذخیرهٔ ویرایش پیش‌نمایش</button>}
+            <button type="submit" form={confirmId} disabled={busy||Boolean(changed)}>تأیید و ثبت نهایی</button>
+            <button type="button" className="secondary" disabled={busy} onClick={()=>void run(()=>finalize(false))}>انصراف</button>
+          </ModalActions>}
         </fieldset>
       </form>
     </div>}

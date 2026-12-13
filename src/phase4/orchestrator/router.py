@@ -7,6 +7,7 @@ import logging
 import re
 from time import monotonic
 from urllib import request
+from unicodedata import normalize
 
 from .prompts import SYSTEM_PROMPT
 from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
@@ -16,6 +17,14 @@ MAX_RESPONSE_BYTES = 16384
 logger = logging.getLogger(__name__)
 _card_choice = ContextVar("memar_card_choice", default=None)
 _card_listener = ContextVar("memar_card_listener", default=None)
+
+
+def is_hypothetical(question):
+    """Keep explicitly conditional and third-person scenarios outside private tools."""
+    text = normalize("NFKC", question).translate(str.maketrans({"ك": "ک", "ي": "ی", "ى": "ی", "‌": " "}))
+    text = re.sub(r"[َُِّْٔ]", "", text)
+    return bool(re.search(r"(?<!\w)(?:اگر|گر|فرض کن(?:ید)?|به فرض)(?!\w)", text)
+                or re.search(r"(?<!\w)(?:کسی|فردی|شخصی)(?!\w)", text))
 
 
 def listen_for_memar_card(question, callback):

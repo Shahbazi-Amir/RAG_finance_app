@@ -81,18 +81,26 @@ $$;"""]
         choose = min if number < 2 else max
         answers = {ident: choose(points, key=points.get) for ident, points in rules["choice_points"].items()}
         result = score_assessment(answers, rules)
-        statements.extend([
+        statements.append(
             f"""INSERT INTO coach_l1.financial_snapshots
                     (owner_id,monthly_income_toman,monthly_expenses_toman,monthly_installments_toman,
                      emergency_fund_toman,currency_input_unit,formula_version,computed_metrics)
                 SELECT {who}, {', '.join(map(str, values))}, 'toman', {_literal(metrics['formula_version'])}, {_json(metrics)}
-                WHERE NOT EXISTS (SELECT 1 FROM coach_l1.financial_snapshots WHERE owner_id={who});""",
-            f"""INSERT INTO coach_l1.assessment_attempts
+                WHERE NOT EXISTS (SELECT 1 FROM coach_l1.financial_snapshots WHERE owner_id={who});""")
+        if owner == OWNERS["member-1"]:
+            # The old seed used a distinct updated_at; real submissions set it to submitted_at.
+            statements.append(f"""DELETE FROM coach_l1.assessment_attempts a
+                USING coach_l1.assessment_versions v
+                WHERE a.version_id=v.id AND v.owner_id IS NULL AND v.version_code={code}
+                  AND a.user_id={who} AND a.status='submitted' AND a.revision=1
+                  AND a.updated_at<>a.submitted_at AND a.answers_json={_json(answers)}
+                  AND a.computed_result_json={_json(result)};""")
+            continue
+        statements.append(f"""INSERT INTO coach_l1.assessment_attempts
                     (user_id,version_id,status,answers_json,computed_result_json,submitted_at)
                 SELECT {who},id,'submitted',{_json(answers)},{_json(result)},statement_timestamp()
                 FROM coach_l1.assessment_versions WHERE owner_id IS NULL AND version_code={code}
-                ON CONFLICT DO NOTHING;""",
-        ])
+                ON CONFLICT DO NOTHING;""")
     return "\n".join([*statements, "COMMIT;"]) + "\n"
 
 

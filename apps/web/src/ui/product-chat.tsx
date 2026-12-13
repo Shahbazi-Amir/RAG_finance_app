@@ -13,7 +13,7 @@ import SupportContent from './support-content';
 import ModalShell from './modal-shell';
 import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
 import {AnswerMarkdown} from './answer-markdown';
-import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type CoachTab} from './coach-panels';
+import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from './coach-panels';
 import type {CoachAccess} from './admin-panels';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
@@ -197,6 +197,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;
 }){
   const [actionsRevision,setActionsRevision]=useState(0);
+  const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [coachTab,setCoachTab]=useState<CoachTab>('chat');
   const [coachAccess,setCoachAccess]=useState<{session:string;access:CoachAccess}|null>(null);
   const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
@@ -847,9 +848,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[attempts,liveMode]);
   function newConversation(){
     if(lost.current||listState!=='ready'||!canSend)return;
-    const id='draft:'+crypto.randomUUID();
-    setSelected(id);setDrafts(all=>({...all,[id]:''}));
-    openCoachTab('chat');
+    openCoachTab('chat',()=>{
+      const id='draft:'+crypto.randomUUID();
+      setSelected(id);setDrafts(all=>({...all,[id]:''}));
+    });
   }
   async function newConversationInFolder(id:string){
     if(!logoutCsrf||lost.current||listState!=='ready'||!canSend||folderCreate.current)return;
@@ -1027,7 +1029,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     e.preventDefault();
     void submitQuestion((drafts[selected]??'').trim());
   }
-  async function submitQuestion(question:string,retryMessage?:string,viewId=selected){
+  async function submitQuestion(question:string,retryMessage?:string){
     if(lost.current||listState!=='ready'||!canSend)return;
     if(!question)return;
     if(navigator.onLine===false){
@@ -1036,9 +1038,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       return;
     }
     // A draft is a UI-only ID. The API allocates a real conversation on T1.
-    const original=viewId.startsWith('draft:')?null:viewId;
+    const original=selected.startsWith('draft:')?null:selected;
     if(Object.values(attemptsRef.current).some(a=>
-        a.viewId===viewId&&!isTerminal(a.phase)&&(liveMode?(!a.live||a.live.state==='PENDING'):
+        a.viewId===selected&&!isTerminal(a.phase)&&(liveMode?(!a.live||a.live.state==='PENDING'):
           original!==null&&(a.record.resolved_conversation_id??a.record.requested_conversation_id)===original)))
       return;
     const request=newSend(question,original);
@@ -1054,14 +1056,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     jumpOnSend.current=true;
     restoreComposer.current=true;
     setError('');setErrorCode(undefined);
-    if(!retryMessage)setDrafts(all=>({...all,[viewId]:''}));
-    const attempt:Attempt={record,viewId,question,phase:'sending',attemptId:null,
+    if(!retryMessage)setDrafts(all=>({...all,[selected]:''}));
+    const attempt:Attempt={record,viewId:selected,question,phase:'sending',attemptId:null,
       retry:!!retryMessage,messageId:retryMessage??null,answer:null,confirmed:false,engine:null,engineUnavailable:false,
       sources:null,sourcesUnavailable:false};
     attemptsRef.current={...attemptsRef.current,[record.client_message_id]:attempt};
     setAttempts(all=>({...all,[record.client_message_id]:attempt}));
     try{
-      await stopping.current.get(viewId);
+      await stopping.current.get(selected);
       if(controller.signal.aborted||lost.current)return;
       const receipt=await sendMessage(request,controller.signal,retryMessage);
       if(lost.current||controller.signal.aborted)return;
@@ -1076,7 +1078,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           record:{...prev.record,resolved_conversation_id:receipt.id},
           viewId:receipt.id,messageId:receipt.messageId,confirmed:true}}:all;});
       retainCheckpoint(s,{...record,resolved_conversation_id:receipt.id});
-      setSelected(old=>old===viewId?receipt.id:old);
+      setSelected(old=>old===selected?receipt.id:old);
       setListWarning(false);
       setThreadWarning(current=>current===receipt.id?null:current);
       void loadList().then(ready=>{if(ready)void loadThread(receipt.id);});
@@ -1091,7 +1093,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           delete next[record.client_message_id];
           return next;
         });
-        if(!retryMessage)setDrafts(all=>({...all,[viewId]:all[viewId]||question}));
+        if(!retryMessage)setDrafts(all=>({...all,[selected]:all[selected]||question}));
         if(e.reason==='quota'&&e.dailyQuota)setQuota(e.dailyQuota);
         setErrorCode(historyErrorCode(e));setError(failureLabel(e));
         return;
@@ -1187,7 +1189,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     onAdd:()=>setActionsRevision(value=>value+1),
     onNavigate:openCoachTab,
   };
-  function openCoachTab(tab:CoachTab){
+  function openCoachTab(tab:CoachTab,prepare?:()=>void){
+    const leave=()=>{prepare?.();switchCoachTab(tab);};
+    if(currentCoachTab==='assessment'&&tab!=='assessment'&&assessmentExit.current)assessmentExit.current(leave);
+    else leave();
+  }
+  function switchCoachTab(tab:CoachTab){
     if(tab==='admin'||tab==='hr'||tab==='specialist'){
       window.location.assign('/workspace/'+tab);
       return;
@@ -1279,8 +1286,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           onClick={event=>{
             if(event.detail!==0&&suppressRowClick.current===event.currentTarget)return;
             setConversationMenu(null);
-            setSelected(c.id);
-            openCoachTab('chat');
+            openCoachTab('chat',()=>setSelected(c.id));
           }}>
           <span className="nav-thread-text">{c.pinnedAt&&<span className="conversation-pin" aria-label="سنجاق‌شده">◆ </span>}{c.title??'گفت‌وگو'}</span>
         </button>
@@ -1349,7 +1355,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
           {pendingDrafts.map(draft=><button type="button" key={draft}
             className={'nav-thread'+(selected===draft?' is-current':'')}
-            onClick={()=>{setSelected(draft);openCoachTab('chat');}}>
+            onClick={()=>openCoachTab('chat',()=>setSelected(draft))}>
             <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
           </button>)}
         </div>}
@@ -1600,12 +1606,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       {(['profile','assessment','actions'] as const).map(section=>
         visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-panel"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
-          <CoachPanel key={section==='actions'?actionsRevision:section} section={section} onPrompt={prompt=>{
-            if(lost.current||listState!=='ready'||!canSend)return;
-            const id='draft:'+crypto.randomUUID();
-            setSelected(id);openCoachTab('chat');
-            void submitQuestion(prompt,undefined,id);
-          }} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
+          <CoachPanel key={section==='actions'?actionsRevision:section} section={section} exitGuard={assessmentExit} hasAssessment={context?.hasAssessment} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
         </section>)}
       <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>
       <div className="history-feedback">

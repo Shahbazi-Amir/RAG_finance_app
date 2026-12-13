@@ -1,7 +1,8 @@
 'use client';
 
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent} from 'react';
-import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type CoachTab} from '../../src/ui/coach-panels';
+import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from '../../src/ui/coach-panels';
+import {tomanLabel} from '../../src/ui/money-field';
 import {ChatMenu,CopyMessage,FolderMenu,sendOnEnter} from '../../src/ui/chat-controls';
 import ModalShell from '../../src/ui/modal-shell';
 import {api,decodeChatUiCards,failureLabel,HistoryFailure,type ChatUiCard} from '../../src/history/client';
@@ -9,7 +10,7 @@ import {api,decodeChatUiCards,failureLabel,HistoryFailure,type ChatUiCard} from 
 const actor='member-1' as const;
 type Actor=typeof actor;
 const tabs:CoachTab[]=['chat','profile','assessment','actions'];
-type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];quick?:string;history?:string[];
+type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];quick?:string;history?:string[];connected?:boolean;
   error?:string;destination?:'assessment'|'actions';proposal?:Proposal};
 type Thread={id:string;turns:Turn[];folder?:string;title?:string;pinned?:boolean;archived?:boolean;deleted?:boolean};
 type Menu={trigger:HTMLButtonElement;kind:'folder'|'thread'|'account';id:string};
@@ -21,7 +22,7 @@ const proposalLabels:Record<string,string>={
   monthly_income:'درآمد ماهانه',monthly_expenses:'هزینهٔ ماهانه',
   monthly_installments:'اقساط ماهانه',emergency_fund:'موجودی صندوق اضطراری',
 };
-type Proposal={id:string;amounts:Record<string,string>;saved?:boolean};
+type Proposal={id:string;amounts:Record<string,string>;saved?:boolean;dismissed?:boolean};
 
 function decodeProposal(card:unknown):Proposal|undefined{
   if(!card||typeof card!=='object')return;
@@ -34,7 +35,7 @@ function decodeProposal(card:unknown):Proposal|undefined{
   return {id:proposal_id,amounts:Object.fromEntries(entries)};
 }
 
-function ProfileProposal({proposal,onSaved}:{proposal:Proposal;onSaved:()=>void}){
+function ProfileProposal({proposal,onSaved,onDismiss}:{proposal:Proposal;onSaved:()=>void;onDismiss:()=>void}){
   const pending=useRef(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
@@ -51,15 +52,20 @@ function ProfileProposal({proposal,onSaved}:{proposal:Proposal;onSaved:()=>void}
         'پیشنهاد منقضی شده یا پرونده تغییر کرده است. دوباره درخواست ثبت بدهید.':failureLabel(cause));
     }finally{pending.current=false;setBusy(false);}
   }
-  return <section className="coach-result" aria-label="پیشنهاد ثبت در پرونده">
-    <strong>مبالغ پیشنهادی برای ثبت</strong>
-    <dl className="coach-metrics">{Object.entries(proposal.amounts).map(([field,value])=><div key={field}>
-      <dt>{proposalLabels[field]}</dt><dd><BidiText text={BigInt(value).toLocaleString('fa-IR')+' تومان'}/></dd>
-    </div>)}</dl>
-    {proposal.saved?<p role="status">در پروندهٔ مالی ثبت شد.</p>:
+  const amounts=<span className="profile-proposal-amounts">{Object.entries(proposal.amounts).map(([field,value])=>
+    <span key={field}>{proposalLabels[field]} ({<BidiText text={tomanLabel(BigInt(value))}/>})</span>)}</span>;
+  if(proposal.dismissed)return null;
+  if(proposal.saved)return <div className="profile-proposal profile-proposal-saved" role="status">
+    <span aria-hidden="true">✓</span> {amounts} در پروندهٔ مالی ثبت شد.
+  </div>;
+  return <section className="profile-proposal" aria-label="پیشنهاد ثبت در پرونده">
+    <strong>پیشنهاد ثبت</strong>{amounts}
+    <div className="profile-proposal-actions">
       <button type="button" className="primary" disabled={busy} onClick={()=>void confirm()}>
-        {busy?'در حال ثبت…':'تأیید و ثبت در پروندهٔ مالی'}
-      </button>}
+        {busy?'در حال ثبت…':'تأیید و ثبت'}
+      </button>
+      <button type="button" className="secondary" disabled={busy} onClick={onDismiss}>انصراف</button>
+    </div>
     {error&&<p role="alert">{error}</p>}
   </section>;
 }
@@ -72,7 +78,9 @@ function threadTitle(thread:Thread){
 
 export default function Preview(){
   const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'>('chat');
+  const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [access,setAccess]=useState(false);
+  const [connected,setConnected]=useState(true);
   const [drafts,setDrafts]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Partial<Record<Actor,Thread[]>>>({});
   const [folders,setFolders]=useState<Partial<Record<Actor,string[]>>>({});
@@ -164,11 +172,11 @@ export default function Preview(){
     seenTurnCount.current=thread?.turns.length??0;
   },[draftKey,tab,thread?.turns.length,lastTurn?.reply]);
 
-  function navigate(value:CoachTab){
+  function navigate(value:CoachTab,prepare?:()=>void){
     if(value==='admin'||value==='hr'||value==='specialist')return;
-    setTab(value);
-    setMobileOpen(false);
-    closeMenu();
+    const leave=()=>{prepare?.();setTab(value);setMobileOpen(false);closeMenu();};
+    if(tab==='assessment'&&value!=='assessment'&&assessmentExit.current)assessmentExit.current(leave);
+    else leave();
   }
 
   function updateThreads(owner:Actor,change:(items:Thread[])=>Thread[]){
@@ -181,7 +189,7 @@ export default function Preview(){
     }:item));
   }
 
-  function openThread(id?:string){
+  function selectThread(id?:string){
     const folder=actorThreads.find(item=>item.id===id)?.folder;
     if(folder){
       if(folderList.current)folderList.current.open=true;
@@ -189,20 +197,26 @@ export default function Preview(){
     }
     setSelections(current=>({...current,[actor]:id}));
     setError('');
-    navigate('chat');
+  }
+
+  function openThread(id?:string){
+    navigate('chat',()=>selectThread(id));
   }
 
   function newThread(folder?:string){
-    if(!folder){
-      delete freshThreadIds.current[actor];
-      setDrafts(current=>({...current,[actor+':new']:''}));
-      delete quickChoices.current[actor+':new'];
-      openThread();return;
-    }
-    const id=newId();
-    updateThreads(actor,items=>[{id,folder,turns:[]},...items]);
-    setOpenFolders(current=>({...current,[folder]:true}));
-    openThread(id);
+    navigate('chat',()=>{
+      if(!folder){
+        delete freshThreadIds.current[actor];
+        setDrafts(current=>({...current,[actor+':new']:''}));
+        delete quickChoices.current[actor+':new'];
+        selectThread();
+        return;
+      }
+      const id=newId();
+      updateThreads(actor,items=>[{id,folder,turns:[]},...items]);
+      setOpenFolders(current=>({...current,[folder]:true}));
+      selectThread(id);
+    });
   }
 
   function setQuestion(value:string,quick?:string){
@@ -219,7 +233,7 @@ export default function Preview(){
     const owner=actor;
     const correlation={client_message_id:turn.id,idempotency_key:turn.id};
     try{
-      await api('messages','POST',{...correlation,question:turn.question,quick:turn.quick,history:turn.history},
+      await api('messages','POST',{...correlation,question:turn.question,quick:turn.quick,history:turn.history,connected:turn.connected??true},
         controller.signal);
       const response=await api('message-requests/live-result?'+new URLSearchParams(correlation),
         'GET',undefined,controller.signal) as {reply?:unknown;ui_cards?:unknown;cards?:{kind?:string}[]};
@@ -248,7 +262,7 @@ export default function Preview(){
     const active=fresh?undefined:thread;
     const id=fresh?newId():active?.id??(freshThreadIds.current[actor]??=newId());
     if(pending.current.has(id))return;
-    const turn=retry??{id:newId(),question:text.trim(),cards:[],quick,
+    const turn=retry??{id:newId(),question:text.trim(),cards:[],quick,connected,
       history:active?.turns.filter(item=>item.reply).slice(-10).map(item=>item.id)??[]};
     const controller=new AbortController();
     pending.current.set(id,controller);
@@ -435,7 +449,7 @@ export default function Preview(){
           <div ref={messagePane} className="history-message-pane" role="log" aria-label="پیام‌های گفت‌وگو"
             onScroll={event=>{scrolls.current[draftKey]=event.currentTarget.scrollTop;}}>
             <div className="history-messages">
-              {!thread?.turns.length&&<ChatWelcome context={context} onPrompt={setQuestion}/>}
+              {!thread?.turns.length&&<ChatWelcome context={connected?context:undefined} onPrompt={setQuestion}/>}
               {thread?.turns.map(turn=><div className="message-set" key={turn.id}>
                 <div className="message-with-copy message-with-copy--user">
                   <article className="history-user"><p dir="auto"><BidiText text={turn.question}/></p></article>
@@ -445,6 +459,9 @@ export default function Preview(){
                   <article className="history-answer"><p dir="auto"><BidiText text={turn.reply}/></p>
                     <ChatUiCards cards={turn.cards} onNavigate={navigate} csrf="preview" onAdd={()=>setRevision(value=>value+1)}/>
                     {turn.proposal&&selected&&<ProfileProposal proposal={turn.proposal}
+                      onDismiss={()=>{
+                        if(turn.proposal)updateTurn(actor,selected,turn.id,{proposal:{...turn.proposal,dismissed:true}});
+                      }}
                       onSaved={()=>{
                         if(turn.proposal)updateTurn(actor,selected,turn.id,{proposal:{...turn.proposal,saved:true}});
                       }}/>}
@@ -459,14 +476,19 @@ export default function Preview(){
               </div>)}
             </div>
           </div>
-          <form className="history-compose" onSubmit={submit}><div className="composer">
+          <form className="history-compose" onSubmit={submit}>
+            <div className="composer-meta"><label className="coach-chip profile-connection">
+              <input type="checkbox" checked={connected} onChange={event=>setConnected(event.target.checked)}/>
+              متصل به پروندهٔ مالی من
+            </label></div>
+            <div className="composer">
             <textarea ref={questionInput} rows={2} className="preview-question" aria-label="پرسش مالی"
               placeholder="پرسش خود را بنویسید…" value={question} disabled={sending}
               onKeyDown={sendOnEnter} onChange={event=>setQuestion(event.target.value)} maxLength={2000}/>
             {sending&&selected?<button type="button" className="secondary" onClick={()=>stopThread(selected)}>توقف ارسال</button>:
               <button className="primary" type="submit" disabled={!question.trim()}>ارسال پرسش</button>}
           </div></form>
-        </>:<CoachPanel section={tab} csrf="preview" onPrompt={prompt=>sendQuestion(prompt,'assessment_analysis',undefined,true)}/>}
+        </>:<CoachPanel section={tab} csrf="preview" exitGuard={assessmentExit} hasAssessment={context?.hasAssessment}/>}
       </section>}
       <CoachNavigation mobile tabs={tabs} active={tab} onNavigate={navigate}/>
     </section>

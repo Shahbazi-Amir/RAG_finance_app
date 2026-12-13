@@ -34,18 +34,19 @@ test('both shells place connected navigation inside the rail and use bottom navi
     assert.doesNotMatch(source,/className=.*coach-nav/);
   }
   const styles=web('app/history/history.css');
-  assert.match(styles,/\.rail-content > \.history-sidebar-scroll\{max-height:[^}]+\}/);
+  assert.match(styles,/\.rail-content > \.history-sidebar-scroll\{height:44vh;min-height:240px;max-height:44vh;[^}]+overflow-y:auto\}/);
   assert.match(styles,/\.nav-rail > \.history-sidebar-bottom\{[^}]*margin-top:auto;[^}]*border:0\}/);
   assert.doesNotMatch(styles,/\.financial-tabs|\.nav-rail > \.history-sidebar-scroll\{[^}]*border-top/);
   assert.match(styles,/@media\(max-width:820px\)\s*\{\s*\.mobile-nav\s*\{/);
 });
 
-test('financial panels expose a dashboard drawer, staged import and single-step quiz',()=>{
+test('financial panels expose a unified dashboard modal, staged import and single-step quiz',()=>{
   const panels=web('src/ui/coach-panels.tsx');
-  assert.match(panels,/coach-overlay coach-drawer/);
+  assert.match(web('src/ui/memar-panels.tsx'),/<UnifiedModal ref=\{dialog\} title=\{editing\?/);
   assert.match(panels,/<DocumentPanel csrf=\{csrf\} onApplied=/);
   assert.match(panels,/questions_json\.slice\(step,step\+1\)/);
-  assert.match(panels,/تحلیل در چت/);
+  assert.doesNotMatch(panels,/تحلیل در چت/);
+  assert.match(panels,/خلاصهٔ تحلیل وضعیت مالی/);
   assert.match(panels,/className="dashboard-grid dashboard-overview"/);
   assert.match(panels,/className="assessment-overview"/);
   assert.match(panels,/className="actions-heading"[^]*?ساخت برنامهٔ پیشنهادی/);
@@ -136,7 +137,47 @@ test('shared money fields preserve exact values and format Persian and ASCII amo
   const panel=web('src/ui/coach-panels.tsx');
   const document=web('src/ui/document-panel.tsx');
   assert.match(panel,/onApplied=\{\(\)=>\{documents.current\?\.close\(\);setToast/);
-  assert.match(panel,/onSave=\{\(\)=>\{editor.current\?\.close\(\);setToast/);
+  assert.match(panel,/onSave=\{\(\)=>\{setToast/);
   assert.match(document,/if\(confirm\)onApplied\?\.\(\)/);
-  assert.match(web('app/phase4-preview/preview.tsx'),/sendQuestion\(prompt,'assessment_analysis',undefined,true\)/);
+  assert.match(web('app/phase4-preview/preview.tsx'),/connected:turn.connected/);
+});
+
+test('financial form errors map statuses and never display raw backend text',()=>{
+  const require=createRequire(new URL('../../../apps/web/package.json',import.meta.url));
+  const ts=require('typescript');
+  const {outputText}=ts.transpileModule(web('src/ui/persian-errors.ts'),{
+    compilerOptions:{module:ts.ModuleKind.CommonJS},
+  });
+  const compiled={exports:{}};
+  new Function('require','exports',outputText)(require,compiled.exports);
+  const {persianError,FormError}=compiled.exports;
+  assert.equal(persianError(new FormError(422)),'مقادیر این فرم را بررسی و دوباره ذخیره کنید.');
+  assert.doesNotMatch(persianError(new Error('invalid currency amount')),/[A-Za-z]/);
+  assert.match(persianError({status:409,detail:'conflict'}),/نسخهٔ ذخیره‌شده/);
+});
+
+test('wizard report uses domain scores and custom progress, and money controls have no range sliders',()=>{
+  const panels=web('src/ui/coach-panels.tsx');
+  const wizard=panels.slice(panels.indexOf('function PackAttempt'),panels.indexOf('type ActionTask'));
+  assert.doesNotMatch(wizard,/<(?:fieldset|legend|progress)\b|ذخیره شد|پاسخ‌های بررسی‌شده/);
+  assert.match(wizard,/خروج بدون ذخیره/);
+  assert.match(panels,/axes:wheel\.domains\.map/);
+  assert.match(panels,/امتیاز شش محور/);
+  assert.match(panels,/status\?\?'تکمیل‌نشده'/);
+  for(const path of ['money-field','coach-panels','document-panel','memar-panels']){
+    assert.doesNotMatch(web('src/ui/'+path+'.tsx'),/type="range"/);
+  }
+  assert.match(web('src/ui/memar-panels.tsx'),/className="coach-result purchase-result"/);
+});
+
+test('financial panels scope their edits, priorities and assessment catalog',()=>{
+  const panels=web('src/ui/coach-panels.tsx');
+  assert.match(panels,/جبران کسری جریان نقد[\s\S]*تکمیل صندوق اضطراری[\s\S]*weakestAxis/);
+  assert.match(panels,/items\.filter\(isCatalogPack\)/);
+  assert.match(panels,/<SatisfactionScore/);
+  assert.match(panels,/aria-label="پیشرفت و اثر برنامه"/);
+  const css=web('app/history/history.css');
+  assert.doesNotMatch(css,/\.assessment-summary\{[^}]*overflow/);
+  const profile=web('src/ui/memar-panels.tsx');
+  for(const name of ['cash','funds','balance'])assert.match(profile,new RegExp("editing==='"+name+"'"));
 });

@@ -9,9 +9,9 @@ export type RadarResult={
 
 const number=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 
-export function RadarWheelChart({result,title,compact=false}:{result:RadarResult;title:string;compact?:boolean}){
+export function RadarWheelChart({result,title,compact=false,showPercent=false}:{result:RadarResult;title:string;compact?:boolean;showPercent?:boolean}){
   const {axes,max,domains,strongest,weakest}=result;
-  const edge=compact&&axes.length<=6?120:150;
+  const edge=showPercent?(compact?114:130):compact&&axes.length<=6?120:150;
   const point=(index:number,radius:number)=>{
     const angle=Math.PI/2+index*2*Math.PI/axes.length;
     return [210+radius*Math.cos(angle),210-radius*Math.sin(angle)];
@@ -26,8 +26,15 @@ export function RadarWheelChart({result,title,compact=false}:{result:RadarResult
         const [x,y]=point(i,edge),[lx,ly]=point(i,axes.length>6?169:compact?151:175);
         return <g key={axis.id}>
           <line x1="210" y1="210" x2={x} y2={y} stroke="currentColor" strokeOpacity=".2"/>
-          <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" fill="currentColor" fontSize={compact?19:12}>
-            {axes.length>6?number.format(i+1):compact?axis.label.split(' ').map((word,line,words)=>
+          <text x={lx} y={ly} textAnchor="middle" dominantBaseline="middle" fill="currentColor"
+            fontSize={showPercent?(compact?19:14):compact?19:12}>
+            {showPercent?(()=>{
+              const split=axis.label.lastIndexOf(' ');
+              const wrap=compact||axis.label.length>16;
+              const lines=wrap&&split>0?[axis.label.slice(0,split),axis.label.slice(split+1)]:[axis.label];
+              lines.push(number.format(100*axis.score/max)+'٪');
+              return lines.map((line,index)=><tspan key={index} x={lx} y={ly+20*(index-(lines.length-1)/2)}>{line}</tspan>);
+            })():axes.length>6?number.format(i+1):compact?axis.label.split(' ').map((word,line,words)=>
               <tspan key={line} x={lx} y={ly+20*(line-(words.length-1)/2)}>{word}</tspan>):axis.label}
           </text>
         </g>;
@@ -44,7 +51,7 @@ export function RadarWheelChart({result,title,compact=false}:{result:RadarResult
         </circle>;
       })}
     </svg>
-    {!compact&&<>
+    {!compact&&!showPercent&&<>
     <dl className="coach-metrics">
       {domains.map(domain=><div key={domain.label}><dt>{domain.label}</dt>
         <dd><bdi dir="ltr">{number.format(domain.score)} / {number.format(max)}</bdi></dd></div>)}

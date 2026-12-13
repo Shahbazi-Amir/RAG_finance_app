@@ -120,8 +120,26 @@ def test_seed_idempotence_and_hr_on_temporary_postgres(postgres):
     for _ in range(2):
         postgres.execute(emitted.stdout)
     for table, count in (("auth_l1.owners", 8), ("coach_l1.financial_snapshots", 5),
-                         ("coach_l1.assessment_attempts", 5), ("coach_l1.organizations", 3)):
+                         ("coach_l1.assessment_attempts", 4), ("coach_l1.organizations", 3)):
         assert postgres.execute(f"SELECT count(*) FROM {table}").fetchone() == (count,)
+    assert postgres.execute(
+        "SELECT count(*) FROM coach_l1.assessment_attempts WHERE user_id='phase4-preview-member-1'"
+    ).fetchone() == (0,)
+    # An old seed row has a default updated_at distinct from its synthetic submitted_at.
+    legacy = emitted.stdout.split("INSERT INTO coach_l1.assessment_attempts")[1].split(";")[0]
+    legacy = "INSERT INTO coach_l1.assessment_attempts" + legacy.replace("phase4-preview-member-2", "phase4-preview-member-1")
+    postgres.execute(legacy)
+    postgres.execute(emitted.stdout)
+    assert postgres.execute(
+        "SELECT count(*) FROM coach_l1.assessment_attempts WHERE user_id='phase4-preview-member-1'"
+    ).fetchone() == (0,)
+    # A real zero-score submission has matching timestamps and must be preserved.
+    submitted = legacy.replace("computed_result_json,submitted_at)", "computed_result_json,submitted_at,updated_at)")
+    postgres.execute(submitted.replace("statement_timestamp()", "statement_timestamp(),statement_timestamp()"))
+    postgres.execute(emitted.stdout)
+    assert postgres.execute(
+        "SELECT count(*) FROM coach_l1.assessment_attempts WHERE user_id='phase4-preview-member-1'"
+    ).fetchone() == (1,)
     postgres.execute("SET ROLE history_app; SELECT set_config('app.owner_id','phase4-preview-hr',false)")
     allowed = postgres.execute("SELECT coach_l1.coach_hr_report(%s)", (ORG_HIGH,)).fetchone()[0]
     assert allowed["suppressed"] is False

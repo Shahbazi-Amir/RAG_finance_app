@@ -134,7 +134,7 @@ def test_preview_without_model_has_deterministic_tools_and_owner_scoped_history(
     ("چرا؟", "INCOMPLETE_OR_AMBIGUOUS", None, "بیشتر توضیح"),
     ("کدام سهام را حتماً بخرم؟", "INVESTMENT_SIGNAL_GUARDRAIL", None, "سیگنال"),
     ("بیشتر توضیح بده", "FOLLOW_UP_RAG", "three_funds_card", "۱٬۰۰۰ تومان"),
-    ("سواد مالی چیست؟", "FINANCIAL_KB", None, "اتصال موتور دانش"),
+    ("سواد مالی چیست؟", "FINANCIAL_KB", None, "هزینه‌های ضروری"),
     ("وضعیت سلامت مالی من", "PERSONAL_CALC_NEEDED", "financial_health", "۸۰"),
     ("سه صندوق من", "FINANCIAL_KB", "three_funds_card", "۱٬۰۰۰ تومان"),
     ("ارزیابی یک خرید جدید", "FINANCIAL_KB", "purchase_filter_card", "هزینه‌فرصت"),
@@ -158,7 +158,10 @@ def test_preview_chat_router_matrix(monkeypatch, question, intent, tool, reply_f
     calls = []
 
     def transport(payload, timeout):
-        data = json.loads(payload["messages"][1]["content"])
+        try:
+            data = json.loads(payload["messages"][1]["content"])
+        except ValueError:
+            return "بودجه را به هزینه‌های ضروری و قابل‌کاهش تقسیم کنید."
         calls.append(data)
         if "tool" in data:
             return "با مرور وضعیت فعلی، یک گام کوچک متناسب با هدفتان بردارید."
@@ -335,3 +338,90 @@ def test_preview_explicit_assessment_analysis_combines_records_and_exactly_three
     assert "۷۵" in result["reply"] and "۳۸٬۰۰۰٬۰۰۰" in result["reply"] and "شکاف" in result["reply"]
     steps = result["reply"].split("سه گام عملی فوری\n")[1].splitlines()
     assert [step.split(".")[0] for step in steps] == ["۱", "۲", "۳"]
+
+
+def test_real_user_income_wording_proposes_without_writing(monkeypatch):
+    from unittest.mock import Mock
+    preview, send, _ = _preview_chat_fixture(monkeypatch)
+    monkeypatch.setattr(preview, "latest_snapshot", lambda *_: _slice14_snapshot())
+    save = Mock()
+    monkeypatch.setattr(preview, "save_snapshot", save)
+    report = send("income-fixed14", "درآمد ماهانه من ۴۵ میلیون تومان شد، ثبتش کن")
+    assert report["cards"][0]["amounts"] == {"monthly_income": "45000000"}
+    colloquial = send("salary-fixed14", "حقوقم ۵۰ تومن شده ثبت کن")
+    assert colloquial["cards"][0]["amounts"] == {"monthly_income": "50"}
+    save.assert_not_called()
+
+
+@pytest.mark.parametrize("question, expected", [
+    ("درامد من ۵۰ میلیونه ثبت کن", {"monthly_income": "50000000"}),
+    ("حقوقم 50 تومنه ذخیره کن", {"monthly_income": "50"}),
+    ("هزینه ماهانه ام ۳۰ میلیونه ثبتش کن", {"monthly_expenses": "30000000"}),
+])
+def test_colloquial_profile_commands_propose_literal_amounts(monkeypatch, question, expected):
+    preview, send, _ = _preview_chat_fixture(monkeypatch)
+    monkeypatch.setattr(preview, "latest_snapshot", lambda *_: _slice14_snapshot())
+    result = send("colloquial-15", question)
+    assert result["cards"][0]["kind"] == "profile_update_proposal"
+    assert result["cards"][0]["amounts"] == expected
+
+
+@pytest.mark.parametrize("stated_amount, model_amount, expected", [
+    ("۵۰ میلیون تومان", "۵۰ میلیون تومان", True),
+    ("۵۰ میلیون تومان", "۵۵ میلیون تومان", False),
+    ("−۵۰ میلیون تومان", "۵۰ میلیون تومان", False),
+])
+def test_preview_model_extraction_requires_the_literal_amount(monkeypatch, stated_amount, model_amount, expected):
+    import json
+    from unittest.mock import Mock
+
+    preview, send, _ = _preview_chat_fixture(monkeypatch)
+    monkeypatch.setenv("PHASE4_PREVIEW_LLM_KEY", "synthetic-test")
+    monkeypatch.setattr(preview, "latest_snapshot", lambda *_: _slice14_snapshot())
+    write = Mock()
+    monkeypatch.setattr(preview, "save_snapshot", write)
+    question = f"با توجه به فیش جدیدم، مبلغ دریافتی من رو با {stated_amount} ثبت کن"
+    transport = Mock(side_effect=[
+        json.dumps({"action": "CALL_RAG", "intent": "PERSONAL_CALC_NEEDED",
+                    "standalone_query": question, "memar_card": "profile_update"}),
+        json.dumps({"field": "monthly_income", "amount": model_amount}),
+    ])
+    monkeypatch.setattr(preview, "_preview_model", lambda: ("test-model", transport))
+    result = send("extract-15", question)
+    assert transport.call_count == 2
+    if expected:
+        assert result["cards"][0]["amounts"] == {"monthly_income": "50000000"}
+    else:
+        assert result["cards"] == []
+    write.assert_not_called()
+
+
+@pytest.mark.parametrize("connected", [True, False])
+@pytest.mark.parametrize("question", [
+    "گر درآمد کسی ۴۵ میلیون تومان باشد چطور پس‌انداز کند؟",
+    "اگر درآمد کسی ۴۵ میلیون تومان باشد چطور پس‌انداز کند؟",
+    "فرض کن درآمد ماهانه ۴۵ میلیون تومان است. برای پس‌انداز چه باید کرد؟",
+    "فردی با درآمد ۴۵ میلیون تومان چطور پس‌انداز کند؟",
+    "شخصی چطور با درآمد ۴۵ میلیون تومان پس‌انداز کند؟",
+])
+def test_hypothetical_uses_active_model_without_private_classification(monkeypatch, connected, question):
+    from unittest.mock import Mock
+    preview, send, _ = _preview_chat_fixture(monkeypatch)
+    monkeypatch.setenv("PHASE4_PREVIEW_LLM_KEY", "synthetic-test")
+    read_profile = Mock(side_effect=AssertionError("Hypothetical chat read a private financial profile"))
+    monkeypatch.setattr(preview, "latest_snapshot", read_profile)
+    monkeypatch.setattr(preview, "memar_summary", read_profile)
+
+    def transport(payload, timeout):
+        assert payload["messages"][1]["content"] == question
+        return "هزینه‌های ضروری را جدا کنید و برای پس‌انداز انتقال منظم تعریف کنید."
+
+    provider = Mock(side_effect=transport)
+    monkeypatch.setattr(preview, "_preview_model", lambda: ("test-model", provider))
+    result = send("hypothetical14", question, connected=connected, quick="funds")
+    assert result["cards"] == []
+    assert result["route"]["tool"] is None
+    assert "انتقال منظم" in result["reply"] and "اتصال موتور دانش" not in result["reply"]
+    assert "9,000,000 تومان" in result["reply"]
+    provider.assert_called_once()
+    read_profile.assert_not_called()

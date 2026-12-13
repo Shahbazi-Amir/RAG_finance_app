@@ -1,6 +1,6 @@
 'use client';
 
-import {useId} from 'react';
+import {useId,useRef,useState} from 'react';
 import {BidiText} from './answer-markdown';
 
 type Unit='toman'|'rial';
@@ -41,20 +41,29 @@ export function tomanLabel(value:bigint){
   return (negative?'−':'')+words.join(' و ')+' تومان';
 }
 
-export function MoneyField({label,value,onChange,required=false,unit='toman',slider=false}:{
-  label:string;value:string;onChange:(value:string)=>void;required?:boolean;unit?:Unit;slider?:boolean;
+export function CurrencyInput({label,value,onChange,required=false,unit='toman',presets}:{
+  label:string;value:string;onChange:(value:string)=>void;required?:boolean;unit?:Unit;presets?:'purchase'|'monthly';
 }){
   const id=useId();
+  const inputRef=useRef<HTMLInputElement>(null);
+  const [rejected,setRejected]=useState(false);
   const amount=amountInToman(value,unit);
-  const position=Number(amount!==null&&amount<=BigInt(Number.MAX_SAFE_INTEGER)?amount:0n);
-  const max=Math.min(Number.MAX_SAFE_INTEGER,Math.max(100_000_000,10**Math.ceil(Math.log10(Math.max(1,position)))));
+  const invalid=Boolean(value.trim()&&amount===null);
+  const choices=presets==='purchase'?[[500_000n,false],[1_000_000n,false],[5_000_000n,false],[10_000_000n,false]] as const:
+    presets==='monthly'?[[5_000_000n,true],[10_000_000n,true],[50_000_000n,false]] as const:[];
   return <div className="money-field">
     <label htmlFor={id}>{label}</label>
-    <input id={id} dir="ltr" inputMode="decimal" maxLength={128} required={required}
-      aria-describedby={amount===null?undefined:id+'-hint'} value={groupMoney(value)}
+    <input id={id} ref={inputRef} dir="ltr" inputMode="decimal" maxLength={128} required={required}
+      aria-invalid={invalid||undefined} aria-describedby={amount===null&&!rejected&&!invalid?undefined:id+'-hint'} value={groupMoney(value)}
       onChange={event=>{
         const input=event.currentTarget;
-        const formatted=groupMoney(input.value);
+        const typed=digits(input.value).replaceAll('٬',',').replaceAll('٫','.');
+        if(!/^[0-9,]*(?:\.[0-9]*)?$/.test(typed)){
+          setRejected(true);
+          return;
+        }
+        setRejected(false);
+        const formatted=groupMoney(typed);
         const right=input.value.slice(input.selectionStart??input.value.length).replaceAll(',','').length;
         onChange(formatted.replace(/^([+]?[0-9,]+(?:\.[0-9]*)?)$/,digits=>digits.replaceAll(',','')));
         if(formatted!==input.value)requestAnimationFrame(()=>{
@@ -67,24 +76,37 @@ export function MoneyField({label,value,onChange,required=false,unit='toman',sli
           input.setSelectionRange(cursor,cursor);
         });
       }}/>
-    {amount!==null&&<small id={id+'-hint'}><BidiText text={tomanLabel(amount)}/></small>}
-    {slider&&<input type="range" min={0} max={max} step={1} value={position}
-      aria-label={label+'، تنظیم کشیدنی'} aria-valuetext={tomanLabel(BigInt(position))}
-      onChange={event=>onChange(String(BigInt(event.target.value)*(unit==='rial'?10n:1n)))}/>}
+    {rejected||invalid?<small id={id+'-hint'} role="status">مبلغ را با رقم وارد کنید.</small>:
+      amount!==null&&<small id={id+'-hint'}><BidiText text={tomanLabel(amount)}/></small>}
+    {choices.length>0&&<div className="quick-values" role="group" aria-label={'انتخاب سریع '+label}>
+      {choices.map(([choice,add])=><button type="button" className="coach-chip" key={String(choice)}
+        onClick={()=>{
+          const selected=(add?(amount??0n):0n)+choice;
+          if(selected>9223372036854775807n)return;
+          setRejected(false);
+          inputRef.current?.setCustomValidity('');
+          onChange(String(selected*(unit==='rial'?10n:1n)));
+        }}><bdi dir="ltr">{(add?'+':'')+tomanLabel(choice).replace(/ تومان$/u,'')}</bdi></button>)}
+    </div>}
   </div>;
 }
+
+export {CurrencyInput as MoneyField};
 
 export function MonthsField({label,value,onChange,min,max,required=false}:{
   label:string;value:string;onChange:(value:string)=>void;min?:number;max?:number;required?:boolean;
 }){
   const id=useId();
-  const current=value===''?undefined:Number(value);
-  const low=min??Math.min(3,current??3),high=max??Math.max(9,current??9);
+  const inputRef=useRef<HTMLInputElement>(null);
   return <div className="money-field">
     <label htmlFor={id}>{label}</label>
-    <input id={id} type="number" min={min} max={max} required={required} value={value}
+    <input id={id} ref={inputRef} type="number" min={min} max={max} required={required} value={value}
       onChange={event=>onChange(event.target.value)}/>
-    <input type="range" aria-label={label+'، تنظیم کشیدنی'} min={low} max={high}
-      value={Math.max(low,Math.min(high,current??low))} onChange={event=>onChange(event.target.value)}/>
+    <div className="quick-values month-options" role="group" aria-label={'انتخاب سریع '+label}>
+      {[3,6,9,12].map(month=><button key={month} className="coach-chip" type="button"
+        aria-pressed={Number(value)===month} disabled={month<(min??0)||month>(max??Infinity)}
+        title={month>(max??Infinity)?'حداکثر هدف قابل ثبت '+number.format(max!)+' ماه است.':undefined}
+        onClick={()=>{inputRef.current?.setCustomValidity('');onChange(String(month));}}>{number.format(month)} ماه</button>)}
+    </div>
   </div>;
 }
