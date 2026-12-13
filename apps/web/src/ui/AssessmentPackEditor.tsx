@@ -1,5 +1,7 @@
 'use client';
 
+import {financialDisplayLabel} from './coach-panels';
+
 import {useEffect,useState} from 'react';
 
 const endpoint='/api/history/admin/assessment-packs';
@@ -117,7 +119,7 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
   }
 
   return <section dir="rtl">
-    <h3>مدیریت بسته‌های آزمون (معمار عمارت)</h3>
+    <h3>مدیریت بسته‌های آزمون</h3>
     <div className="coach-form-footer">
       <button type="button" className="secondary" disabled={busy} onClick={()=>select(null)}>پیش‌نویس جدید</button>
       <label>نسخهٔ بسته
@@ -127,7 +129,7 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
         }}>
           <option value="" disabled>انتخاب نسخه</option>
           {versions.map(version=><option key={version.id} value={version.id}>
-            {version.title} · {labels[version.status]} · {version.version_code}
+            {financialDisplayLabel(version.title)} · {labels[version.status]} · {version.version_code}
           </option>)}
         </select>
       </label>
@@ -159,15 +161,15 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
         <div className="coach-fields">
           <label>شناسهٔ بسته<input dir="ltr" required value={form.pack_code} maxLength={48} readOnly={Boolean(selected)}
             onChange={event=>change({pack_code:event.target.value})}/></label>
-          <label>عنوان<input required maxLength={200} value={form.title}
+          <label>عنوان<input required maxLength={200} value={financialDisplayLabel(form.title)}
             onChange={event=>change({title:event.target.value})}/></label>
           <label>نوع نمایش<select value={form.renderer_type}
             onChange={event=>change({renderer_type:event.target.value as Renderer})}>
             {(Object.keys(renderers) as Renderer[]).map(renderer=><option key={renderer} value={renderer}>{renderers[renderer]}</option>)}
           </select></label>
-          <label>توضیحات<textarea maxLength={2000} value={form.description}
+          <label>توضیحات<textarea maxLength={2000} value={financialDisplayLabel(form.description)}
             onChange={event=>change({description:event.target.value})}/></label>
-          <label>مرجع اثر<input value={String(form.source_reference.title??'')}
+          <label>مرجع اثر<input value={financialDisplayLabel(String(form.source_reference.title??''))}
             onChange={event=>change({source_reference:{...form.source_reference,title:event.target.value}})}/></label>
           <label>ترتیب نمایش<input type="number" value={form.sort_order}
             onChange={event=>change({sort_order:Number(event.target.value)})}/></label>
@@ -218,7 +220,7 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
                   {...item,[field]:value,...(field==='equity'?{fixed_income:100-value}:{})}:item));
               }}/>
             </label>)}
-            <span>درآمد ثابت · <bdi>{band.fixed_income}٪</bdi></span>
+            <span>درآمد ثابت · <bdi dir="ltr">{band.fixed_income.toLocaleString('fa-IR')}٪</bdi></span>
             <button type="button" className="secondary" onClick={()=>setBands(bands.filter((_,i)=>i!==index))}>حذف بازه</button>
           </div>)}
           <button type="button" className="secondary" onClick={()=>{

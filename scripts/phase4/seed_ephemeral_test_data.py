@@ -12,6 +12,8 @@ from src.phase4.domain.validator import load_configuration
 
 
 ACTORS = ("admin", "hr", "member-1", "member-2", "member-3", "member-4", "member-5")
+MEMBERS = tuple(actor for actor in ACTORS if actor.startswith("member-"))
+ACTORS = (*ACTORS, "specialist")
 OWNERS = {actor: "phase4-preview-" + actor for actor in ACTORS}
 ORG_HIGH, ORG_LOW = "phase4-preview-high", "phase4-preview-low"
 _PROFILES = (
@@ -58,6 +60,8 @@ $$;"""]
         VALUES ('سازمان آزمون گزارش', '{ORG_HIGH}'), ('سازمان آزمون حد نصاب', '{ORG_LOW}')
         ON CONFLICT (slug) DO NOTHING;""")
     for actor, owner in OWNERS.items():
+        if actor == "specialist":
+            continue  # Isolated specialist organization is provisioned below.
         role = {"admin": "admin", "hr": "hr_viewer"}.get(actor, "member")
         slugs = (ORG_HIGH, ORG_LOW) if actor == "hr" else (ORG_HIGH,)
         for slug in slugs:
@@ -71,7 +75,7 @@ $$;"""]
         INSERT INTO coach_l1.organization_members(org_id,user_id,role)
         SELECT id,'phase4-preview-specialist','specialist' FROM coach_l1.organizations WHERE slug='preview-specialist'
         ON CONFLICT DO NOTHING;""")
-    for number, (owner, values) in enumerate(zip(tuple(OWNERS.values())[2:], _PROFILES, strict=True)):
+    for number, (owner, values) in enumerate(zip(tuple(OWNERS[actor] for actor in MEMBERS), _PROFILES, strict=True)):
         who = _literal(owner)
         metrics = calc_financial_health(*values)
         choose = min if number < 2 else max

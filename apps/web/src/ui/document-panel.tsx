@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
+import {MoneyField,MonthsField} from './money-field';
 
 const targets={financial_snapshot:'وضعیت مالی و سه صندوق',worksheet:'کاربرگ',
   specialist_review:'بررسی ناشناس متخصص',chat_context:'افزودن به گفت‌وگو'} as const;
@@ -62,13 +63,19 @@ async function request<T>(csrf:string,path:string,method='GET',body?:unknown,sig
 function RowEditor({group,rows,change}:{group:Group;rows:RecordRow[];change:(rows:RecordRow[])=>void}){
   return <fieldset><legend>{nestedGroups[group]}</legend>
     {rows.map((row,index)=><div className="coach-fields" key={index}>
-      {Object.keys(newRow[group]).map(key=><label key={key}>{rowFields[key]}
-        {typeof row[key]==='boolean'?<input type="checkbox" checked={row[key]} onChange={event=>
-          change(rows.map((item,i)=>i===index?{...item,[key]:event.target.checked}:item))}/>:
-          <input value={String(row[key]??'')} type={key==='settlement_date'?'date':'text'}
-            onChange={event=>change(rows.map((item,i)=>i===index?{...item,[key]:
-              key==='remaining_installments'?Number(event.target.value):event.target.value}:item))}/>}
-      </label>)}
+      {Object.keys(newRow[group]).map(key=>{
+        const value=String(row[key]??'');
+        const update=(next:Cell)=>change(rows.map((item,i)=>i===index?{...item,[key]:next}:item));
+        if(['amount','received_amount','finance_cost','balance','monthly_installment'].includes(key)){
+          return <MoneyField key={key} label={rowFields[key]} value={value} onChange={update}/>;
+        }
+        return <label key={key}>{rowFields[key]}
+          {typeof row[key]==='boolean'?<input type="checkbox" checked={row[key]}
+            onChange={event=>update(event.target.checked)}/>:
+            <input value={value} type={key==='settlement_date'?'date':'text'}
+              onChange={event=>update(key==='remaining_installments'?Number(event.target.value):event.target.value)}/>}
+        </label>;
+      })}
       <button type="button" className="secondary" onClick={()=>change(rows.filter((_,i)=>i!==index))}>حذف ردیف</button>
     </div>)}
     <button type="button" className="secondary" disabled={rows.length>=50} onClick={()=>change([...rows,newRow[group]])}>افزودن ردیف</button>
@@ -150,7 +157,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
     const document={...detail.document,status:result.draft.status};
     show({document,draft:result.draft});
     setItems(old=>old.map(item=>item.id===document.id?document:item));
-    if(confirm&&result.draft.target_type==='financial_snapshot')onApplied?.();
+    if(confirm)onApplied?.();
     setNotice(confirm?'سند ثبت شد.'+(result.draft.committed_ref_json?.case_code?' شمارهٔ پرونده '+result.draft.committed_ref_json.case_code:''):
       'پیش‌نویس رد شد.');
   }
@@ -205,15 +212,18 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
           <label>هدف ثبت<select value={draftTarget} onChange={event=>setDraftTarget(event.target.value as Target)}>
             {Object.entries(targets).map(([key,label])=><option value={key} key={key}>{label}</option>)}
           </select></label>
-          <div className="coach-fields">{Object.entries(monetary).map(([key,label])=><label key={key}>{label}
-            <input inputMode="decimal" value={String(draft.profile[key]??'')}
-              onChange={event=>{
-                const profile={...draft.profile},value=event.target.value;
-                if(!value.trim())delete profile[key];
-                else profile[key]=key==='emergency_months_target'?Number(value):value;
-                setDraft({...draft,profile});
-              }}/>
-          </label>)}</div>
+          <div className="coach-fields">{Object.entries(monetary).map(([key,label])=>{
+            const value=String(draft.profile[key]??'');
+            function change(next:string){
+              const profile={...draft!.profile};
+              if(!next.trim())delete profile[key];
+              else profile[key]=key==='emergency_months_target'?Number(next):next;
+              setDraft({...draft!,profile});
+            }
+            return key==='emergency_months_target'?<MonthsField key={key} label={label} value={value} onChange={change}/>:
+              <MoneyField key={key} label={label} value={value} onChange={change}
+                slider={['monthly_income','monthly_expenses','monthly_installments'].includes(key)}/>;
+          })}</div>
           <details><summary>حساب‌ها، صندوق‌ها، دارایی‌ها و بدهی‌ها</summary>
             {(Object.keys(nestedGroups) as Group[]).map(group=><RowEditor key={group} group={group}
               rows={(draft.profile[group]??[]) as RecordRow[]}
@@ -230,7 +240,9 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
                     setDraft({...draft,transactions:draft.transactions.map((item,i)=>i===index?
                       {...item,type:event.target.value as Transaction['type']}:item)})}>
                     <option value="income">درآمد</option><option value="expense">هزینه</option>
-                  </select>:<input aria-label={TX_FIELDS[key]} value={row[key]} onChange={event=>
+                  </select>:key==='amount'?<MoneyField label={TX_FIELDS[key]} value={row[key]} onChange={value=>
+                    setDraft({...draft,transactions:draft.transactions.map((item,i)=>i===index?
+                      {...item,amount:value}:item)})}/>:<input aria-label={TX_FIELDS[key]} value={row[key]} onChange={event=>
                     setDraft({...draft,transactions:draft.transactions.map((item,i)=>i===index?
                       {...item,[key]:event.target.value}:item)})}/>}
                 </td>)}

@@ -7,6 +7,8 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
+from src.phase4.calculators.health import monthly_surplus
+from src.phase4.domain.ladder import LADDER, assess_ladder
 from src.phase4.profile.service import latest_snapshot, save_snapshot
 
 
@@ -46,10 +48,20 @@ def build_profile_router(signed_history, history_errors, history_error):
                                 headers={"Cache-Control": "no-store"})
         except history_errors as exc:
             return history_error(exc)
-        amounts = ({
+        if snapshot is None:
+            return JSONResponse({"snapshot": None}, headers={"Cache-Control": "no-store"})
+        amounts = {
             field: str(amount) for field, amount in snapshot.items() if field.endswith("_toman")
-        } if snapshot else None)
-        return JSONResponse({"snapshot": jsonable_encoder(snapshot), **({"amounts": amounts} if amounts else {})},
+        }
+        analytics = {
+            "stages": [{"id": stage["id"], "title": stage["title"]} for stage in LADDER["stages"]],
+            "current_stage": assess_ladder(snapshot).current_id,
+            "monthly_surplus_toman": str(monthly_surplus(
+                snapshot["monthly_income_toman"], snapshot["monthly_expenses_toman"],
+                snapshot["monthly_installments_toman"])),
+        }
+        return JSONResponse({"snapshot": jsonable_encoder(snapshot), "analytics": analytics,
+                             "amounts": amounts},
                             status_code=201 if request.method == "POST" else 200,
                             headers={"Cache-Control": "no-store"})
 

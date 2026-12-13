@@ -9,7 +9,7 @@ export const runtime='nodejs';
 function html(content:string){
   return '<!doctype html><html lang="fa" dir="rtl"><head>'+
     '<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'+
-    '<title>ورود به مشاور مالی</title><style>'+
+    '<title>ورود به دستیار هوشمند مالی</title><style>'+
     ':root{color-scheme:light}*{box-sizing:border-box}body{margin:0;min-height:100vh;'+
     'background:linear-gradient(125deg,#eff6ff,#f8fafc 58%,#fff8d9);color:#0f172a;'+
     'font-family:Tahoma,system-ui,sans-serif;display:grid;place-items:center;padding:24px}'+
@@ -26,7 +26,7 @@ function html(content:string){
     '.success{color:#166534;background:#ecfdf5;border:1px solid #bbf7d0;'+
     'border-radius:12px;padding:12px}.error{color:#991b1b;background:#fef2f2;'+
     'border-radius:12px;padding:12px}</style></head><body>'+
-    '<main><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>مشاور مالی</div>'+content+
+    '<main><div class="brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>دستیار هوشمند مالی</div>'+content+
     '</main></body></html>';
 }
 export async function GET(request:Request):Promise<Response>{
@@ -97,7 +97,7 @@ export async function GET(request:Request):Promise<Response>{
       '<p>برای ادامه از حساب دعوت‌شدهٔ خود استفاده کنید؛ هر نشست فقط تاریخچهٔ خصوصی خود را می‌بیند.</p>':
       '<p>با یکی از حساب‌های مصنوعی «نمایشی الف» یا «نمایشی ب» وارد شوید؛ هر حساب فقط تاریخچهٔ خودش را می‌بیند.</p>'+
       '<p class="label">تاریخچهٔ نمونهٔ سپهر و دماوند؛ اطلاعات غیرواقعی.</p>';
-    const text=html('<h1>ورود به مشاور مالی</h1>'+result+(staging?'':accountText)+
+    const text=html('<h1>ورود به دستیار هوشمند مالی</h1>'+result+(staging?'':accountText)+
       '<form method="post" action="/api/auth/login">'+
       '<input type="hidden" name="csrf" value="'+csrf(init)+'">'+
       '<button type="submit" data-testid="login-submit">'+(staging?'تلاش مجدد برای ورود':'ورود')+'</button></form>');

@@ -1,8 +1,19 @@
 import type {ReactNode} from 'react';
 
 export function BidiText({text}:{text:string}){
-  return text.split(/([A-Za-z0-9۰-۹٠-٩]+(?:[._,٫٬%٪:+/-][A-Za-z0-9۰-۹٠-٩]+)*[%٪]?)/u)
-    .map((part,i)=>i%2?<bdi key={i}>{part}</bdi>:part);
+  return text.split(/([−-]?[0-9۰-۹٠-٩]+(?:[.,٫٬][0-9۰-۹٠-٩]+)*[%٪]|[−-]?[0-9۰-۹٠-٩]+(?:[.,٫٬][0-9۰-۹٠-٩]+)*(?:[ \u00a0]+(?:هزار|میلیون|میلیارد))?[ \u00a0]+(?:تومان|ریال)|[−-][0-9۰-۹٠-٩]+(?:[.,٫٬][0-9۰-۹٠-٩]+)*|[A-Za-z0-9۰-۹٠-٩]+(?:[._,٫٬%٪:+/-][A-Za-z0-9۰-۹٠-٩]+)*)/u)
+    .map((part,i)=>{
+      if(i%2===0)return part;
+      if(/^[−-]|(?:[%٪]|تومان|ریال)$/u.test(part)){
+        const localized=part.replace(/^-/, '−').replace(/%$/, '٪')
+          .replace(/[0-9٠-٩]/gu,digit=>'۰۱۲۳۴۵۶۷۸۹'[digit.charCodeAt(0)%16])
+          .replace(/[.,](?=[۰-۹])/gu,separator=>separator==='.'?'٫':'٬');
+        const currency=/^([−۰-۹٫٬]+)(\s+.*(?:تومان|ریال))$/u.exec(localized);
+        if(currency)return <bdi dir="rtl" key={i}><bdi dir="ltr">{currency[1]}</bdi>{currency[2]}</bdi>;
+        return <bdi dir="ltr" key={i}>{localized}</bdi>;
+      }
+      return <bdi key={i}>{part}</bdi>;
+    });
 }
 
 const headingPattern = /^ {0,3}([#]{1,6})[ \t]+(.+)$/;
@@ -55,7 +66,7 @@ function AnswerChart({chart}: {chart: Chart}) {
     <summary><BidiText text={chart.title}/></summary>
     <ul>{chart.items.map(({label, value}, index) => <li key={index}>
       <span><BidiText text={label}/></span>
-      <bdi className="answer-chart-value">{persianNumber.format(value)}٪</bdi>
+      <bdi dir="ltr" className="answer-chart-value">{persianNumber.format(value)}٪</bdi>
       <span className="answer-chart-track" aria-hidden="true">
         <span style={{inlineSize: `${value}%`}} />
       </span>

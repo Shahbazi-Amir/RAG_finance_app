@@ -32,7 +32,9 @@ def public_questions(questions):
 def published_packs(conn, owner):
     return conn.execute(
         """SELECT v.pack_code, v.title, v.description, v.renderer_type, v.is_primary,
-                  state.status AS completion_status
+                  jsonb_array_length(v.questions_json) AS question_count,
+                  state.status AS completion_status, submitted.result AS latest_result,
+                  submitted.submitted_at AS latest_submitted_at
            FROM coach_l1.assessment_versions v
            LEFT JOIN LATERAL (
                SELECT a.status FROM coach_l1.assessment_attempts a
@@ -40,8 +42,15 @@ def published_packs(conn, owner):
                WHERE prior.pack_code = v.pack_code AND a.user_id = %s
                ORDER BY (a.version_id = v.id) DESC, a.updated_at DESC LIMIT 1
            ) state ON true
+           LEFT JOIN LATERAL (
+               SELECT a.computed_result_json AS result, a.submitted_at
+               FROM coach_l1.assessment_attempts a
+               JOIN coach_l1.assessment_versions prior ON prior.id = a.version_id
+               WHERE prior.pack_code = v.pack_code AND a.user_id = %s AND a.status = 'submitted'
+               ORDER BY a.submitted_at DESC LIMIT 1
+           ) submitted ON true
            WHERE v.status = 'published' AND v.owner_id IS NULL
-           ORDER BY v.is_primary DESC, v.sort_order, v.pack_code""", (owner,),
+           ORDER BY v.is_primary DESC, v.sort_order, v.pack_code""", (owner, owner),
     ).fetchall()
 
 

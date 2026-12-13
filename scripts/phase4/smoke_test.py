@@ -155,7 +155,8 @@ def _report_checks(client, suppressed_org, report_org):
             "Invalid aggregate distribution or priorities")
 
 
-def run_smoke(client, suppressed_org, report_org, *, timeout=160, poll_interval=1):
+def run_smoke(client, suppressed_org, report_org, *, timeout=160, poll_interval=1,
+              chat_card_kinds=frozenset({"financial_health", "capability_ladder", "action_30d"})):
     """Exercise signed reads and synthetic member writes on a deployed API."""
     _, _, quiz = load_configuration()
     require(timeout > 0 and poll_interval >= 0, "Invalid smoke polling configuration")
@@ -225,7 +226,7 @@ def run_smoke(client, suppressed_org, report_org, *, timeout=160, poll_interval=
                 and response.get("state") == "READY" and isinstance(response.get("reply"), str)
                 and bool(response["reply"].strip()) and isinstance(cards, list)
                 and project_ui_cards(cards) == cards
-                and {item["kind"] for item in cards} == {"financial_health", "capability_ladder", "action_30d"},
+                and {item["kind"] for item in cards} == chat_card_kinds,
                 "Chat did not return the expected private card channel")
         health = next(item for item in cards if item["kind"] == "financial_health")
         require(health["origin"] == "message" and health.get("dti") == .2, "Chat calculator result mismatch")

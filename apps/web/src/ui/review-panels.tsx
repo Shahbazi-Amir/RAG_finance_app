@@ -136,10 +136,10 @@ function WorksheetEvidence({evidence}:{evidence:Evidence}){
     <dl className="coach-metrics">
       {(['item_count','completed_steps','uninsured_count'] as const).map((key,i)=>evidence[key]!==undefined&&
         <div key={key}><dt>{['تعداد موارد','گام‌های تکمیل‌شده','موارد بدون پوشش'][i]}</dt>
-          <dd><bdi>{number.format(evidence[key])}</bdi></dd></div>)}
+          <dd><bdi dir="ltr">{number.format(evidence[key])}</bdi></dd></div>)}
       {evidence.recommendation&&<div><dt>نتیجهٔ فیلتر</dt>
         <dd>{purchaseRecommendations[evidence.recommendation]}</dd></div>}
-      {evidence.amount!==undefined&&<div><dt>مبلغ ثبت‌شده</dt><dd><bdi>{number.format(evidence.amount)} تومان</bdi></dd></div>}
+      {evidence.amount!==undefined&&<div><dt>مبلغ ثبت‌شده</dt><dd><bdi dir="ltr">{number.format(evidence.amount)} تومان</bdi></dd></div>}
     </dl>
   </section>;
 }
@@ -212,14 +212,14 @@ export function SpecialistPanel({csrf}:{csrf:string}){
         <dl className="coach-metrics">{metrics.map(([key,label])=>{
           const value=detail.anonymized_payload_json[key];
           return value===undefined?null:<div key={key}><dt>{label}</dt>
-            <dd><bdi>{number.format(key==='debt_to_income'?100*value:value)}{key==='debt_to_income'?'٪':
+            <dd><bdi dir="ltr">{number.format(key==='debt_to_income'?100*value:value)}{key==='debt_to_income'?'٪':
               key==='score'?'':' تومان'}</bdi></dd></div>;
         })}</dl>
         <WorksheetEvidence evidence={detail.anonymized_payload_json}/>
         {detail.anonymized_payload_json.narrative_present&&<p>کاربر یادداشت تشریحی ثبت کرده است.</p>}
         {Boolean(detail.anonymized_payload_json.answers?.length)&&<details><summary>پاسخ‌های ساخت‌یافته</summary>
           <ul>{detail.anonymized_payload_json.answers?.map(answer=><li key={answer.question}>
-            سؤال <bdi>{number.format(answer.question)}</bdi> · <bdi>{answer.value}</bdi>
+            سؤال <bdi>{number.format(answer.question)}</bdi> · <bdi dir="ltr">{answer.value}</bdi>
           </li>)}</ul>
         </details>}
         {detail.contact_identity&&<dl className="coach-metrics" aria-label="اطلاعات تماس با رضایت کاربر">

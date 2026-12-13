@@ -58,7 +58,7 @@ function errorMessage(error:unknown){
 
 function Metric({label,value,percent=false}:{label:string;value:number|string;percent?:boolean}){
   return <div><dt>{label}</dt><dd>{typeof value==='number'?
-    <bdi>{format.format(value)}{percent?'٪':''}</bdi>:<BidiText text={value}/>}</dd></div>;
+    <bdi dir="ltr">{format.format(value)}{percent?'٪':''}</bdi>:<BidiText text={value}/>}</dd></div>;
 }
 
 export function AdminPanel({csrf}:{csrf:string}){
@@ -197,7 +197,7 @@ export function AdminPanel({csrf}:{csrf:string}){
               onChange={event=>setNarrative(event.target.checked)}/>ارجاع خودکار پاسخ‌های تشریحی</label>
           </div>
           <fieldset>
-            <legend>قواعد مالی معمار عمارت</legend>
+            <legend>قواعد مدل سه‌صندوقی</legend>
             <div className="coach-fields">{ruleKeys.map(key=>{
               const months=key.includes('_months_');
               return <label key={key}>{memarRules[key][0]}
@@ -272,7 +272,7 @@ export function HrPanel({organizations}:{organizations:CoachAccess['organization
         </dl>
         <h3>توزیع وضعیت سلامت مالی</h3>
         <ul className="coach-hr-distribution">{statusKeys.map(key=><li key={key} data-color={key}>
-          <span>{statusLabels[key]}</span><bdi>{format.format(report.distribution[key])}٪</bdi>
+          <span>{statusLabels[key]}</span><bdi dir="ltr">{format.format(report.distribution[key])}٪</bdi>
           <progress aria-label={statusLabels[key]} value={report.distribution[key]} max={100}/>
         </li>)}</ul>
         <h3>اولویت‌های بهبود</h3>

@@ -6,6 +6,10 @@ from math import ceil
 from .config import FORMULA, Formula
 
 
+def monthly_surplus(income: int, expenses: int, installments: int) -> int:
+    return income - expenses - installments
+
+
 def calc_financial_health(
     monthly_income_toman: int,
     monthly_expenses_toman: int,
@@ -21,7 +25,7 @@ def calc_financial_health(
         raise ValueError("financial inputs must be whole tomans")
     income, expenses, installments, fund = (max(0, value) for value in values)
     outflow = expenses + installments
-    savings = income - outflow
+    savings = monthly_surplus(income, expenses, installments)
     dti = Fraction(installments, income) if income else None
     savings_rate = Fraction(savings, income) if income else None
     months = Fraction(fund, outflow) if outflow else None

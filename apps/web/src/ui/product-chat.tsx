@@ -1,6 +1,5 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
-import {createPortal} from 'react-dom';
 import Link from 'next/link';
 import {api,decodeCoachCards,conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,historyErrorCode,type ChatErrorCode,mergeUnique,folders,updateFolder,type Folder,type ConversationSidebar,type ConversationView,type SidebarMutation,type MessageView,
@@ -12,10 +11,10 @@ import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
 import ModalShell from './modal-shell';
+import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
 import {AnswerMarkdown} from './answer-markdown';
-import {BidiText,ChatUiCards,CoachCards,CoachPanel,coachTabs,type CoachTab} from './coach-panels';
-import {AdminPanel,HrPanel,type CoachAccess} from './admin-panels';
-import {SpecialistPanel} from './review-panels';
+import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type CoachTab} from './coach-panels';
+import type {CoachAccess} from './admin-panels';
 import {responseSeconds,showCitations,showResponseTimer} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
@@ -27,70 +26,6 @@ type ListData={items:ConversationView[];next:string|null;more:boolean};
 type ThreadData={items:MessageView[];answers:AnswerView[];liveAnswers:Record<string,StagingLiveResult>;next:string|null;more:boolean};
 type FolderMenuAnchor={folder:Folder;trigger:HTMLButtonElement};
 
-function FolderMenu({anchor,onClose,onAction,canCreate}:{
-  anchor:FolderMenuAnchor;onClose:()=>void;onAction:(action:'new'|'rename'|'delete')=>void;canCreate:boolean;
-}){
-  const panel=useRef<HTMLDivElement>(null);
-  useLayoutEffect(()=>{
-    const menu=panel.current;
-    if(!menu)return;
-    const {trigger}=anchor;
-    const rect=trigger.getBoundingClientRect();
-    const row=trigger.parentElement?.getBoundingClientRect()??rect;
-    const {width,height}=menu.getBoundingClientRect();
-    const inset=8,gap=6;
-    const viewportWidth=document.documentElement.clientWidth;
-    const viewportHeight=document.documentElement.clientHeight;
-    const side=rect.left-gap-width;
-    if(side>=inset){
-      menu.style.left=side+'px';
-      menu.style.top=Math.max(inset,Math.min(rect.top,viewportHeight-height-inset))+'px';
-      menu.style.maxHeight=(viewportHeight-2*inset)+'px';
-    }else{
-      const below=viewportHeight-row.bottom-gap-inset;
-      const above=row.top-gap-inset;
-      const openBelow=below>=height||below>=above;
-      menu.style.left=Math.max(inset,Math.min(rect.right-width,viewportWidth-width-inset))+'px';
-      menu.style.maxHeight=Math.max(0,openBelow?below:above)+'px';
-      if(openBelow)menu.style.top=(row.bottom+gap)+'px';
-      else menu.style.bottom=(viewportHeight-row.top+gap)+'px';
-    }
-    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus({preventScroll:true});
-    const outside=(event:PointerEvent)=>{
-      if(event.target instanceof Node&&!menu.contains(event.target)&&!trigger.contains(event.target))onClose();
-    };
-    const scroll=(event:Event)=>{
-      if(!(event.target instanceof Node&&menu.contains(event.target)))onClose();
-    };
-    const escape=(event:KeyboardEvent)=>{
-      if(event.key!=='Escape')return;
-      event.preventDefault();
-      trigger.focus({preventScroll:true});
-      onClose();
-    };
-    document.addEventListener('pointerdown',outside,true);
-    document.addEventListener('keydown',escape);
-    window.addEventListener('scroll',scroll,true);
-    window.addEventListener('resize',onClose);
-    return ()=>{
-      document.removeEventListener('pointerdown',outside,true);
-      document.removeEventListener('keydown',escape);
-      window.removeEventListener('scroll',scroll,true);
-      window.removeEventListener('resize',onClose);
-    };
-  },[anchor,onClose]);
-  return createPortal(<div ref={panel} className="account-menu folder-menu" dir="rtl" role="menu"
-    aria-label={'گزینه‌های پوشهٔ '+anchor.folder.name}
-    onBlur={event=>{
-      if(!event.currentTarget.contains(event.relatedTarget)&&event.relatedTarget!==anchor.trigger)onClose();
-    }}>
-    <button type="button" role="menuitem" disabled={!canCreate} onClick={()=>onAction('new')}>
-      گفت‌وگوی جدید
-    </button>
-    <button type="button" role="menuitem" onClick={()=>onAction('rename')}>تغییر نام پوشه</button>
-    <button type="button" role="menuitem" className="folder-delete" onClick={()=>onAction('delete')}>حذف پوشه</button>
-  </div>,document.body);
-}
 type Attempt= {record:AttemptCheckpoint;viewId:string;question:string|null;phase:HistoryStatus|'sending'|'transport_unknown'|'invalid_answer'|'status_error';
   retry?:boolean;
   attemptId:string|null;messageId:string|null;answer:Answer|null;confirmed:boolean;
@@ -145,27 +80,6 @@ function CitationView({citation}:{citation:Citation}){
     <span className="history-note">دلیل انتخاب این منبع در قرارداد فعلی ارائه نشده است.</span>
   </li>;
 }
-function CopyMessage({text}:{text:string}){
-  const [copied,setCopied]=useState(false);
-  const timer=useRef<number|undefined>(undefined);
-  useEffect(()=>()=>window.clearTimeout(timer.current),[]);
-  return <button type="button" className="message-copy" aria-label={copied?'پیام کپی شد':'کپی پیام'}
-    onClick={async ()=>{
-      try{
-        await navigator.clipboard.writeText(text);
-        setCopied(true);
-        window.clearTimeout(timer.current);
-        timer.current=window.setTimeout(()=>setCopied(false),1500);
-      }catch{setCopied(false);}
-    }}><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none"
-      stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-      {copied?<path d="m5 12 4 4L19 6"/>:<>
-        <rect x="8" y="8" width="12" height="12" rx="2"/>
-        <path d="M16 5V4H6a2 2 0 0 0-2 2v10h1"/>
-      </>}
-    </svg></button>;
-}
-
 function AnswerPanel({answer}:{answer:Answer}){
   if(!isVerifiedLiveAnswer(answer))return <p role="status" className="history-note">
     پاسخ نمونه یا تأییدنشده از API دریافت شده و عمداً نمایش داده نمی‌شود.
@@ -935,6 +849,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(lost.current||listState!=='ready'||!canSend)return;
     const id='draft:'+crypto.randomUUID();
     setSelected(id);setDrafts(all=>({...all,[id]:''}));
+    openCoachTab('chat');
   }
   async function newConversationInFolder(id:string){
     if(!logoutCsrf||lost.current||listState!=='ready'||!canSend||folderCreate.current)return;
@@ -946,6 +861,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(lost.current)return;
       setConversationSidebar(old=>({...old,[conversation]:{title:null,folderId:id,pinnedAt:null}}));
       setSelected(conversation);
+      openCoachTab('chat');
       restoreComposer.current=true;
       setOpenFolders(old=>({...old,[id]:true}));
       void loadFolder(id);
@@ -1111,7 +1027,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     e.preventDefault();
     void submitQuestion((drafts[selected]??'').trim());
   }
-  async function submitQuestion(question:string,retryMessage?:string){
+  async function submitQuestion(question:string,retryMessage?:string,viewId=selected){
     if(lost.current||listState!=='ready'||!canSend)return;
     if(!question)return;
     if(navigator.onLine===false){
@@ -1120,9 +1036,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       return;
     }
     // A draft is a UI-only ID. The API allocates a real conversation on T1.
-    const original=selected.startsWith('draft:')?null:selected;
+    const original=viewId.startsWith('draft:')?null:viewId;
     if(Object.values(attemptsRef.current).some(a=>
-        a.viewId===selected&&!isTerminal(a.phase)&&(liveMode?(!a.live||a.live.state==='PENDING'):
+        a.viewId===viewId&&!isTerminal(a.phase)&&(liveMode?(!a.live||a.live.state==='PENDING'):
           original!==null&&(a.record.resolved_conversation_id??a.record.requested_conversation_id)===original)))
       return;
     const request=newSend(question,original);
@@ -1138,14 +1054,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     jumpOnSend.current=true;
     restoreComposer.current=true;
     setError('');setErrorCode(undefined);
-    if(!retryMessage)setDrafts(all=>({...all,[selected]:''}));
-    const attempt:Attempt={record,viewId:selected,question,phase:'sending',attemptId:null,
+    if(!retryMessage)setDrafts(all=>({...all,[viewId]:''}));
+    const attempt:Attempt={record,viewId,question,phase:'sending',attemptId:null,
       retry:!!retryMessage,messageId:retryMessage??null,answer:null,confirmed:false,engine:null,engineUnavailable:false,
       sources:null,sourcesUnavailable:false};
     attemptsRef.current={...attemptsRef.current,[record.client_message_id]:attempt};
     setAttempts(all=>({...all,[record.client_message_id]:attempt}));
     try{
-      await stopping.current.get(selected);
+      await stopping.current.get(viewId);
       if(controller.signal.aborted||lost.current)return;
       const receipt=await sendMessage(request,controller.signal,retryMessage);
       if(lost.current||controller.signal.aborted)return;
@@ -1160,7 +1076,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           record:{...prev.record,resolved_conversation_id:receipt.id},
           viewId:receipt.id,messageId:receipt.messageId,confirmed:true}}:all;});
       retainCheckpoint(s,{...record,resolved_conversation_id:receipt.id});
-      setSelected(old=>old===selected?receipt.id:old);
+      setSelected(old=>old===viewId?receipt.id:old);
       setListWarning(false);
       setThreadWarning(current=>current===receipt.id?null:current);
       void loadList().then(ready=>{if(ready)void loadThread(receipt.id);});
@@ -1175,7 +1091,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           delete next[record.client_message_id];
           return next;
         });
-        if(!retryMessage)setDrafts(all=>({...all,[selected]:all[selected]||question}));
+        if(!retryMessage)setDrafts(all=>({...all,[viewId]:all[viewId]||question}));
         if(e.reason==='quota'&&e.dailyQuota)setQuota(e.dailyQuota);
         setErrorCode(historyErrorCode(e));setError(failureLabel(e));
         return;
@@ -1191,7 +1107,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const canLoadAccess=verifiedPage&&!sessionInvalidated&&Boolean(logoutCsrf);
   const access=canLoadAccess&&coachAccess?.session===logoutCsrf?coachAccess?.access:undefined;
   const canAdmin=access?.admin===true;
-  const canReview=canAdmin||access?.specialist===true;
+  const canReview=access?.specialist===true;
   const organizations=access?.organizations??[];
   useEffect(()=>{
     if(!canLoadAccess||!logoutCsrf)return;
@@ -1216,6 +1132,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[canLoadAccess,logoutCsrf]);
   const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length||coachTab==='specialist'&&!canReview)?'chat':coachTab;
 
+  const context=useCoachContext(canLoadAccess?logoutCsrf:undefined,currentCoachTab,actionsRevision);
+  const coachNavTabs=(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
+    (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview));
+
   const messagesFor=verifiedPage?threads[selected]:undefined;
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
   const answers=new Map((messagesFor?.answers??[]).map(a=>[a.messageId,a.payload]));
@@ -1230,7 +1150,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const activeSidebar=conversationSidebar[selected];
   const activeFolder=activeSidebar?.folderId;
   const title=activeSidebar?.title??(list.items.find(c=>c.id===selected)??archive.items.find(c=>c.id===selected)??
-    Object.values(folderPages).flatMap(page=>page.items).find(c=>c.id===selected))?.title??'مشاور مالی';
+    Object.values(folderPages).flatMap(page=>page.items).find(c=>c.id===selected))?.title??'دستیار هوشمند مالی';
   const activeSidebarRow=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
     if(!activeFolder)return;
@@ -1268,13 +1188,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     onNavigate:openCoachTab,
   };
   function openCoachTab(tab:CoachTab){
+    if(tab==='admin'||tab==='hr'||tab==='specialist'){
+      window.location.assign('/workspace/'+tab);
+      return;
+    }
+    setMobileOpen(false);
     if(tab===currentCoachTab)return;
     const pane=messageLog.current;
     if(currentCoachTab==='chat'&&pane){
       scrollPositions.current.set(selected,pane.scrollTop);
       restoredPane.current=null;
     }
-    setMobileOpen(false);
     setVisitedTabs(old=>old.has(tab)?old:new Set([...old,tab]));
     setCoachTab(tab);
   }
@@ -1356,6 +1280,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             if(event.detail!==0&&suppressRowClick.current===event.currentTarget)return;
             setConversationMenu(null);
             setSelected(c.id);
+            openCoachTab('chat');
           }}>
           <span className="nav-thread-text">{c.pinnedAt&&<span className="conversation-pin" aria-label="سنجاق‌شده">◆ </span>}{c.title??'گفت‌وگو'}</span>
         </button>
@@ -1374,71 +1299,74 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     <a href="#product-main" className="history-skip">
       رفتن به محتوای اصلی گفت‌وگو
     </a>
-    <aside id="product-chat-sidebar" className={'history-sidebar'+(mobileOpen?' is-mobile-open':'')}
+    <aside id="product-chat-sidebar" className={'history-sidebar nav-rail'+(mobileOpen?' is-mobile-open':'')}
       aria-label="فهرست گفتگوها">
       <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
         onClick={()=>setMobileOpen(false)}>→</button>
-      <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
-        <strong>دستیار هوشمند سواد مالی</strong></div>
-      <div className="history-actions">
-        <button type="button" className="nav-new-chat" onClick={newConversation}
-          data-testid="create-conversation" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
-          گفت‌وگوی تازه
-        </button>
-      </div>
-      <div className="history-sidebar-scroll">
-      {logoutCsrf&&<section aria-label="پوشه‌ها" className="conversation-folders">
-        <h2 className="nav-section-title">پوشه‌ها</h2>
-        <button type="button" className="secondary" onClick={()=>{
-          setFolderError('');setFolderEdit({action:'create',id:'',name:''});folderDialog.current?.showModal();
-        }}>+ پوشهٔ جدید</button>
-        {folderList.map(folder=><div key={folder.id}>
-          <div className="conversation-row folder-row">
-            <button type="button" className="nav-thread" aria-expanded={Boolean(openFolders[folder.id])}
-              aria-controls={'folder-'+folder.id} onClick={()=>{
-                const open=!openFolders[folder.id];setOpenFolders(old=>({...old,[folder.id]:open}));
-                if(open)void loadFolder(folder.id);
-              }}><span className="nav-thread-text">{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</span></button>
-            <button type="button" className="conversation-more"
-              aria-label={'گزینه‌های پوشهٔ '+folder.name} aria-haspopup="menu"
-              aria-expanded={folderMenu?.folder.id===folder.id} onClick={event=>{
-                const trigger=event.currentTarget;
-                setFolderMenu(current=>current?.folder.id===folder.id?null:{folder,trigger});
-              }}>⋯</button>
+      <div className="rail-content">
+        <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
+          <strong>دستیار هوشمند مالی</strong></div>
+        <div className="history-actions">
+          <button type="button" className="nav-new-chat" onClick={newConversation}
+            data-testid="create-conversation" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
+            + گفت‌وگوی تازه
+          </button>
+        </div>
+        <div className="history-sidebar-scroll">
+        {logoutCsrf&&<details open className="conversation-folders">
+          <summary className="nav-section-title">پوشه‌ها</summary>
+          <button type="button" className="secondary" onClick={()=>{
+            setFolderError('');setFolderEdit({action:'create',id:'',name:''});folderDialog.current?.showModal();
+          }}>+ پوشهٔ جدید</button>
+          {folderList.map(folder=><div key={folder.id}>
+            <div className="conversation-row folder-row">
+              <button type="button" className="nav-thread" aria-expanded={Boolean(openFolders[folder.id])}
+                aria-controls={'folder-'+folder.id} onClick={()=>{
+                  const open=!openFolders[folder.id];setOpenFolders(old=>({...old,[folder.id]:open}));
+                  if(open)void loadFolder(folder.id);
+                }}><span className="nav-thread-text">{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</span></button>
+              <button type="button" className="conversation-more"
+                aria-label={'گزینه‌های پوشهٔ '+folder.name} aria-haspopup="menu"
+                aria-expanded={folderMenu?.folder.id===folder.id} onClick={event=>{
+                  const trigger=event.currentTarget;
+                  setFolderMenu(current=>current?.folder.id===folder.id?null:{folder,trigger});
+                }}>⋯</button>
 
-          </div>
-          <div className="history-list folder-threads" id={'folder-'+folder.id} hidden={!openFolders[folder.id]}>
-            {folderConversations(folder.id).map(conversationRow)}
-            {folderPages[folder.id]?.more&&<button type="button" className="secondary conversation-load-more"
-              onClick={()=>void loadFolder(folder.id,folderPages[folder.id].next)}>نمایش گفت‌وگوهای بیشتر</button>}
-          </div>
-        </div>)}
-      </section>}
-      <button type="button" className="nav-section-title conversation-list-toggle"
-        aria-expanded={conversationListOpen} aria-controls="product-conversation-list"
-        onClick={()=>{setConversationListOpen(open=>!open);setConversationMenu(null);cancelLongPress();}}>
-        <span aria-hidden="true">{conversationListOpen?'▾':'◂'}</span>گفت‌وگوهای شما
-      </button>
-      <div id="product-conversation-list" hidden={!conversationListOpen}>
-      {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
-        {pendingDrafts.map(draft=><button type="button" key={draft}
-          className={'nav-thread'+(selected===draft?' is-current':'')}
-          onClick={()=>setSelected(draft)}>
-          <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
-        </button>)}
-      </div>}
-      <p role="status" data-testid="history-state" className="history-state">
-        {listState==='loading'?'در حال بارگذاری…':
-        listState==='unauthorized'?'نشست پایان یافته است.':
-        listState==='error'?'بازخوانی تاریخچه کامل نشد.':
-        list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
-      </p>
-      <nav aria-label="مکالمات ثبت‌شده" className="history-list">
-        {list.items.filter(item=>item.id!==selected||!activeFolder).map(conversationRow)}
-      {list.more&&<button type="button" className="secondary conversation-load-more"
-        onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
-      </nav>
-      </div>
+            </div>
+            <div className="history-list folder-threads" id={'folder-'+folder.id} hidden={!openFolders[folder.id]}>
+              {folderConversations(folder.id).map(conversationRow)}
+              {folderPages[folder.id]?.more&&<button type="button" className="secondary conversation-load-more"
+                onClick={()=>void loadFolder(folder.id,folderPages[folder.id].next)}>نمایش گفت‌وگوهای بیشتر</button>}
+            </div>
+          </div>)}
+        </details>}
+        <button type="button" className="nav-section-title conversation-list-toggle"
+          aria-expanded={conversationListOpen} aria-controls="product-conversation-list"
+          onClick={()=>{setConversationListOpen(open=>!open);setConversationMenu(null);cancelLongPress();}}>
+          <span aria-hidden="true">{conversationListOpen?'▾':'◂'}</span>گفت‌وگوهای شما
+        </button>
+        <div id="product-conversation-list" hidden={!conversationListOpen}>
+        {pendingDrafts.length>0&&<div className="history-list" aria-label="پرسش‌های در انتظار دریافت شناسهٔ گفتگو">
+          {pendingDrafts.map(draft=><button type="button" key={draft}
+            className={'nav-thread'+(selected===draft?' is-current':'')}
+            onClick={()=>{setSelected(draft);openCoachTab('chat');}}>
+            <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
+          </button>)}
+        </div>}
+        <p role="status" data-testid="history-state" className="history-state">
+          {listState==='loading'?'در حال بارگذاری…':
+          listState==='unauthorized'?'نشست پایان یافته است.':
+          listState==='error'?'بازخوانی تاریخچه کامل نشد.':
+          list.items.length===0?'هنوز گفت‌وگویی ثبت نشده است.':''}
+        </p>
+        <nav aria-label="مکالمات ثبت‌شده" className="history-list">
+          {list.items.filter(item=>item.id!==selected||!activeFolder).map(conversationRow)}
+        {list.more&&<button type="button" className="secondary conversation-load-more"
+          onClick={()=>void loadList(true,list.next)}>نمایش گفت‌وگوهای بیشتر</button>}
+        </nav>
+        </div>
+        </div>
+        <CoachNavigation tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab} score={context?.score}/>
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf} ref={sessionsDialog}/>}
@@ -1451,7 +1379,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
                 right:window.innerWidth-rect.right,bottom:window.innerHeight-rect.top+6,
               });
             }}><span className="account-avatar" aria-hidden="true">{avatar}</span>
-            <span className="account-identity"><span>حساب کاربری</span>{accountName&&<bdi>{accountName}</bdi>}</span></button>
+            <span className="account-identity">حساب کاربری</span></button>
           <ModalShell ref={logoutDialog} aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post">
@@ -1538,7 +1466,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         {archiveState==='ready'&&!archive.items.length&&<p>گفت‌وگوی آرشیوشده‌ای وجود ندارد.</p>}
         <ul>{archive.items.map(item=><li key={item.id}>
           <button type="button" className="archived-conversation-title" data-testid={'archived-'+item.id}
-            onClick={()=>{settingsDialog.current?.close();setSelected(item.id);}}>{item.title??'گفت‌وگو'}</button>
+            onClick={()=>{settingsDialog.current?.close();setSelected(item.id);openCoachTab('chat');}}>{item.title??'گفت‌وگو'}</button>
           <div className="archive-actions">
             <button type="button" disabled={sidebarBusy} onClick={()=>void changeSidebar(item,{action:'archive',value:false})}>
               خروج از آرشیو
@@ -1657,32 +1585,28 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </footer>
     </ModalShell>
     <section className="history-main" aria-labelledby="product-main">
-      <header className="history-heading">
+      <header className="history-heading workspace-heading">
         <button className="history-mobile-toggle" type="button"
           aria-label={mobileOpen?'بستن فهرست گفت‌وگوها':'بازکردن فهرست گفت‌وگوها'} aria-controls="product-chat-sidebar"
           aria-expanded={mobileOpen} onClick={()=>setMobileOpen(value=>!value)}>{mobileOpen?'→':'←'}</button>
         <button className="history-desktop-toggle" type="button" aria-controls="product-chat-sidebar"
           aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed?'بازکردن فهرست گفت‌وگوها':'بستن فهرست گفت‌وگوها'}
           onClick={()=>setSidebarCollapsed(value=>!value)}>{sidebarCollapsed?'←':'→'}</button>
-        <h1 id="product-main" tabIndex={-1}>{title}</h1>
+        <h1 id="product-main" tabIndex={-1} className="workspace-title-hidden">
+          {currentCoachTab==='chat'?title:coachTabs[currentCoachTab]}
+        </h1>
+        <CoachContextStrip context={context} onNavigate={openCoachTab}/>
       </header>
-      <nav className={'coach-nav'+(canReview||organizations.length?' coach-nav-expanded':'')} aria-label="بخش‌های مشاور مالی">
-        {(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
-          (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview)).map(tab=>
-          <button type="button" key={tab} aria-current={tab===currentCoachTab?'page':undefined}
-            aria-controls={'coach-panel-'+tab} onClick={()=>openCoachTab(tab)}><BidiText text={coachTabs[tab]}/></button>)}
-      </nav>
       {(['profile','assessment','actions'] as const).map(section=>
         visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-panel"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
-          <CoachPanel key={section==='actions'?actionsRevision:section} section={section} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
+          <CoachPanel key={section==='actions'?actionsRevision:section} section={section} onPrompt={prompt=>{
+            if(lost.current||listState!=='ready'||!canSend)return;
+            const id='draft:'+crypto.randomUUID();
+            setSelected(id);openCoachTab('chat');
+            void submitQuestion(prompt,undefined,id);
+          }} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
         </section>)}
-      {canAdmin&&logoutCsrf&&visitedTabs.has('admin')&&<section id="coach-panel-admin" className="coach-panel"
-        hidden={currentCoachTab!=='admin'} aria-label={coachTabs.admin}><AdminPanel csrf={logoutCsrf}/></section>}
-      {canReview&&logoutCsrf&&visitedTabs.has('specialist')&&<section id="coach-panel-specialist" className="coach-panel"
-        hidden={currentCoachTab!=='specialist'} aria-label={coachTabs.specialist}><SpecialistPanel csrf={logoutCsrf}/></section>}
-      {organizations.length>0&&visitedTabs.has('hr')&&<section id="coach-panel-hr" className="coach-panel"
-        hidden={currentCoachTab!=='hr'} aria-label={coachTabs.hr}><HrPanel organizations={organizations}/></section>}
       <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>
       <div className="history-feedback">
         {!liveMode&&<p className="history-note" data-testid="educational-boundary">
@@ -1725,9 +1649,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }}>
       <div className="history-messages" role="log" aria-label="پیام‌های گفت‌وگوی انتخاب‌شده" aria-live="polite">
         {!messagesFor&&!selectedAttempts.length&&listState!=='unauthorized'&&
-          <p className="history-empty">{canSend
-            ?'پرسشتان را بنویسید یا گفت‌وگویی از فهرست باز کنید.'
-            :'برای مشاهدهٔ پیام‌ها گفت‌وگویی از فهرست باز کنید؛ ارسال پرسش غیرفعال است.'}</p>}
+          (canSend?<ChatWelcome context={context} onPrompt={prompt=>setDrafts(all=>({...all,[selected]:prompt}))}/>:
+            <p className="history-empty">برای مشاهدهٔ پیام‌ها گفت‌وگویی از فهرست باز کنید.</p>)}
         {(messagesFor?.items??[]).map(m=>{
           const liveAnswer=messagesFor?.liveAnswers[m.id];
           const attempt=liveByMessage.get(m.id);
@@ -1807,12 +1730,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           <textarea ref={composerInput} id="product-question" rows={2} data-testid="history-question"
             aria-describedby="product-runtime-capability"
             value={drafts[selected]??''} disabled={busy||!verifiedPage||!canSend}
-            onKeyDown={e=>{
-              if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&e.keyCode!==229){
-                e.preventDefault();
-                e.currentTarget.form?.requestSubmit();
-              }
-            }}
+            onKeyDown={sendOnEnter}
             onChange={e=>setDrafts(all=>({...all,[selected]:e.target.value}))}
             placeholder="سؤال خود را به فارسی بنویسید…"/>
           {verifiedPage&&<button type="button" className="secondary" onClick={()=>{
@@ -1828,6 +1746,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </div>
       </form>}
       </div>
+      <CoachNavigation mobile tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab}/>
     </section>
   </main>;
 }

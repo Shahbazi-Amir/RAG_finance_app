@@ -71,7 +71,7 @@ def _unique_fields(pairs):
     return fields
 
 
-def _parse(content, turns):
+def _parse(content, turns, extra_tools=()):
     content = content.strip()
     fenced = re.fullmatch(r"```json[ \t]*\r?\n(.*?)\r?\n```", content, re.DOTALL)
     doc = json.loads(fenced[1] if fenced else content, object_pairs_hook=_unique_fields)
@@ -94,19 +94,24 @@ def _parse(content, turns):
     if flag != ("NO_SIGNAL" if intent == "INVESTMENT_SIGNAL_GUARDRAIL" else None):
         raise ValueError("ROUTER_INVALID_SAFETY_FLAG")
     card = doc.get("memar_card")
-    if card is not None and (not isinstance(card, str) or card not in MEMAR_CARDS
-                             or intent not in ("FINANCIAL_KB", "FOLLOW_UP_RAG")):
-        raise ValueError("ROUTER_INVALID_MEMAR_CARD")
+    if card is not None:
+        accepted = isinstance(card, str) and action == "CALL_RAG" and (
+            card in MEMAR_CARDS and intent in ("FINANCIAL_KB", "FOLLOW_UP_RAG")
+            or card in extra_tools and intent in ("FINANCIAL_KB", "FOLLOW_UP_RAG", "PERSONAL_CALC_NEEDED")
+        )
+        if not accepted:
+            raise ValueError("ROUTER_INVALID_MEMAR_CARD")
     return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
                                 memar_card=card)
 
 
 class Orchestrator:
-    def __init__(self, *, model, transport, rewrite_follow_up):
+    def __init__(self, *, model, transport, rewrite_follow_up, extra_tools=()):
         self.model = model
         self.transport = transport
         self.rewrite_follow_up = rewrite_follow_up
         self.tool_registry = {}
+        self.extra_tools = frozenset(extra_tools)
 
     def _fallback(self, question, turns, trace_id):
         logger.warning("PHASE4_ORCHESTRATOR_FALLBACK %s", json.dumps({"trace_id": trace_id}))
@@ -147,7 +152,7 @@ class Orchestrator:
                 content = self.transport(payload, TIMEOUT_SECONDS)
                 if monotonic() - started > TIMEOUT_SECONDS:
                     raise TimeoutError()
-                decision = _parse(content, turns)
+                decision = _parse(content, turns, self.extra_tools)
             except Exception:
                 decision = self._fallback(question, turns, trace_id)
         if decision.action == "CALL_RAG" and decision.intent == "FINANCIAL_KB" and not turns:
@@ -160,5 +165,5 @@ class Orchestrator:
             "latency_ms": decision.latency_ms, "fallback_used": decision.fallback_used,
             "memory_turns": len(turns),
         }))
-        _publish_card_choice(question, decision.memar_card)
+        _publish_card_choice(question, decision.memar_card if decision.memar_card in MEMAR_CARDS else None)
         return decision
