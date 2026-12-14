@@ -65,6 +65,8 @@ import {DOCUMENT_MAX_MULTIPART,validMultipart} from '../../history/bounded-body.
 const coachRoutes={
   'learning-courses':['GET','/v1/learning/courses'],
   'learning-activity':['POST','/v1/learning/activity'],
+  'coach-turn':['POST','/v1/coach/turns'],
+  'coach-event':['POST','/v1/coach/events/ingest'],
   'learning-coach':['POST','/v1/learning/coach'],
   'learning-read':['GET','/v1/learning'],
   'learning-quiz':['POST','/v1/learning/quiz'],

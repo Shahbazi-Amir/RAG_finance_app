@@ -1,6 +1,7 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import {Button} from '../components/ui/button';
+import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,requestCoachTurn,type CoachReply,type CoachTool} from './cleo';
 import {Icon,ShellProgress,academyHref,useShellRail} from './shell-icons';
 import Link from 'next/link';
 import {api,decodeCoachCards,conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
@@ -1030,7 +1031,33 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   }
   function submit(e:FormEvent<HTMLFormElement>){
     e.preventDefault();
-    void submitQuestion((drafts[selected]??'').trim());
+    const question=(drafts[selected]??'').trim();
+    if(lesson||liveMode&&canUseCoach&&new TextEncoder().encode(question).byteLength<=3500){
+      void submitCoach(question,lesson?'lesson':undefined);
+      return;
+    }
+    void submitQuestion(question);
+  }
+  async function submitCoach(question:string,tool?:CoachTool){
+    if(!logoutCsrf||!canUseCoach||!question||coachPending.current||lost.current)return;
+    const threadId=selected;
+    const identity=JSON.stringify([threadId,question,tool,lesson]);
+    const key=coachRetry.current?.identity===identity?coachRetry.current.key:crypto.randomUUID();
+    coachRetry.current={identity,key};
+    coachPending.current=true;setCoachBusy(true);setError('');setErrorCode(undefined);
+    try{
+      const result=await requestCoachTurn({question,idempotency_key:key,tool,lesson:tool==='lesson'?lesson:undefined},logoutCsrf);
+      if(lost.current)return;
+      coachRetry.current=null;
+      if(result===null){void submitQuestion(question);return;}
+      setCoachTurns(current=>({...current,[threadId]:[...(current[threadId]??[]),
+        {id:key,after:lastUser?.id??null,question,result}]}));
+      setDrafts(current=>({...current,[threadId]:''}));setLesson(undefined);
+      if(result.needs_snapshot)openOnboarding();
+      if(result.widgets.some(widget=>widget.kind==='snapshot_delta'))window.dispatchEvent(new Event('coach-context-updated'));
+    }catch(cause){
+      if(!lost.current&&!invalidate(cause))setError('پاسخ مربی دریافت نشد. دوباره تلاش کنید.');
+    }finally{coachPending.current=false;setCoachBusy(false);}
   }
   async function submitQuestion(question:string,retryMessage?:string){
     if(lost.current||listState!=='ready'||!canSend)return;
@@ -1081,6 +1108,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           record:{...prev.record,resolved_conversation_id:receipt.id},
           viewId:receipt.id,messageId:receipt.messageId,confirmed:true}}:all;});
       retainCheckpoint(s,{...record,resolved_conversation_id:receipt.id});
+      if(selected!==receipt.id)setCoachTurns(current=>{
+        if(!current[selected])return current;
+        const next={...current,[receipt.id]:[...(current[receipt.id]??[]),...current[selected]]};
+        delete next[selected];
+        return next;
+      });
       setSelected(old=>old===selected?receipt.id:old);
       setListWarning(false);
       setThreadWarning(current=>current===receipt.id?null:current);
@@ -1137,6 +1170,36 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[canLoadAccess,logoutCsrf]);
   const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length||coachTab==='specialist'&&!canReview)?'chat':coachTab;
 
+  const onboarding=useRef<HTMLDialogElement>(null);
+  const [lesson,setLesson]=useState<string[]>();
+  const [coachBusy,setCoachBusy]=useState(false);
+  const coachPending=useRef(false);
+  const coachRetry=useRef<{identity:string;key:string}|null>(null);
+  const [coachTurns,setCoachTurns]=useState<Record<string,{id:string;after:string|null;question:string;result:CoachReply}[]>>({});
+  const canUseCoach=Boolean(verifiedPage&&canLoadAccess&&logoutCsrf&&listState==='ready'&&!sessionInvalidated);
+  const localTurns=canUseCoach?coachTurns[selected]??[]:[];
+  const openOnboarding=()=>onboarding.current?.showModal();
+  function welcome(result:CoachReply){
+    const id=selected;
+    setCoachTurns(current=>({...current,[id]:[...(current[id]??[]),
+      {id:crypto.randomUUID(),after:lastUser?.id??null,question:'',result}]}));
+    openCoachTab('chat');
+  }
+  function showCoachTurns(after:string|null){
+    return localTurns.filter(turn=>turn.after===after||after===null&&!renderedIds.has(turn.after??'')).map(turn=>
+      <div className="message-set" key={turn.id}>
+        {turn.question&&<article className="history-user"><p><BidiText text={turn.question}/></p></article>}
+        <article className="history-answer">
+          <p><BidiText text={turn.result.reply}/></p>
+          <CoachWidgets widgets={turn.result.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}/>
+        </article>
+      </div>);
+  }
+  useEffect(()=>{
+    if(currentCoachTab!=='chat'||!nearBottom.current)return;
+    const pane=messageLog.current;
+    if(pane)pane.scrollTop=pane.scrollHeight;
+  },[coachTurns,currentCoachTab]);
   const context=useCoachContext(canLoadAccess?logoutCsrf:undefined,currentCoachTab,actionsRevision);
   const coachNavTabs=(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
     (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview));
@@ -1194,7 +1257,16 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   };
   useEffect(()=>{
     const sync=()=>{
-      if(!location.hash.startsWith('#academy'))return;
+      const hash=location.hash;
+      if(hash==='#academy'){location.hash=academyHref('financial');return;}
+      if((hash==='#academy/coach'||hash.startsWith('#academy/coach/'))){location.hash=hash.replace('#academy/coach','#coach');return;}
+      if(hash==='#coach'||hash.startsWith('#coach/')){
+        setLesson(coachLesson(hash));setCoachTab('chat');setMobileOpen(false);
+        if(hash!=='#coach')requestAnimationFrame(()=>composerInput.current?.focus({preventScroll:true}));
+        return;
+      }
+      if(!hash.startsWith('#academy/'))return;
+      setLesson(undefined);
       setVisitedTabs(previous=>previous.has('learning')?previous:new Set([...previous,'learning']));
       setCoachTab('learning');setMobileOpen(false);
     };
@@ -1202,11 +1274,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     return ()=>window.removeEventListener('hashchange',sync);
   },[]);
 
-  function openCoachTab(tab:CoachTab,prepare?:()=>void,academyRoute=academyHref()){
+  function openCoachTab(tab:CoachTab,prepare?:()=>void,academyRoute=academyHref('financial')){
     const leave=()=>{
       if(tab==='learning')location.hash=academyRoute;
-      else if(location.hash.startsWith('#academy'))history.replaceState(history.state,'',location.pathname+location.search);
-      setCoachTarget(undefined);prepare?.();switchCoachTab(tab);};
+      else if(location.hash.startsWith('#academy')||location.hash.startsWith('#coach'))history.replaceState(history.state,'',location.pathname+location.search);
+      setLesson(undefined);setCoachTarget(undefined);prepare?.();switchCoachTab(tab);};
     if(currentCoachTab==='assessment'&&tab!=='assessment'&&assessmentExit.current)assessmentExit.current(leave);
     else leave();
   }
@@ -1619,7 +1691,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         <h1 id="product-main" tabIndex={-1} className="workspace-title-hidden">
           {currentCoachTab==='chat'?title:coachTabs[currentCoachTab]}
         </h1>
-        <CoachContextStrip context={context} onNavigate={openCoachTab}/>
+        <CoachContextStrip context={context} onNavigate={openCoachTab} onOnboarding={canUseCoach?openOnboarding:undefined}/>
       </header>
       {(['profile','assessment','actions','learning'] as const).map(section=>
         visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
@@ -1670,9 +1742,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         nearBottom.current=pane.scrollHeight-pane.clientHeight-pane.scrollTop<96;
       }}>
       <div className="history-messages" role="log" aria-label="پیام‌های گفت‌وگوی انتخاب‌شده" aria-live="polite">
-        {!messagesFor&&!selectedAttempts.length&&listState!=='unauthorized'&&
-          (canSend?<ChatWelcome context={context} onPrompt={prompt=>setDrafts(all=>({...all,[selected]:prompt}))}/>:
+        {!messagesFor&&!selectedAttempts.length&&!localTurns.length&&listState!=='unauthorized'&&
+          (canSend?<ChatWelcome context={context} onOnboarding={canUseCoach?openOnboarding:undefined} onPrompt={prompt=>setDrafts(all=>({...all,[selected]:prompt}))}/>:
             <p className="history-empty">برای مشاهدهٔ پیام‌ها گفت‌وگویی از فهرست باز کنید.</p>)}
+        {showCoachTurns(null)}
         {(messagesFor?.items??[]).map(m=>{
           const liveAnswer=messagesFor?.liveAnswers[m.id];
           const attempt=liveByMessage.get(m.id);
@@ -1697,6 +1770,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
+            {m.role==='user'&&showCoachTurns(m.id)}
           </Fragment>;
         })}
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
@@ -1738,6 +1812,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </div>
       </div>
       {listState!=='unauthorized'&&<form className="history-compose" onSubmit={e=>void submit(e)}>
+        {canUseCoach&&<CoachQuickActions disabled={coachBusy||busy} onPick={(tool,title)=>{
+          if(tool==='record'){setDrafts(current=>({...current,[selected]:'درآمدم شد '}));composerInput.current?.focus();}
+          else void submitCoach(title,tool);
+        }}/>}
+        {lesson&&<div className="composer-meta"><span className="coach-chip">زمینهٔ گفت‌وگو: درس یا دورهٔ انتخاب‌شده</span></div>}
         <div className="composer-meta">
         {liveMode&&listState==='ready'&&quota?.limit!=null&&<p className="history-note" data-testid="daily-quota">
           <bdi>{quota.remaining.toLocaleString('fa-IR')}</bdi> از <bdi>{quota.limit.toLocaleString('fa-IR')}</bdi> پرسش روزانه باقی‌مانده
@@ -1751,7 +1830,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         <div className="composer">
           <textarea ref={composerInput} id="product-question" rows={2} data-testid="history-question"
             aria-describedby="product-runtime-capability"
-            value={drafts[selected]??''} disabled={busy||!verifiedPage||!canSend}
+            value={drafts[selected]??''} disabled={busy||coachBusy||!verifiedPage||!canSend}
             onKeyDown={sendOnEnter}
             onChange={e=>setDrafts(all=>({...all,[selected]:e.target.value}))}
             placeholder="سؤال خود را به فارسی بنویسید…"/>
@@ -1763,11 +1842,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             aria-label="توقف ارسال" onClick={()=>stopAttempt(stoppable)}>■ توقف</button>:
           <button type="submit" className="primary" data-testid="history-send"
             aria-describedby="product-runtime-capability"
-            disabled={!verifiedPage||!canSend||busy||(liveMode&&selectedAttempts.some(a=>
+            disabled={!verifiedPage||!canSend||busy||coachBusy||(liveMode&&selectedAttempts.some(a=>
               !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>ارسال پرسش</button>}
         </div>
       </form>}
       </div>
+      {canUseCoach&&logoutCsrf&&<OnboardingWizard csrf={logoutCsrf} auto={currentCoachTab==='chat'&&context?.hasSnapshot===false}
+        dialogRef={onboarding} onComplete={welcome}/>}
       <CoachNavigation mobile tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab}/>
     </section>
   </main>;

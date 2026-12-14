@@ -65,6 +65,8 @@ def build_profile_router(signed_history, history_errors, history_error, *, inclu
                             status_code=201 if request.method == "POST" else 200,
                             headers={"Cache-Control": "no-store"})
 
+    from apps.api.routers.cleo import build_cleo_router
+    router.include_router(build_cleo_router(signed_history, history_errors, history_error))
     if include_learning:
         from apps.api.routers.learning import build_learning_router
         router.include_router(build_learning_router(signed_history, history_errors, history_error))

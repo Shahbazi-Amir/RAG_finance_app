@@ -3,7 +3,6 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState,type FormEvent} from 'react';
 import {api} from '../history/client';
 import {BidiText} from './answer-markdown';
-import {sendOnEnter} from './chat-controls';
 import {persianError} from './persian-errors';
 import {ModalActions,UnifiedModal} from './unified-modal';
 import {Icon,academyHref} from './shell-icons';
@@ -14,7 +13,7 @@ import {Badge} from '../components/ui/badge';
 import {Input} from '../components/ui/input';
 import {Accordion,AccordionItem,AccordionTrigger,AccordionContent} from '../components/ui/accordion';
 import {cn} from '../lib/utils';
-import {BookOpen,CalendarClock,ClipboardList,GraduationCap,Grid2X2,Layers,List,MessageCircle,Minimize,Play,Sparkles,TrendingUp,UserRound} from 'lucide-react';
+import {BookOpen,CalendarClock,ClipboardList,GraduationCap,Grid2X2,Layers,List,MessageCircle,Minimize,Play,TrendingUp,UserRound} from 'lucide-react';
 
 export type LearningLink={section:'assessment'|'actions';code:string};
 export type CourseProgress={code:string;title:string;progress:number};
@@ -24,17 +23,8 @@ type Quiz={code:string;score:number|null;questions:{text:string;choices:string[]
 type Chapter={code:string;title:string;lessons:Lesson[];quiz:Quiz};
 type Course=CourseProgress&{description:string;instructor:string;minutes:number;chapters:Chapter[];pretest:Quiz;
   video_url:string|null;eligible:boolean;completed:number;total:number;assessment_completed:boolean;certificate:Certificate|null};
-type Reference={course:string;course_title:string;chapter:string;chapter_title:string;chapter_number:number;
-  lesson:string;lesson_title:string;lesson_number:number;tip:string};
-type TutorReply={reply:string;reference?:Reference;proposal?:{snapshot:number;amounts:Record<string,string>}};
-
-type TutorTurn=TutorReply&{question:string;saved?:boolean;dismissed?:boolean};
-
 const fa=new Intl.NumberFormat('fa-IR');
 const date=new Intl.DateTimeFormat('fa-IR',{dateStyle:'long',timeZone:'Asia/Tehran'});
-const prompts=['چطور بدهی‌هامو کم کنم؟','چطور مدیریت پول کنم؟','چطور از پولم درست استفاده کنم؟','چطور صندوق اضطراری بسازم؟'];
-const amounts:Record<string,string>={monthly_income:'درآمد ماهانه',monthly_expenses:'هزینهٔ ماهانه',
-  monthly_installments:'اقساط ماهانه',emergency_fund:'صندوق اضطراری'};
 
 function CourseVideo({source,title}:{source:string|null;title:string}){
   const frame=useRef<HTMLDivElement>(null);
@@ -70,7 +60,7 @@ function CourseVideo({source,title}:{source:string|null;title:string}){
       setError('ویدیو پخش نشد. از کنترل پخش ویدیو دوباره تلاش کنید.');
     });
   }
-  return <Card className="mx-auto w-full max-w-80 rounded-2xl p-1.5 shadow-md sm:max-w-[34rem]">
+  return <Card className="mx-auto w-full max-w-72 rounded-2xl p-1.5 shadow-md sm:max-w-[34rem]">
     <div className="course-video relative grid aspect-video min-w-0 overflow-hidden rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 text-white fullscreen:h-full fullscreen:place-items-center fullscreen:rounded-none" ref={frame}>
       {id&&started&&<iframe title={title} src={'https://www.aparat.com/video/video/embed/videohash/'+id+'/vt/frame'}
         className="aspect-video h-full max-h-dvh w-full border-0"
@@ -94,98 +84,6 @@ function CourseVideo({source,title}:{source:string|null;title:string}){
     {url&&id&&started&&<Button asChild variant="link"><a href={url.href} target="_blank" rel="noreferrer">تماشا در آپارات</a></Button>}
     {error&&<p role="alert">{error}</p>}
   </Card>;
-}
-
-function CourseChat({csrf,topic,prompt,messages,setMessages,connected,setConnected}:{
-  csrf:string;topic?:string[];prompt?:string;messages:TutorTurn[];
-  setMessages:React.Dispatch<React.SetStateAction<TutorTurn[]>>;connected:boolean;setConnected:(value:boolean)=>void;
-}){
-  const [text,setText]=useState(prompt??'');
-  const [busy,setBusy]=useState(false);
-  const [error,setError]=useState('');
-  const log=useRef<HTMLDivElement>(null);
-  useLayoutEffect(()=>{
-    const scroller=log.current?.closest('.coach-scroll');
-    if(scroller)scroller.scrollTop=messages.length?scroller.scrollHeight:0;
-  },[messages.length]);
-  async function send(question:string){
-    if(!question.trim()||busy)return;
-    setBusy(true);setError('');setText('');
-    try{
-      const answer=await api('learning/coach','POST',{question,connected,lesson:topic},undefined,csrf) as TutorReply;
-      setMessages(previous=>[...previous,{...answer,question}]);
-    }catch(cause){setText(question);setError(persianError(cause));}
-    finally{setBusy(false);}
-  }
-  async function confirm(index:number){
-    const message=messages[index];
-    if(!message.proposal||busy)return;
-    setBusy(true);setError('');
-    try{
-      await api('learning/coach','POST',{question:message.question,connected:true,confirm:message.proposal.snapshot},undefined,csrf);
-      setMessages(previous=>previous.map((item,i)=>index===i?{...item,saved:true}:item));
-      window.dispatchEvent(new Event('coach-context-updated'));
-    }catch(cause){setError(persianError(cause));}
-    finally{setBusy(false);}
-  }
-  return <div className="academy-chat flex min-w-0 flex-1 flex-col">
-      <div ref={log} className="academy-message-pane flex-1" role="log" aria-label="چت مربی هوشمند">
-        <div className="history-messages">
-          {messages.length===0&&<div className="chat-welcome mx-auto max-w-2xl px-1">
-            <div className="mx-auto mb-4 grid size-15 place-items-center rounded-2xl border border-blue-100 bg-gradient-to-br from-blue-50 to-indigo-100 text-primary shadow-sm">
-              <Sparkles aria-hidden="true" size={27} strokeWidth={1.85}/>
-            </div>
-            <h2 className="font-bold">مربی هوشمند</h2>
-            <p className="mx-auto mb-5 max-w-sm text-sm text-muted">پرسش مالی‌تان را بپرسید و برای تمرین بیشتر به درس مرتبط بروید.</p>
-            <div className="mx-auto grid max-w-xl gap-2 sm:grid-cols-2">{prompts.map(question=><Button variant="outline" key={question}
-              className="group min-h-12 justify-between whitespace-normal rounded-xl px-3 text-start leading-snug text-foreground shadow-sm hover:border-blue-200 hover:text-primary hover:shadow-md motion-safe:transition"
-              disabled={busy} onClick={()=>void send(question)}>
-              <span>{question}</span><span className="text-primary motion-safe:transition-transform motion-safe:group-hover:-translate-x-0.5"><Icon name="next"/></span>
-            </Button>)}</div>
-          </div>}
-          {messages.map((message,index)=><div className="message-set" key={index}>
-            <article className="history-user"><BidiText text={message.question}/></article>
-            <article className="history-answer">
-              <p><BidiText text={message.reply}/></p>
-              {message.reference&&<Card className="lesson-reference mt-3 border-reference/30 bg-reference-soft p-3">
-                <strong className="flex items-center gap-2"><span className="text-reference"><Icon name="learning"/></span> {message.reference.course_title} · فصل {fa.format(message.reference.chapter_number)}: {message.reference.chapter_title} · درس {fa.format(message.reference.lesson_number)}</strong>
-                <p>{message.reference.lesson_title} · {message.reference.tip}</p>
-                <Button asChild variant="link"><a href={academyHref(message.reference.course,message.reference.chapter,message.reference.lesson)}>
-                  ورود به این درس <Icon name="next"/></a></Button>
-              </Card>}
-              {message.proposal&&!message.dismissed&&(message.saved?<p className="profile-proposal-saved">مبلغ در پروندهٔ مالی ثبت شد.</p>:
-                <div className="profile-proposal">
-                  {Object.entries(message.proposal.amounts).map(([field,value])=><span key={field}>{amounts[field]} · <BidiText text={value+' تومان'}/></span>)}
-                  <Button disabled={busy} onClick={()=>void confirm(index)}>تأیید و ثبت</Button>
-                  <Button variant="outline" disabled={busy} onClick={()=>
-                    setMessages(previous=>previous.map((item,i)=>index===i?{...item,dismissed:true}:item))}>انصراف</Button>
-                </div>)}
-            </article>
-          </div>)}
-          {busy&&<p role="status">در حال بررسی پرسش…</p>}
-          {error&&<p role="alert">{error}</p>}
-        </div>
-      </div>
-      <form className="academy-compose sticky bottom-0 z-10 mt-auto bg-gradient-to-t from-canvas via-canvas to-transparent px-3 pb-[max(.75rem,env(safe-area-inset-bottom))] pt-2 sm:px-6"
-        onSubmit={event=>{event.preventDefault();void send(text);}}>
-        <Card className="mx-auto grid max-w-[52rem] rounded-2xl border-slate-200 bg-white px-3 pb-2 shadow-md focus-within:ring-2 focus-within:ring-primary/25">
-          <label className="flex min-h-11 w-fit cursor-pointer items-center gap-2 text-sm text-muted">
-            <span className="relative inline-flex">
-              <input type="checkbox" role="switch" className="peer sr-only" checked={connected}
-                onChange={event=>setConnected(event.target.checked)}/>
-              <span aria-hidden="true" className="relative h-6 w-11 rounded-full bg-muted/40 after:absolute after:start-0.5 after:top-0.5 after:size-5 after:rounded-full after:bg-white after:content-[''] peer-checked:bg-primary peer-checked:after:start-[1.375rem] peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-primary"/>
-            </span>
-            متصل به پروندهٔ مالی من
-          </label>
-          <div className="flex min-w-0 items-end gap-2 border-t border-border/70 pt-1.5">
-            <textarea className="min-w-0 flex-1 resize-none rounded-md border-0 bg-transparent p-2 text-foreground placeholder:text-muted focus-visible:outline-none"
-              aria-label="پرسش از مربی هوشمند" placeholder="پرسش خود را بنویسید…" value={text} rows={2}
-              onChange={event=>setText(event.target.value)} onKeyDown={sendOnEnter} maxLength={2000}/>
-            <Button type="submit" className="rounded-xl px-4" disabled={busy||!text.trim()}><Icon name="send"/> ارسال</Button>
-          </div>
-        </Card>
-      </form>
-  </div>;
 }
 
 function QuizPage({quiz,course,chapter,mutate}:{quiz:Quiz;course:Course;chapter?:Chapter;
@@ -317,8 +215,6 @@ export function CourseAssessmentCatalog(){
 export function LearningPanel({csrf,accountName}:{csrf:string;accountName?:string;onLink?:(link:LearningLink)=>void}){
   const marker=useRef<HTMLDivElement>(null);
   const [route,setRoute]=useState('');
-  const [messages,setMessages]=useState<TutorTurn[]>([]);
-  const [connected,setConnected]=useState(true);
   const [data,setData]=useState<Course[]>([]);
   const [error,setError]=useState('');
   const [busy,setBusy]=useState(false);
@@ -350,22 +246,14 @@ export function LearningPanel({csrf,accountName}:{csrf:string;accountName?:strin
   }
   if(error&&!data.length)return <p role="alert">{error}</p>;
   if(!data.length)return <p role="status">در حال بارگیری دوره‌ها…</p>;
-  if(!course&&courseCode&&courseCode!=='coach')return <p>دوره پیدا نشد. <a href={academyHref()}>بازگشت به مربی هوشمند</a></p>;
-  if(!course){
-    const topic=courseCode==='coach'?route.split('/').slice(2,5):undefined;
-    const topicCourse=data.find(value=>value.code===topic?.[0]);
-    const topicLesson=topicCourse?.chapters.find(value=>value.code===topic?.[1])?.lessons.find(value=>value.code===topic?.[2]);
-    const prompt=topicLesson?'دربارهٔ درس «'+topicLesson.title+'» راهنمایی کن.':topicCourse?'برای شروع دورهٔ «'+topicCourse.title+'» راهنمایی کن.':undefined;
-    return <CourseChat key={route} csrf={csrf} topic={topic?.length===3?topic:undefined} prompt={prompt}
-      messages={messages} setMessages={setMessages} connected={connected} setConnected={setConnected}/>;
-  }
+  if(!course)return <p>دوره پیدا نشد. <a href={academyHref('financial')}>دورهٔ سواد مالی</a></p>;
   const breadcrumb=<header className="grid gap-2">
     <nav className="flex flex-wrap items-center gap-2 text-sm text-muted" aria-label="مسیر صفحه">
-      <span>مربی هوشمند</span><span aria-hidden="true">/</span><span>{course.title}</span>
+      <span>دوره‌های آموزشی</span><span aria-hidden="true">/</span><span>{course.title}</span>
       {chapter&&<><span aria-hidden="true">/</span><span>{chapter.title}</span></>}
     </nav>
     <div className="academy-buttons flex flex-wrap gap-2">
-      <Button asChild variant="outline"><a href={academyHref()}><Icon name="back"/> بازگشت به چت مربی هوشمند</a></Button>
+      <Button asChild variant="outline"><a href="#coach"><Icon name="back"/> بازگشت به چت مربی هوشمند</a></Button>
       {chapterCode&&<Button asChild variant="ghost"><a href={academyHref(course.code)}>بازگشت به دوره</a></Button>}
     </div>
   </header>;
@@ -385,7 +273,7 @@ export function LearningPanel({csrf,accountName}:{csrf:string;accountName?:strin
           try{await mutate({course:course.code,item:'lesson-'+lesson.code});}catch(cause){setError(persianError(cause));}
           finally{setBusy(false);}
         })()}>{lesson.completed?'درس تکمیل شد':'ثبت تکمیل درس'}</Button>
-        <Button asChild variant="outline"><a href={academyHref('coach',course.code,chapter.code,lesson.code)}>پرسش از مربی هوشمند دربارهٔ این درس</a></Button>
+        <Button asChild variant="outline"><a href={'#coach/'+[course.code,chapter.code,lesson.code].join('/')}>پرسش از مربی هوشمند دربارهٔ این درس</a></Button>
       </div>
       <nav className="academy-buttons flex flex-wrap gap-2" aria-label="درس‌های مجاور">
         {previous&&<Button asChild variant="outline"><a href={academyHref(course.code,previous.chapter,previous.lesson)}>درس قبلی</a></Button>}
@@ -395,13 +283,13 @@ export function LearningPanel({csrf,accountName}:{csrf:string;accountName?:strin
     </div>;
   }
   if(chapterCode&&(!chapter||item))return <p>درس یا آزمون پیدا نشد. <a href={academyHref(course.code)}>بازگشت به دوره</a></p>;
-  return <div ref={marker} className="academy-page academy-course grid gap-3">
+  return <div ref={marker} className="academy-page academy-course grid gap-2 sm:gap-3">
     {breadcrumb}
     <Card>
       <CardContent className="grid gap-2.5 p-3 sm:p-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="m-0! flex items-center gap-2 font-bold"><GraduationCap className="shrink-0 text-primary" aria-hidden="true" strokeWidth={1.85}/> {course.title}</h2>
-          <Button asChild variant="outline" className="rounded-xl"><a href={academyHref('coach',course.code)}><MessageCircle strokeWidth={1.85} aria-hidden="true"/> پرسش از مربی دربارهٔ این دوره</a></Button>
+          <Button asChild variant="outline" className="rounded-xl"><a href={'#coach/'+course.code}><MessageCircle strokeWidth={1.85} aria-hidden="true"/> پرسش از مربی دربارهٔ این دوره</a></Button>
         </div>
         <div className="flex flex-wrap gap-1.5">
           {([

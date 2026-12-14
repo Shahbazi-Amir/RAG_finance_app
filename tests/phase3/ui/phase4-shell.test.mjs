@@ -202,7 +202,10 @@ test('learning uses the full-width shell, dedicated sidebar progress and shared 
 test('academy uses the shared kit and reserves fullscreen for video',()=>{
   const learning=web('src/ui/learning-panel.tsx');
   assert.doesNotMatch(learning,/academy-course-corner|دوره‌های شما/);
-  assert.match(learning,/<Card className="lesson-reference/);
+  assert.doesNotMatch(learning,/function CourseChat|academy-compose/);
+  const cleo=web('src/ui/cleo.tsx');
+  assert.match(cleo,/function CoachWidgets/);
+  assert.match(cleo,/request\('plan\/tasks\/'\+task.id,'PATCH'/);
   assert.match(learning,/<Accordion[\s\S]*?<AccordionTrigger>/);
   assert.match(learning,/بازگشت به چت مربی هوشمند/);
   assert.match(learning,/allowFullScreen/);

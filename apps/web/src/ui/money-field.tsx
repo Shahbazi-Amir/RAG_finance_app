@@ -41,8 +41,29 @@ export function tomanLabel(value:bigint){
   return (negative?'−':'')+words.join(' و ')+' تومان';
 }
 
-export function CurrencyInput({label,value,onChange,required=false,unit='toman',presets}:{
-  label:string;value:string;onChange:(value:string)=>void;required?:boolean;unit?:Unit;presets?:'purchase'|'monthly';
+const units=['','یک','دو','سه','چهار','پنج','شش','هفت','هشت','نه','ده','یازده','دوازده','سیزده','چهارده','پانزده','شانزده','هفده','هجده','نوزده'];
+const tens=['','','بیست','سی','چهل','پنجاه','شصت','هفتاد','هشتاد','نود'];
+const hundreds=['','صد','دویست','سیصد','چهارصد','پانصد','ششصد','هفتصد','هشتصد','نهصد'];
+const scales=['','هزار','میلیون','میلیارد','تریلیون','کوادریلیون','کوینتیلیون'];
+
+export function tomanWords(amount:bigint){
+  const negative=amount<0n;
+  let remainder=negative?-amount:amount;
+  const groups:string[]=[];
+  for(const scale of scales){
+    if(remainder===0n)break;
+    const value=Number(remainder%1000n);
+    remainder/=1000n;
+    if(!value)continue;
+    const tail=value%100;
+    const words=[hundreds[Math.floor(value/100)],...(tail<20?[units[tail]]:[tens[Math.floor(tail/10)],units[tail%10]])];
+    groups.unshift(words.filter(Boolean).join(' و ')+(scale?' '+scale:''));
+  }
+  return (negative?'منفی ':'')+(groups.join(' و ')||'صفر')+' تومان';
+}
+
+export function CurrencyInput({label,value,onChange,required=false,unit='toman',presets,spellOut=false}:{
+  label:string;value:string;onChange:(value:string)=>void;required?:boolean;unit?:Unit;presets?:'purchase'|'monthly';spellOut?:boolean;
 }){
   const id=useId();
   const inputRef=useRef<HTMLInputElement>(null);
@@ -77,7 +98,7 @@ export function CurrencyInput({label,value,onChange,required=false,unit='toman',
         });
       }}/>
     {rejected||invalid?<small id={id+'-hint'} role="status">مبلغ را با رقم وارد کنید.</small>:
-      amount!==null&&<small id={id+'-hint'}><BidiText text={tomanLabel(amount)}/></small>}
+      amount!==null&&<small id={id+'-hint'}><BidiText text={spellOut?tomanWords(amount):tomanLabel(amount)}/></small>}
     {choices.length>0&&<div className="quick-values" role="group" aria-label={'انتخاب سریع '+label}>
       {choices.map(([choice,add])=><button type="button" className="coach-chip" key={String(choice)}
         onClick={()=>{

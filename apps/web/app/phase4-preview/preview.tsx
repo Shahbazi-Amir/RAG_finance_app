@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent} from 'react';
 import {Button} from '../../src/components/ui/button';
+import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,decodeCoachReply,requestCoachTurn,type CoachReply,type CoachTool,type Widget} from '../../src/ui/cleo';
 import {Icon,academyHref,useShellRail} from '../../src/ui/shell-icons';
 import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from '../../src/ui/coach-panels';
 import {tomanLabel} from '../../src/ui/money-field';
@@ -12,7 +13,7 @@ import {api,decodeChatUiCards,failureLabel,HistoryFailure,type ChatUiCard} from 
 const actor='member-1' as const;
 type Actor=typeof actor;
 const tabs:CoachTab[]=['chat','profile','assessment','actions','learning'];
-type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];quick?:string;history?:string[];connected?:boolean;
+type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];widgets?:Widget[];tool?:CoachTool;lesson?:string[];quick?:string;history?:string[];connected?:boolean;
   error?:string;destination?:'assessment'|'actions';proposal?:Proposal};
 type Thread={id:string;turns:Turn[];folder?:string;title?:string;pinned?:boolean;archived?:boolean;deleted?:boolean};
 type Menu={trigger:HTMLButtonElement;kind:'folder'|'thread'|'account';id:string};
@@ -108,6 +109,9 @@ export default function Preview(){
   const activePane=useRef('');
   const messagePane=useRef<HTMLDivElement>(null);
   const questionInput=useRef<HTMLTextAreaElement>(null);
+  const onboarding=useRef<HTMLDialogElement>(null);
+  const [lesson,setLesson]=useState<string[]>();
+  const openOnboarding=()=>onboarding.current?.showModal();
   const folderList=useRef<HTMLDetailsElement>(null);
   const editDialog=useRef<HTMLDialogElement>(null);
   const archiveDialog=useRef<HTMLDialogElement>(null);
@@ -177,17 +181,25 @@ export default function Preview(){
   },[draftKey,tab,thread?.turns.length,lastTurn?.reply]);
 
   useEffect(()=>{
-    const sync=()=>{if(location.hash.startsWith('#academy')){setTab('learning');setMobileOpen(false);}};
+    const sync=()=>{
+      const hash=location.hash;
+      if(hash==='#academy'){location.hash=academyHref('financial');return;}
+      if((hash==='#academy/coach'||hash.startsWith('#academy/coach/'))){location.hash=hash.replace('#academy/coach','#coach');return;}
+      if(hash==='#coach'||hash.startsWith('#coach/')){
+        setLesson(coachLesson(hash));setTab('chat');setMobileOpen(false);
+        if(hash!=='#coach')requestAnimationFrame(()=>questionInput.current?.focus({preventScroll:true}));
+      }else if(hash.startsWith('#academy/')){setLesson(undefined);setTab('learning');setMobileOpen(false);}
+    };
     sync();window.addEventListener('hashchange',sync);
     return ()=>window.removeEventListener('hashchange',sync);
   },[]);
 
-  function navigate(value:CoachTab,prepare?:()=>void,academyRoute=academyHref()){
+  function navigate(value:CoachTab,prepare?:()=>void,academyRoute=academyHref('financial')){
     if(value==='admin'||value==='hr'||value==='specialist')return;
     const leave=()=>{
       if(value==='learning')location.hash=academyRoute;
-      else if(location.hash.startsWith('#academy'))history.replaceState(history.state,'',location.pathname+location.search);
-      setCoachTarget(undefined);prepare?.();setTab(value);setMobileOpen(false);closeMenu();};
+      else if(location.hash.startsWith('#academy')||location.hash.startsWith('#coach'))history.replaceState(history.state,'',location.pathname+location.search);
+      setLesson(undefined);setCoachTarget(undefined);prepare?.();setTab(value);setMobileOpen(false);closeMenu();};
     if(tab==='assessment'&&value!=='assessment'&&assessmentExit.current)assessmentExit.current(leave);
     else leave();
   }
@@ -246,6 +258,16 @@ export default function Preview(){
     const owner=actor;
     const correlation={client_message_id:turn.id,idempotency_key:turn.id};
     try{
+      if(turn.tool){
+        const result=await requestCoachTurn({question:turn.question,idempotency_key:turn.id,tool:turn.tool,
+          lesson:turn.lesson,connected:turn.connected},'preview');
+        if(!result)throw new Error('Empty structured reply');
+        if(!controller.signal.aborted){
+          updateTurn(owner,id,turn.id,{reply:result.reply,widgets:result.widgets});
+          if(result.needs_snapshot)openOnboarding();
+        }
+        return;
+      }
       await api('messages','POST',{...correlation,question:turn.question,quick:turn.quick,history:turn.history,connected:turn.connected??true},
         controller.signal);
       const response=await api('message-requests/live-result?'+new URLSearchParams(correlation),
@@ -254,9 +276,12 @@ export default function Preview(){
       const card=Array.isArray(response.cards)?response.cards[0]:undefined;
       const kind=card?.kind;
       if(!controller.signal.aborted)updateTurn(owner,id,turn.id,{
-        reply:response.reply,cards:decodeChatUiCards(response.ui_cards),proposal:decodeProposal(card),
+        reply:response.reply,cards:decodeChatUiCards(response.ui_cards),widgets:decodeCoachReply(response)?.widgets,proposal:decodeProposal(card),
         destination:kind==='assessment_result'?'assessment':kind==='action_plan'?'actions':undefined,
       });
+      if(!controller.signal.aborted&&decodeCoachReply(response)?.widgets.some(widget=>widget.kind==='snapshot_delta'))
+        window.dispatchEvent(new Event('coach-context-updated'));
+      if(!controller.signal.aborted&&decodeCoachReply(response)?.needs_snapshot)openOnboarding();
     }catch(cause){
       updateTurn(owner,id,turn.id,{error:controller.signal.aborted?'ارسال متوقف شد.':failureLabel(cause)});
     }finally{
@@ -267,15 +292,15 @@ export default function Preview(){
 
   function submit(event:FormEvent,retry?:Turn){
     event.preventDefault();
-    sendQuestion(question,quickChoices.current[draftKey],retry);
+    sendQuestion(question,quickChoices.current[draftKey],retry,false,!retry&&lesson?'lesson':undefined);
   }
 
-  function sendQuestion(text:string,quick?:string,retry?:Turn,fresh=false){
+  function sendQuestion(text:string,quick?:string,retry?:Turn,fresh=false,tool?:CoachTool){
     if(!access||(!retry&&!text.trim()))return;
     const active=fresh?undefined:thread;
     const id=fresh?newId():active?.id??(freshThreadIds.current[actor]??=newId());
     if(pending.current.has(id))return;
-    const turn=retry??{id:newId(),question:text.trim(),cards:[],quick,connected,
+    const turn=retry??{id:newId(),question:text.trim(),cards:[],quick,connected,tool,lesson:tool==='lesson'?lesson:undefined,
       history:active?.turns.filter(item=>item.reply).slice(-10).map(item=>item.id)??[]};
     const controller=new AbortController();
     pending.current.set(id,controller);
@@ -286,9 +311,18 @@ export default function Preview(){
         [{id,turns:[turn]},...items]);
       setSelections(current=>({...current,[actor]:id}));
       if(fresh){setError('');navigate('chat');}
-      else setQuestion('');
+      else {setQuestion('');setLesson(undefined);}
     }
     void deliver(id,turn,controller);
+  }
+
+  function welcome(result:CoachReply){
+    const id=thread?.id??newId();
+    const turn:Turn={id:newId(),question:'',reply:result.reply,cards:[],widgets:result.widgets};
+    updateThreads(actor,items=>thread?items.map(item=>item.id===id?{...item,turns:[...item.turns,turn]}:item):
+      [{id,turns:[turn]},...items]);
+    setSelections(current=>({...current,[actor]:id}));
+    navigate('chat');
   }
 
   useLayoutEffect(()=>{
@@ -458,7 +492,7 @@ export default function Preview(){
       <header className="history-heading workspace-heading">
         <Button variant="outline" size="icon" className="history-mobile-toggle" aria-controls="preview-rail" aria-expanded={mobileOpen}
           aria-label="فهرست گفت‌وگوها و حساب کاربری" onClick={()=>setMobileOpen(value=>!value)}><Icon name={mobileOpen?'collapse':'menu'}/></Button>
-        <CoachContextStrip context={context} onNavigate={navigate}/>
+        <CoachContextStrip context={context} onNavigate={navigate} onOnboarding={access?openOnboarding:undefined}/>
       </header>
       {error&&<p className="history-feedback" role="alert">{error}{!access&&<button type="button"
         onClick={()=>{setError('');setAccessRetry(value=>value+1);}}>تلاش مجدد</button>}</p>}
@@ -467,14 +501,15 @@ export default function Preview(){
           <div ref={messagePane} className="history-message-pane" role="log" aria-label="پیام‌های گفت‌وگو"
             onScroll={event=>{scrolls.current[draftKey]=event.currentTarget.scrollTop;}}>
             <div className="history-messages">
-              {!thread?.turns.length&&<ChatWelcome context={connected?context:undefined} onPrompt={setQuestion}/>}
+              {!thread?.turns.length&&<ChatWelcome context={connected?context:undefined} onPrompt={setQuestion} onOnboarding={openOnboarding}/>}
               {thread?.turns.map(turn=><div className="message-set" key={turn.id}>
-                <div className="message-with-copy message-with-copy--user">
+                {turn.question&&<div className="message-with-copy message-with-copy--user">
                   <article className="history-user"><p dir="auto"><BidiText text={turn.question}/></p></article>
                   <CopyMessage text={turn.question}/>
-                </div>
+                </div>}
                 {turn.reply?<div className="message-with-copy message-with-copy--assistant">
                   <article className="history-answer"><p dir="auto"><BidiText text={turn.reply}/></p>
+                    <CoachWidgets widgets={turn.widgets??[]} onNavigate={navigate} csrf="preview"/>
                     <ChatUiCards cards={turn.cards} onNavigate={navigate} csrf="preview" onAdd={()=>setRevision(value=>value+1)}/>
                     {turn.proposal&&selected&&<ProfileProposal proposal={turn.proposal}
                       onDismiss={()=>{
@@ -495,6 +530,11 @@ export default function Preview(){
             </div>
           </div>
           <form className="history-compose" onSubmit={submit}>
+            <CoachQuickActions disabled={sending} onPick={(tool,title)=>{
+              if(tool==='record'){setQuestion('درآمدم شد ');questionInput.current?.focus();}
+              else sendQuestion(title,undefined,undefined,false,tool);
+            }}/>
+            {lesson&&<div className="composer-meta"><span className="coach-chip">زمینهٔ گفت‌وگو: درس یا دورهٔ انتخاب‌شده</span></div>}
             <div className="composer-meta"><label className="coach-chip profile-connection">
               <input type="checkbox" checked={connected} onChange={event=>setConnected(event.target.checked)}/>
               متصل به پروندهٔ مالی من
@@ -510,6 +550,7 @@ export default function Preview(){
           hasAssessment={context?.hasAssessment} target={coachTarget}
           onLessonLink={link=>navigate(link.section,()=>setCoachTarget(link.code))}/></div>}
       </section>}
+      {access&&<OnboardingWizard csrf="preview" auto={tab==='chat'&&context?.hasSnapshot===false} dialogRef={onboarding} onComplete={welcome}/>}
       <CoachNavigation mobile tabs={tabs} active={tab} onNavigate={navigate}/>
     </section>
   </main>;

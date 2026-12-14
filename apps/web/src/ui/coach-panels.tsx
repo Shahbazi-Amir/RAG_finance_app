@@ -18,16 +18,17 @@ import {Input} from '../components/ui/input';
 import {Progress} from '../components/ui/progress';
 import {Tabs,TabsContent,TabsList,TabsTrigger} from '../components/ui/tabs';
 import {Activity,ArrowDownLeft,ArrowUpRight,CalendarCheck,Check,ClipboardList,FileUp,HeartPulse,Layers,Plus,Sparkles,Target,Wallet} from 'lucide-react';
+import type {TaskUpdate} from './cleo';
 import {Icon,academyHref} from './shell-icons';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
 export {BidiText} from './answer-markdown';
 
 export const coachTabs={
-  chat:'چت',
+  chat:'مربی هوشمند',
   profile:'داشبورد مالی من',
   assessment:'آزمون‌ها و ارزیابی',
   actions:'برنامه اقدام و کاربرگ‌ها',
-  learning:'مربی هوشمند',
+  learning:'دوره‌های آموزشی',
   admin:'مدیریت و گزارش HR',
   hr:'گزارش سازمانی HR',
   specialist:'کارتابل متخصص',
@@ -52,7 +53,7 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
   if(mobile)return <nav className="mobile-nav" aria-label="ناوبری اصلی">
     {(['chat',...financialTabs] as const).map((tab,index)=><button type="button" key={tab}
       aria-current={active===tab?'page':undefined} onClick={()=>onNavigate(tab)}>
-      {['چت','داشبورد','آزمون','اقدام‌ها','مربی'][index]}
+      {['مربی','داشبورد','آزمون','اقدام‌ها','دوره‌ها'][index]}
     </button>)}
   </nav>;
   const railTabs=([...financialTabs,'specialist','admin','hr'] as const).filter(tab=>
@@ -91,7 +92,7 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
 
 type ContextTask=ActionTask&{created_at:string;completed_at:string|null};
 export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:number){
-  const [context,setContext]=useState<{identity:string;score?:number;tasks?:ContextTask[];hasAssessment?:boolean;priority:FinancialPriority;learning?:CourseProgress[]}>();
+  const [context,setContext]=useState<{identity:string;score?:number;tasks?:ContextTask[];hasSnapshot?:boolean;hasAssessment?:boolean;priority:FinancialPriority;learning?:CourseProgress[]}>();
   useEffect(()=>{
     if(!identity)return;
     const owner=identity;
@@ -111,16 +112,24 @@ export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:
       const financial=profile.status==='fulfilled'?profile.value:undefined;
       const packs=assessments.status==='fulfilled'?assessments.value.items.filter(isCatalogPack):[];
       const reserve=financialDetails.status==='fulfilled'?financialDetails.value.summary?.three_funds:undefined;
-      setContext({identity:owner,score:financial?.snapshot?.computed_metrics.score,
+      setContext({identity:owner,score:financial?.snapshot?.computed_metrics.score,hasSnapshot:financial?Boolean(financial.snapshot):undefined,
         priority:currentPriority(financial,reserve,packs),hasAssessment:packs.some(pack=>pack.latest_result),
         learning:learning.status==='fulfilled'?learning.value.courses:undefined,
         tasks:actions.status==='fulfilled'?actions.value.items:undefined});
     }
+    function updateTask(event:Event){
+      const update=(event as CustomEvent<TaskUpdate>).detail;
+      ++version;
+      setContext(current=>current?.identity===owner?{...current,tasks:current.tasks?.map(task=>
+        task.id===update.id?{...task,is_completed:update.is_completed,completed_at:update.completed_at}:task)}:current);
+    }
+    window.addEventListener('coach-task-changed',updateTask);
     void refresh();
     window.addEventListener('coach-context-updated',refresh);
     window.addEventListener('focus',refresh);
     return ()=>{
       controller.abort();
+      window.removeEventListener('coach-task-changed',updateTask);
       window.removeEventListener('coach-context-updated',refresh);
       window.removeEventListener('focus',refresh);
     };
@@ -128,8 +137,8 @@ export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:
   return identity&&context?.identity===identity?context:undefined;
 }
 
-export function CoachContextStrip({context,onNavigate}:{
-  context:ReturnType<typeof useCoachContext>;onNavigate:(tab:CoachTab)=>void;
+export function CoachContextStrip({context,onNavigate,onOnboarding}:{
+  context:ReturnType<typeof useCoachContext>;onNavigate:(tab:CoachTab)=>void;onOnboarding?:()=>void;
 }){
   const tasks=context?.tasks;
   const priority=context?.priority??firstPriority;
@@ -150,11 +159,14 @@ export function CoachContextStrip({context,onNavigate}:{
       <CalendarCheck className="text-blue-700" aria-hidden="true" strokeWidth={1.85}/>
       <span>اقدام‌های هفته · {completed?.toLocaleString('fa-IR')??'—'} از {weekly?.length.toLocaleString('fa-IR')??'—'}</span>
     </Button>
+    {onOnboarding&&<Button variant="outline" className={chip} onClick={onOnboarding}>
+      <Sparkles className="text-primary" aria-hidden="true"/> <span className="sr-only sm:not-sr-only">سنجش سریع ۹۰ثانیه‌ای</span>
+    </Button>}
   </div>;
 }
 
-export function ChatWelcome({context,onPrompt}:{
-  context:ReturnType<typeof useCoachContext>;onPrompt:(prompt:string,choice:string)=>void;
+export function ChatWelcome({context,onPrompt,onOnboarding}:{
+  context:ReturnType<typeof useCoachContext>;onPrompt:(prompt:string,choice:string)=>void;onOnboarding?:()=>void;
 }){
   const suggestions=[
     ['funds',context?.score!==undefined?'تحلیل سه صندوق من':'شروع مدل سه‌صندوقی',
@@ -166,7 +178,8 @@ export function ChatWelcome({context,onPrompt}:{
       context?.score!==undefined?[['health','سلامت مالی من','وضعیت سلامت مالی من را بررسی کن.']]:[]),
   ];
   return <section className="chat-welcome">
-    <h2>به دستیار هوشمند مالی خوش آمدید</h2>
+    <h2>به مربی هوشمند مالی خوش آمدید</h2>
+    {onOnboarding&&<Button variant="outline" onClick={onOnboarding}>سنجش سریع ۹۰ثانیه‌ای</Button>}
     <div className="coach-controls">{suggestions.map(([choice,label,prompt])=><button key={choice}
       type="button" className="coach-chip" onClick={()=>onPrompt(prompt,choice)}>{label}</button>)}</div>
   </section>;

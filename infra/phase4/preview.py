@@ -37,6 +37,7 @@ from src.phase4.assessments.context import load_chat_presentation
 from src.phase4.assessments.packs import published_packs
 from src.phase4.actions.service import list_actions
 from src.phase4.orchestrator.cards import memar_card, message_finances, project_ui_cards
+from src.phase4.orchestrator.cleo import coach_turn, EventConflict
 from src.phase4.orchestrator.router import Orchestrator, is_hypothetical
 from src.phase4.orchestrator.schemas import MEMAR_CARDS, OrchestratorDecision
 from src.phase4.profile.service import latest_snapshot, memar_summary, save_snapshot
@@ -402,6 +403,18 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
     _, (owner, existing, turns) = _transaction(request, raw, b"/v1/messages", prepare)
     if existing:
         return {"accepted": True}
+    if connected and not hypothetical and quick is None:
+        _, structured = _transaction(request, raw, b"/v1/messages", lambda ctx: coach_turn(
+            ctx["conn"], ctx["owner"], {"question": question, "idempotency_key": reference[1]}))
+        if structured is not None:
+            with _LOCK:
+                _REPLIES.setdefault((owner, *reference), ({
+                    "kind": "arvan_staging_live_result", "contract_version": "staging.arvan_live_result.v1",
+                    "state": "READY", "outcome": "CONVERSATIONAL", "claims": [], **structured,
+                }, {"question": question[:500], "answer": structured["reply"][:500], "connected": True}))
+                if len(_REPLIES) > 80:
+                    _REPLIES.popitem(last=False)
+            return {"accepted": True}
     model, transport = _preview_model()
 
     def route_transport(payload, timeout):
@@ -542,6 +555,8 @@ async def chat(request: Request):
                 or quick is not None and (not isinstance(quick, str) or quick not in _QUICK_TOOLS)):
             raise ValueError()
         response = await run_in_threadpool(_preview_reply, request, raw, question.strip(), reference, history, quick, connected)
+    except EventConflict:
+        return private_json({"error": "EVENT_IDEMPOTENCY_CONFLICT"}, 409)
     except (ValueError, KeyError, TypeError, RecursionError):
         return private_json({"error": "INVALID_REQUEST"}, 422)
     except _errors as exc:

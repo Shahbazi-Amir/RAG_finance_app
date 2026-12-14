@@ -35,7 +35,8 @@ def save_snapshot(conn, owner, payload):
             owner_id, monthly_income_toman, monthly_expenses_toman,
             monthly_installments_toman, emergency_fund_toman, currency_input_unit,
             formula_version, computed_metrics
-        ) VALUES (%s, %s, %s, %s, %s, %s, %s, %s::jsonb)
+        ) SELECT %s, %s, %s, %s, %s, %s, %s, %s::jsonb
+        FROM (SELECT pg_advisory_xact_lock(hashtextextended(current_setting('app.owner_id', true),25))) AS snapshot_lock
         RETURNING {_SNAPSHOT_COLUMNS}""",
         (owner, *amounts, unit, metrics["formula_version"], json.dumps(metrics, ensure_ascii=False)),
     ).fetchone()

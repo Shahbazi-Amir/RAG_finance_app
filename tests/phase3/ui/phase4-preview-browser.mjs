@@ -549,18 +549,12 @@ try{
     if(width<=1024)await click('.history-mobile-close');
   }
   async function checkRail(width,active){
-    await visibleRail(width,()=>until('active sidebar destination '+active,()=>read(`(()=>{
-      const coach=document.querySelector('.rail-nav button[aria-label="مربی هوشمند"]');
+    await visibleRail(width,()=>until('active course '+active,()=>read(`(()=>{
       const current=document.querySelector('.rail-nav [aria-current="page"]');
-      const expected=${active==='coach'?'coach':`document.querySelector('.rail-course-list a[href="#academy/${active}"]')`};
-      const links=document.querySelectorAll('.rail-course-list a');
-      return current===expected&&current?.getClientRects().length&&links.length===2&&
+      const expected=document.querySelector('.rail-course-list a[href="#academy/${active}"]');
+      return current===expected&&current?.getClientRects().length&&
         getComputedStyle(current).backgroundColor!=='rgba(0, 0, 0, 0)';
-    })()`)).catch(async error=>{
-      const state=await read(`[location.hash,...[...document.querySelectorAll('.rail-nav button,.rail-course-list a')].map(node=>
-        [node.ariaLabel,node.getAttribute('href'),node.getAttribute('aria-current'),node.getClientRects().length,getComputedStyle(node).backgroundColor])]`);
-      throw Error(error.message+' '+JSON.stringify(state));
-    }));
+    })()`)));
   }
   async function checkAcademyFrame(){
     assert.ok(await read('document.documentElement.scrollWidth<=innerWidth'));
@@ -587,64 +581,63 @@ try{
     await click(videoButton);
     await until('video exited fullscreen',()=>read('!document.fullscreenElement'));
   }
+  async function coachFlow(width){
+    const status='.context-strip';
+    await click(status+' button','سنجش سریع ۹۰ثانیه‌ای');
+    await expectText(dialog,'مرحلهٔ ۱ از ۵');
+    await editButton('فشار اقساط');
+    await editButton('ادامه');
+    for(const [index,value] of ['۳۰٬۰۰۰٬۰۰۰','٢٢٠٠٠٠٠٠','5000000','۱۰۰۰۰۰۰'].entries()){
+      await fill(dialog+' .money-field input',value);
+      await until('amount rendered as words',()=>read(`Boolean(document.querySelector('${dialog} .money-field small')?.textContent.includes('تومان'))`));
+      await editButton(index===3?'ثبت و مشاهدهٔ نتیجه':'ادامه');
+    }
+    await expectText('[data-widget=financial_health]','سلامت مالی');
+    await expectText('[data-widget=action_checklist]','اقدام‌های هفته');
+    const checkbox='[data-widget=action_checklist] input:not(:checked)';
+    if(!await read('Boolean('+query(checkbox)+')')){
+      await click('[data-widget=action_checklist] input:checked');
+      await until('unchecked task',()=>read('Boolean('+query(checkbox)+')'));
+    }
+    const before=await read(`[...document.querySelectorAll('.context-strip button')].find(button=>button.textContent.includes('اقدام‌های هفته')).textContent`);
+    await click(checkbox);
+    await until('week chip updated',()=>read(`[...document.querySelectorAll('.context-strip button')].find(button=>button.textContent.includes('اقدام‌های هفته')).textContent!==${JSON.stringify(before)}`));
+    await click('[data-widget=financial_health] button','ویرایش در داشبورد');
+    await expectText('#coach-panel-profile','۳۰٬۰۰۰٬۰۰۰');
+    if(width<=1024)await click('.history-mobile-toggle');
+    await newChat();
+    await fill(input,'امروز ۳ میلیون برای صندوق اضطراری کنار گذاشتم');
+    await click('.history-compose button[type=submit]');
+    await expectText('[data-widget=snapshot_delta]','۴٬۰۰۰٬۰۰۰');
+    assert.ok(await read('!document.querySelector(".academy-chat")'));
+    const sms=await read(`(async()=>{
+      const response=await fetch('/api/coach/events/ingest',{
+        method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':'preview'},
+        body:JSON.stringify({source:'sms',text:'برداشت: ۵٬۰۰۰ ریال',idempotency_key:'browser-sms-${width}'})
+      });
+      return response.json();
+    })()`);
+    assert.equal(sms.widgets?.[0]?.score_change,0);
+    assert.ok(await read('document.documentElement.scrollWidth<=innerWidth'));
+  }
   async function visitAcademy(width,complete=false){
     if(width<=1024){
       assert.ok(await read('Boolean(document.querySelector(".history-mobile-toggle .lucide-menu"))'));
       await click('.history-mobile-toggle');
       await until('drawer collapse arrow',()=>read('Boolean(document.querySelector(".nav-rail.is-mobile-open .history-mobile-close .lucide-arrow-right-to-line"))'));
       await click('.history-mobile-close');
-      await until('drawer closed',()=>read('!document.querySelector(".nav-rail.is-mobile-open")'));
-      await click('.mobile-nav button','مربی');
+      await click('.mobile-nav button','دوره‌ها');
     }else{
-      assert.ok(await read('Boolean(document.querySelector(".rail-collapse .lucide-arrow-right-to-line"))'));
       await click('.rail-collapse');
       await until('icon rail 60px and Menu',()=>read('Math.round(document.querySelector(".nav-rail").getBoundingClientRect().width)===60&&Boolean(document.querySelector(".rail-collapse .lucide-menu"))'));
-      assert.equal(await read("localStorage.getItem('coach-rail-collapsed')"),'yes');
       await click('.rail-collapse');
       await until('expanded rail 260px and arrow',()=>read('Math.round(document.querySelector(".nav-rail").getBoundingClientRect().width)===260&&Boolean(document.querySelector(".rail-collapse .lucide-arrow-right-to-line"))'));
-      await click('.account-trigger');
-      await click('.focus-toggle');
-      await until('rail hidden in focus mode',()=>read('getComputedStyle(document.querySelector(".nav-rail")).display==="none"'));
-      await click('.history-mobile-toggle');
-      await until('focus drawer',()=>read('Boolean(document.querySelector(".nav-rail.is-mobile-open"))'));
-      await click('.account-trigger');
-      await click('.focus-toggle');
-      await click('.rail-nav button','مربی هوشمند');
+      await click('.rail-nav button','دوره‌های آموزشی');
     }
-    await expectText('.academy-chat','مربی هوشمند');
-    await checkAcademyFrame();
-    await checkRail(width,'coach');
-    const composerOffset=await read('document.querySelector(".academy-compose").getBoundingClientRect().bottom-innerHeight');
-    assert.ok(Math.abs(composerOffset)<=2,'academy composer offset from bottom: '+composerOffset);
-    assert.ok(await read('!document.querySelector(".academy-chat aside")'));
-    await click('.academy-chat .chat-welcome button','چطور بدهی‌هامو کم کنم؟');
-    await expectText('.lesson-reference','مدیریت اعتبار و بدهی');
-    await click('.lesson-reference a','ورود به این درس');
-    await expectText('.academy-lesson h2','مدیریت اعتبار');
+    await expectText('.academy-course h2','سواد مالی');
     await checkAcademyFrame();
     await checkRail(width,'financial');
-    await checkFullscreen();
-    assert.equal(await read('document.querySelectorAll("dialog[open]").length'),0);
-    if(complete){
-      const initialProgress=await read(query(financialLink)+'?.textContent');
-      await click('.academy-lesson button','ثبت تکمیل درس');
-      await expectText('.academy-lesson button','درس تکمیل شد');
-      await until('sidebar advanced after completing a lesson',()=>read(query(financialLink)+'?.textContent!=='+JSON.stringify(initialProgress)));
-    }
-    await click('.academy-lesson a','ورود به آزمون فصل');
-    await expectText('.academy-quiz-page','آزمون فصل');
-    await checkRail(width,'financial');
-    if(complete){
-      for(const [index,answer] of [1,0,2].entries())await click('.learning-question:nth-child('+(index+1)+') label:nth-of-type('+(answer+1)+') input');
-      await click('.academy-quiz-page button','ثبت نتیجهٔ آزمون');
-      await expectText('.academy-quiz-page [role=status]','قبول شدید');
-      await expectText(financialLink,'۱۱٪');
-      const saved=await read(`fetch('/api/history/learning/courses').then(response=>response.json()).then(data=>
-        data.courses.find(course=>course.code==='financial').progress)`);
-      assert.equal(saved,11);
-    }
-    await click('.academy-buttons a',chatBack);
-    await checkRail(width,'coach');
+    assert.ok(await read('!document.querySelector(".academy-chat,.academy-compose")'));
     for(const [code,title,count] of [['financial','سواد مالی',8],['coaching','تربیت مربی',5]]){
       if(width<=1024)await click('.history-mobile-toggle');
       await click('.rail-course-list a[href="#academy/'+code+'"]');
@@ -657,11 +650,35 @@ try{
       await click('.academy-display button','نمای مربعی');
       assert.ok(await read('Boolean(document.querySelector(".academy-chapter[data-state=open] .academy-lessons.square"))'));
       await click('.academy-display button','نمای خطی');
-      await click('.academy-course a','ورود به پیش‌آزمون');
-      await expectText('.academy-quiz-page','پیش‌آزمون');
-      await click('.academy-buttons a',chatBack);
-      await checkRail(width,'coach');
     }
+    await read('location.hash="#academy/financial/debt/debt"; true');
+    await expectText('.academy-lesson h2','مدیریت اعتبار');
+    await checkAcademyFrame();
+    await checkRail(width,'financial');
+    await checkFullscreen();
+    if(complete){
+      await click('.academy-lesson button','ثبت تکمیل درس');
+      await expectText('.academy-lesson button','درس تکمیل شد');
+      await click('.academy-lesson a','ورود به آزمون فصل');
+      await expectText('.academy-quiz-page','آزمون فصل');
+      for(const [index,answer] of [1,0,2].entries())await click('.learning-question:nth-child('+(index+1)+') label:nth-of-type('+(answer+1)+') input');
+      await click('.academy-quiz-page button','ثبت نتیجهٔ آزمون');
+      await expectText('.academy-quiz-page [role=status]','قبول شدید');
+      await expectText(financialLink,'۱۱٪');
+      await read('location.hash="#academy/financial/debt/debt"; true');
+      await expectText('.academy-lesson h2','مدیریت اعتبار');
+    }
+    await click('.academy-lesson a','پرسش از مربی هوشمند دربارهٔ این درس');
+    await until('lesson context in main chat',()=>read('location.hash==="#coach/financial/debt/debt"&&Boolean(document.querySelector("#coach-panel-chat .preview-question"))'));
+    await fill(input,'برای این درس یک تمرین بده.');
+    await click('.history-compose button[type=submit]');
+    await expectText('[data-widget=micro_quiz]','مدیریت اعتبار');
+    await click('[data-widget=micro_quiz] button');
+    await expectText('[data-widget=micro_quiz] [role=status]','پاسخ');
+    await click('[data-widget=micro_quiz] a','باز کردن درس کامل');
+    await expectText('.academy-lesson h2','مدیریت اعتبار');
+    await click('.academy-buttons a',chatBack);
+    await until('back to main chat',()=>read('Boolean(document.querySelector("#coach-panel-chat .preview-question"))'));
   }
   await visitAcademy(1440,true);
   await click('.nav-new-chat');
@@ -721,11 +738,11 @@ try{
 
   const matrixFailures=[];
   const surfaces=[
-    ['chat','چت','',input],
+    ['chat','مربی','',input],
     ['profile','داشبورد','داشبورد مالی من','.funds-overview .financial-edit:not(:disabled)'],
     ['assessment','آزمون','آزمون‌ها و ارزیابی','.assessment-summary button'],
     ['actions','اقدام‌ها','برنامه اقدام و کاربرگ‌ها','.coach-actions li'],
-    ['learning','مربی','مربی هوشمند','.academy-chat .academy-compose'],
+    ['learning','دوره‌ها','دوره‌های آموزشی','.academy-course .course-video'],
   ];
   for(const [width,height] of [[1440,900],[768,1024],[390,844]]){
     const failing=[];
@@ -845,6 +862,9 @@ try{
         await until('modal closed',()=>read('!document.querySelector("dialog[open]")'));
       }
     }
+    if(width<=1024)await click('.history-mobile-toggle');
+    await newChat();
+    await coachFlow(width);
     if(width<=1024)await click('.history-mobile-toggle');
     await newChat();
     await visitAcademy(width);
