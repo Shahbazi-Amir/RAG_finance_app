@@ -1,5 +1,7 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
+import {Button} from '../components/ui/button';
+import {Icon,ShellProgress,academyHref,useShellRail} from './shell-icons';
 import Link from 'next/link';
 import {api,decodeCoachCards,conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
   failureLabel,historyErrorCode,type ChatErrorCode,mergeUnique,folders,updateFolder,type Folder,type ConversationSidebar,type ConversationView,type SidebarMutation,type MessageView,
@@ -198,6 +200,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
 }){
   const [actionsRevision,setActionsRevision]=useState(0);
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
+  const [coachTarget,setCoachTarget]=useState<string>();
   const [coachTab,setCoachTab]=useState<CoachTab>('chat');
   const [coachAccess,setCoachAccess]=useState<{session:string;access:CoachAccess}|null>(null);
   const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
@@ -218,7 +221,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const restoreComposer=useRef(false);
   const [quota,setQuota]=useState<DailyQuota|null>(null);
   const [mobileOpen,setMobileOpen]=useState(false);
-  const [sidebarCollapsed,setSidebarCollapsed]=useState(false);
+  const {sidebarCollapsed,toggleRail,focus,setFocus}=useShellRail();
   const [conversationListOpen,setConversationListOpen]=useState(true);
   const [conversationMenu,setConversationMenu]=useState<{
     conversation:ConversationView;trigger:HTMLButtonElement;x:number;y:number;
@@ -1189,8 +1192,21 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     onAdd:()=>setActionsRevision(value=>value+1),
     onNavigate:openCoachTab,
   };
-  function openCoachTab(tab:CoachTab,prepare?:()=>void){
-    const leave=()=>{prepare?.();switchCoachTab(tab);};
+  useEffect(()=>{
+    const sync=()=>{
+      if(!location.hash.startsWith('#academy'))return;
+      setVisitedTabs(previous=>previous.has('learning')?previous:new Set([...previous,'learning']));
+      setCoachTab('learning');setMobileOpen(false);
+    };
+    sync();window.addEventListener('hashchange',sync);
+    return ()=>window.removeEventListener('hashchange',sync);
+  },[]);
+
+  function openCoachTab(tab:CoachTab,prepare?:()=>void,academyRoute=academyHref()){
+    const leave=()=>{
+      if(tab==='learning')location.hash=academyRoute;
+      else if(location.hash.startsWith('#academy'))history.replaceState(history.state,'',location.pathname+location.search);
+      setCoachTarget(undefined);prepare?.();switchCoachTab(tab);};
     if(currentCoachTab==='assessment'&&tab!=='assessment'&&assessmentExit.current)assessmentExit.current(leave);
     else leave();
   }
@@ -1301,21 +1317,24 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   }
 
   return <main className={'history-shell product-shell'+(sidebarCollapsed?' sidebar-collapsed':'')+
-    (largerText?' product-large-text':'')} dir="rtl">
+    (largerText?' product-large-text':'')+(focus?' focus-mode':'')} dir="rtl">
     <a href="#product-main" className="history-skip">
       رفتن به محتوای اصلی گفت‌وگو
     </a>
     <aside id="product-chat-sidebar" className={'history-sidebar nav-rail'+(mobileOpen?' is-mobile-open':'')}
       aria-label="فهرست گفتگوها">
       <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
-        onClick={()=>setMobileOpen(false)}>→</button>
+        onClick={()=>setMobileOpen(false)}><Icon name="collapse"/></button>
       <div className="rail-content">
         <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
-          <strong>دستیار هوشمند مالی</strong></div>
+          <strong className="rail-label">دستیار هوشمند مالی</strong>
+          <Button variant="outline" size="icon" className="rail-collapse" aria-label={sidebarCollapsed?'باز کردن سایدبار':'جمع کردن سایدبار'}
+            title={sidebarCollapsed?'باز کردن سایدبار':'جمع کردن سایدبار'} aria-expanded={!sidebarCollapsed} onClick={toggleRail}>
+            <Icon name={sidebarCollapsed?'menu':'collapse'}/></Button></div>
         <div className="history-actions">
           <button type="button" className="nav-new-chat" onClick={newConversation}
-            data-testid="create-conversation" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
-            + گفت‌وگوی تازه
+            data-testid="create-conversation" aria-label="گفت‌وگوی تازه" title="گفت‌وگوی تازه" aria-describedby="product-runtime-capability" disabled={!verifiedPage||!canSend}>
+            <Icon name="plus"/><span className="rail-label">گفت‌وگوی تازه</span>
           </button>
         </div>
         <div className="history-sidebar-scroll">
@@ -1372,20 +1391,20 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </nav>
         </div>
         </div>
-        <CoachNavigation tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab} score={context?.score}/>
+        <CoachNavigation tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab} score={context?.score} learning={context?.learning} onCourseNavigate={href=>openCoachTab('learning',undefined,href)}/>
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf} ref={sessionsDialog}/>}
         {logoutCsrf&&!sessionInvalidated?<>
-          <button type="button" className="account-trigger" data-testid="sidebar-account" ref={accountTrigger}
+          <button type="button" className="account-trigger" data-testid="sidebar-account" aria-label="حساب کاربری" title="حساب کاربری" ref={accountTrigger}
             aria-haspopup="menu" aria-expanded={accountMenu!==null}
             onClick={event=>{
               const rect=event.currentTarget.getBoundingClientRect();
               setAccountMenu(current=>current?null:{
                 right:window.innerWidth-rect.right,bottom:window.innerHeight-rect.top+6,
               });
-            }}><span className="account-avatar" aria-hidden="true">{avatar}</span>
-            <span className="account-identity">حساب کاربری</span></button>
+            }}><Icon name="account"/>
+            <span className="account-identity rail-label">حساب کاربری</span></button>
           <ModalShell ref={logoutDialog} aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post">
@@ -1421,6 +1440,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>personalDialog.current?.showModal())}>شخصی‌سازی</button>
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>profileDialog.current?.showModal())}>پروفایل</button>
       <button type="button" role="menuitem" onClick={()=>openSettings('archive')}>تنظیمات</button>
+      <Button variant="ghost" className="focus-toggle" role="menuitemcheckbox" aria-checked={focus}
+        onClick={()=>{setAccountMenu(null);setFocus(!focus);setMobileOpen(false);}}><Icon name="focus"/> حالت تمرکز</Button>
       <hr/>
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>supportDialog.current?.showModal())}>پشتیبانی</button>
       <button type="button" role="menuitem" data-testid="sidebar-logout"
@@ -1460,7 +1481,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </section>}
       {settingsTab==='usage'&&<section><h3>مصرف روزانه</h3>
         {quota&&quota.limit!==null&&quota.remaining!==null?<div>
-          <label>پرسش‌های استفاده‌شده <progress value={quota.limit-quota.remaining} max={Math.max(1,quota.limit)}/></label>
+          <div>پرسش‌های استفاده‌شده <ShellProgress label="پرسش‌های استفاده‌شده" value={quota.limit-quota.remaining} max={Math.max(1,quota.limit)}/></div>
           <p><bdi>{quota.remaining.toLocaleString('fa-IR')}</bdi> از <bdi>{quota.limit.toLocaleString('fa-IR')}</bdi> پرسش باقی مانده است.</p>
         </div>:<p>{quota?'برای حساب شما سقف روزانه تعیین نشده است.':'سهمیهٔ روزانه در دسترس نیست.'}</p>}
       </section>}
@@ -1592,21 +1613,21 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     </ModalShell>
     <section className="history-main" aria-labelledby="product-main">
       <header className="history-heading workspace-heading">
-        <button className="history-mobile-toggle" type="button"
+        <Button variant="outline" size="icon" className="history-mobile-toggle"
           aria-label={mobileOpen?'بستن فهرست گفت‌وگوها':'بازکردن فهرست گفت‌وگوها'} aria-controls="product-chat-sidebar"
-          aria-expanded={mobileOpen} onClick={()=>setMobileOpen(value=>!value)}>{mobileOpen?'→':'←'}</button>
-        <button className="history-desktop-toggle" type="button" aria-controls="product-chat-sidebar"
-          aria-expanded={!sidebarCollapsed} aria-label={sidebarCollapsed?'بازکردن فهرست گفت‌وگوها':'بستن فهرست گفت‌وگوها'}
-          onClick={()=>setSidebarCollapsed(value=>!value)}>{sidebarCollapsed?'←':'→'}</button>
+          aria-expanded={mobileOpen} onClick={()=>setMobileOpen(value=>!value)}><Icon name={mobileOpen?'collapse':'menu'}/></Button>
         <h1 id="product-main" tabIndex={-1} className="workspace-title-hidden">
           {currentCoachTab==='chat'?title:coachTabs[currentCoachTab]}
         </h1>
         <CoachContextStrip context={context} onNavigate={openCoachTab}/>
       </header>
-      {(['profile','assessment','actions'] as const).map(section=>
-        visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-panel"
+      {(['profile','assessment','actions','learning'] as const).map(section=>
+        visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
-          <CoachPanel key={section==='actions'?actionsRevision:section} section={section} exitGuard={assessmentExit} hasAssessment={context?.hasAssessment} csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/>
+          <div className="coach-panel"><CoachPanel key={section+':'+(section===currentCoachTab?coachTarget??'':'')+':'+(section==='actions'?actionsRevision:'')}
+            section={section} exitGuard={assessmentExit} hasAssessment={context?.hasAssessment} accountName={accountName}
+            target={section===currentCoachTab?coachTarget:undefined} onLessonLink={link=>openCoachTab(link.section,()=>setCoachTarget(link.code))}
+            csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/></div>
         </section>)}
       <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>
       <div className="history-feedback">

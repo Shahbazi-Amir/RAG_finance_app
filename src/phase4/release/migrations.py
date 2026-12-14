@@ -20,8 +20,14 @@ MIGRATIONS = (
     "024_phase4_specialist_review.sql",
     "025_phase4_memar_financial_engine.sql",
     "026_phase4_document_ingestion.sql",
+    "027_phase4_learning.sql",
+    "028_phase4_courses.sql",
 )
 _POLICIES = {
+    "course_progress": ("owner_only", "history_app", True),
+    "course_certificates": ("owner_only", "history_app", True),
+    "lesson_progress": ("owner_only", "history_app", True),
+    "learning_certificates": ("owner_only", "history_app", True),
     "financial_snapshots": ("owner_only", "history_app", True),
     "assessment_versions": ("visible_version", "history_app", False),
     "assessment_attempts": ("owner_only", "history_app", True),
@@ -126,7 +132,7 @@ def _verify(conn, assessment):
 
 
 def run_migrations(conn, directory=MIGRATION_DIR):
-    """Apply 018–026 exactly once per checksum, then verify within the same transaction."""
+    """Apply 018–028 exactly once per checksum, then verify within the same transaction."""
     patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
     _, _, assessment = load_configuration()
     applied, existing = [], []

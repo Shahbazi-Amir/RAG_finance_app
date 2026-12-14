@@ -12,6 +12,18 @@ import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
 function coachOperation(parts:string[],method:string):CoachOperation|undefined{
+  if(parts[0]==='learning'){
+    if(parts.length===1&&method==='GET')return 'learning-read';
+    if(parts.length===2&&parts[1]==='courses'&&method==='GET')return 'learning-courses';
+    if(parts.length===2&&method==='POST'){
+      if(parts[1]==='activity')return 'learning-activity';
+      if(parts[1]==='coach')return 'learning-coach';
+      if(parts[1]==='quiz')return 'learning-quiz';
+      if(parts[1]==='certificate')return 'learning-certificate';
+      if(parts[1]==='verify')return 'learning-verify';
+    }
+    return;
+  }
   if(parts[0]==='documents'){
     if(parts.length===1&&method==='GET')return 'document-list';
     if(parts.length===2&&parts[1]==='upload'&&method==='POST')return 'document-upload';

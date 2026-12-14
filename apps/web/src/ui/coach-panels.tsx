@@ -10,6 +10,15 @@ import {SectionGuideCard} from './section-guide-card';
 import {persianError as requestError} from './persian-errors';
 import {DocumentPanel} from './document-panel';
 import {EditSection,MemarChatCard,MemarProfile,WorksheetPanel} from './memar-panels';
+import {CourseAssessmentCatalog,LearningPanel,type LearningLink,type CourseProgress} from './learning-panel';
+import {Button} from '../components/ui/button';
+import {Badge} from '../components/ui/badge';
+import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
+import {Input} from '../components/ui/input';
+import {Progress} from '../components/ui/progress';
+import {Tabs,TabsContent,TabsList,TabsTrigger} from '../components/ui/tabs';
+import {Activity,ArrowDownLeft,ArrowUpRight,CalendarCheck,Check,ClipboardList,FileUp,HeartPulse,Layers,Plus,Sparkles,Target,Wallet} from 'lucide-react';
+import {Icon,academyHref} from './shell-icons';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
 export {BidiText} from './answer-markdown';
 
@@ -18,39 +27,71 @@ export const coachTabs={
   profile:'داشبورد مالی من',
   assessment:'آزمون‌ها و ارزیابی',
   actions:'برنامه اقدام و کاربرگ‌ها',
+  learning:'مربی هوشمند',
   admin:'مدیریت و گزارش HR',
   hr:'گزارش سازمانی HR',
   specialist:'کارتابل متخصص',
 } as const;
 export type CoachTab=keyof typeof coachTabs;
-const financialTabs=['profile','assessment','actions'] as const;
+const financialTabs=['profile','assessment','actions','learning'] as const;
 type NavigationProps={tabs:CoachTab[];active:CoachTab;onNavigate:(tab:CoachTab)=>void};
 
-export function CoachNavigation({tabs,active,onNavigate,score,mobile=false}:NavigationProps&{
-  score?:number;mobile?:boolean;
+export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate}:NavigationProps&{
+  score?:number;learning?:CourseProgress[];mobile?:boolean;onCourseNavigate?:(href:string)=>void;
 }){
+  const [courseCode,setCourseCode]=useState('');
+  useEffect(()=>{
+    if(active!=='learning'||mobile)return;
+    const sync=()=>setCourseCode(location.hash.split('/')[1]??'');
+    sync();
+    window.addEventListener('hashchange',sync);
+    return ()=>window.removeEventListener('hashchange',sync);
+  },[active,mobile]);
+  const activeCourse=learning?.find(course=>course.code===courseCode);
+  const activeStyle='border border-transparent text-start transition-none aria-[current=page]:border-blue-200/75 aria-[current=page]:bg-blue-50/90 aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
   if(mobile)return <nav className="mobile-nav" aria-label="ناوبری اصلی">
     {(['chat',...financialTabs] as const).map((tab,index)=><button type="button" key={tab}
       aria-current={active===tab?'page':undefined} onClick={()=>onNavigate(tab)}>
-      {['چت','داشبورد','آزمون','اقدام‌ها'][index]}
+      {['چت','داشبورد','آزمون','اقدام‌ها','مربی'][index]}
     </button>)}
   </nav>;
   const railTabs=([...financialTabs,'specialist','admin','hr'] as const).filter(tab=>
     tabs.includes(tab)&&(tab!=='hr'||!tabs.includes('admin')));
   return <nav className="rail-nav" aria-label="ناوبری مالی">
-    {railTabs.map(tab=><button type="button" key={tab} aria-current={active===tab?'page':undefined}
-      onClick={()=>onNavigate(tab)}>
-      {tab==='hr'?coachTabs.admin:coachTabs[tab]}
-      {tab==='profile'&&<span className="coach-chip" aria-label="امتیاز سلامت">
-        <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
-      </span>}
-    </button>)}
+    {railTabs.map(tab=><div key={tab} className="rail-destination">
+      <Button variant="ghost" className={'min-h-11 w-full justify-start gap-2 px-2.5 '+activeStyle}
+        aria-current={active===tab&&(tab!=='learning'||!activeCourse)?'page':undefined} aria-label={tab==='hr'?coachTabs.admin:coachTabs[tab]}
+        title={tab==='hr'?coachTabs.admin:coachTabs[tab]} onClick={()=>onNavigate(tab)}>
+        <span className="text-primary"><Icon name={tab==='specialist'||tab==='admin'||tab==='hr'?'account':tab}/></span>
+        <span className="rail-label min-w-0 flex-1 leading-snug">{tab==='hr'?coachTabs.admin:coachTabs[tab]}</span>
+        {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0" aria-label="امتیاز سلامت">
+          <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
+        </Badge>}
+        {tab==='learning'&&learning&&<Badge variant="outline" className="rail-label shrink-0" aria-label="تعداد دوره‌ها">{number.format(learning.length)}</Badge>}
+      </Button>
+      {tab==='learning'&&learning&&<div className="rail-course-list ms-4 grid gap-1 border-s border-border ps-2">
+        {learning.map(course=>{
+          const href=academyHref(course.code);
+          return <Button asChild key={course.code} variant="ghost" className={'w-full justify-between px-2 '+activeStyle}>
+            <a href={href} aria-current={active==='learning'&&activeCourse===course?'page':undefined}
+              onClick={event=>{
+                if(!onCourseNavigate||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+                event.preventDefault();
+                onCourseNavigate(href);
+              }}>
+              <span className="leading-snug">{course.title}</span>
+              <Badge variant="success" className="shrink-0 rounded-full bg-emerald-50 text-emerald-800"><bdi dir="ltr">{number.format(course.progress)}٪</bdi></Badge>
+            </a>
+          </Button>;
+        })}
+      </div>}
+    </div>)}
   </nav>;
 }
 
 type ContextTask=ActionTask&{created_at:string;completed_at:string|null};
 export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:number){
-  const [context,setContext]=useState<{identity:string;score?:number;tasks?:ContextTask[];hasAssessment?:boolean;priority:FinancialPriority}>();
+  const [context,setContext]=useState<{identity:string;score?:number;tasks?:ContextTask[];hasAssessment?:boolean;priority:FinancialPriority;learning?:CourseProgress[]}>();
   useEffect(()=>{
     if(!identity)return;
     const owner=identity;
@@ -58,12 +99,13 @@ export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:
     let version=0;
     async function refresh(){
       const request=++version;
-      const [profile,actions,assessments,financialDetails]=await Promise.allSettled([
+      const [profile,actions,assessments,financialDetails,learning]=await Promise.allSettled([
         coachApi<ProfileData>('profile','GET',undefined,undefined,controller.signal),
         coachApi<{items:ContextTask[]}>('actions','GET',undefined,undefined,controller.signal),
         coachApi<{items:PackCard[]}>('assessments/packs','GET',undefined,undefined,controller.signal),
         coachApi<{summary:{three_funds:{emergency_target:string;is_emergency_complete:boolean}}|null}>(
           'profile/memar-summary','GET',undefined,undefined,controller.signal),
+        coachApi<{courses:CourseProgress[]}>('learning/courses','GET',undefined,undefined,controller.signal),
       ]);
       if(controller.signal.aborted||request!==version)return;
       const financial=profile.status==='fulfilled'?profile.value:undefined;
@@ -71,6 +113,7 @@ export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:
       const reserve=financialDetails.status==='fulfilled'?financialDetails.value.summary?.three_funds:undefined;
       setContext({identity:owner,score:financial?.snapshot?.computed_metrics.score,
         priority:currentPriority(financial,reserve,packs),hasAssessment:packs.some(pack=>pack.latest_result),
+        learning:learning.status==='fulfilled'?learning.value.courses:undefined,
         tasks:actions.status==='fulfilled'?actions.value.items:undefined});
     }
     void refresh();
@@ -93,16 +136,20 @@ export function CoachContextStrip({context,onNavigate}:{
   const cutoff=Date.now()-7*24*60*60*1000;
   const weekly=tasks?.filter(task=>Date.parse(task.created_at)>=cutoff||Date.parse(task.completed_at??'')>=cutoff);
   const completed=weekly?.filter(task=>task.is_completed).length;
-  return <div className="context-strip" aria-label="خلاصهٔ وضعیت مالی">
-    <button className="coach-chip" type="button" onClick={()=>onNavigate('profile')}>
-      سلامت · {context?.score?.toLocaleString('fa-IR')??'—'}
-    </button>
-    <button className="coach-chip" type="button" onClick={()=>onNavigate(priority.tab)} title={priority.title}>
-      اولویت فعلی · <BidiText text={priority.title}/>
-    </button>
-    <button className="coach-chip" type="button" onClick={()=>onNavigate('actions')}>
-      اقدام‌های هفته · {completed?.toLocaleString('fa-IR')??'—'} از {weekly?.length.toLocaleString('fa-IR')??'—'}
-    </button>
+  const chip='min-h-9 min-w-0 max-w-full justify-start gap-2 rounded-full bg-surface px-2.5 py-1 text-start text-xs leading-snug text-foreground max-sm:min-h-11';
+  return <div className="context-strip ms-auto flex min-w-0 flex-1 flex-wrap items-center justify-end gap-1.5" aria-label="خلاصهٔ وضعیت مالی">
+    <Button variant="outline" className={chip} onClick={()=>onNavigate('profile')}>
+      <HeartPulse className="text-emerald-700" aria-hidden="true" strokeWidth={1.85}/>
+      <span>سلامت مالی · <bdi dir="ltr">{context?.score?.toLocaleString('fa-IR')??'—'}</bdi></span>
+    </Button>
+    <Button variant="outline" className={chip+' order-last sm:order-none'} onClick={()=>onNavigate(priority.tab)} title={priority.title}>
+      <Target className="text-amber-700" aria-hidden="true" strokeWidth={1.85}/>
+      <span className="min-w-0 wrap-anywhere">اولویت فعلی · <BidiText text={priority.title}/></span>
+    </Button>
+    <Button variant="outline" className={chip} onClick={()=>onNavigate('actions')}>
+      <CalendarCheck className="text-blue-700" aria-hidden="true" strokeWidth={1.85}/>
+      <span>اقدام‌های هفته · {completed?.toLocaleString('fa-IR')??'—'} از {weekly?.length.toLocaleString('fa-IR')??'—'}</span>
+    </Button>
   </div>;
 }
 
@@ -229,7 +276,17 @@ type ProfileData={snapshot:{computed_metrics:Metrics}|null;
   analytics?:{stages:{id:string;title:string}[];current_stage:string|null;monthly_surplus_toman:string|null}};
 
 function Status({status}:{status:string}){
-  return <span className="coach-status" data-status={status}>{status}</span>;
+  return <Badge variant="outline" className="rounded-full data-[status=سبز]:bg-emerald-50 data-[status=سبز]:text-emerald-800 data-[status=زرد]:bg-amber-50 data-[status=زرد]:text-amber-900 data-[status=قرمز]:bg-red-50 data-[status=قرمز]:text-red-800" data-status={status}>{status}</Badge>;
+}
+
+function CapabilityStages({analytics}:{analytics?:ProfileData['analytics']}){
+  if(!analytics?.stages.length)return <p className="m-0 mt-2 text-sm text-muted">پلهٔ محاسبه‌شده پس از تکمیل اطلاعات مالی نمایش داده می‌شود.</p>;
+  return <ol className="m-0 mt-2 grid list-none gap-1.5 p-0">
+    {analytics.stages.map((stage,index)=><li key={stage.id} className="flex items-center gap-2 rounded-lg border border-border bg-canvas/55 p-1.5 text-sm aria-[current=step]:border-blue-200 aria-[current=step]:bg-blue-50 aria-[current=step]:font-semibold aria-[current=step]:text-primary"
+      aria-current={stage.id===analytics.current_stage?'step':undefined}>
+      <Badge variant="outline" className="rounded-full tabular-nums"><bdi dir="ltr">{number.format(index+1)}</bdi></Badge>{stage.title}
+    </li>)}
+  </ol>;
 }
 
 function ProfilePanel({csrf,hasAssessment}:{csrf:string;hasAssessment?:boolean}){
@@ -266,28 +323,50 @@ function ProfilePanel({csrf,hasAssessment}:{csrf:string;hasAssessment?:boolean})
     setReviewRefresh(value=>value+1);
     void coachApi<ProfileData>('profile').then(show).catch(cause=>setError(requestError(cause)));
   }
-  const stages=profile?.analytics?.stages??[];
-  const cash=profile?.amounts&&profile.analytics?.monthly_surplus_toman!=null?[
-    ['درآمد',profile.amounts.monthly_income_toman],['هزینه',profile.amounts.monthly_expenses_toman],
-    ['اقساط',profile.amounts.monthly_installments_toman],['مازاد',profile.analytics.monthly_surplus_toman],
-  ]:[];
-  const scale=Math.max(1,...cash.map(([,value])=>Math.abs(Number(value))));
+  const cash=[
+    {label:'درآمد ماهانه',value:profile?.amounts?.monthly_income_toman,glyph:ArrowDownLeft,tone:'bg-emerald-50 text-emerald-700'},
+    {label:'هزینهٔ ماهانه',value:profile?.amounts?.monthly_expenses_toman,glyph:ArrowUpRight,tone:'bg-amber-50 text-amber-700'},
+    {label:'اقساط ماهانه',value:profile?.amounts?.monthly_installments_toman,glyph:ClipboardList,tone:'bg-violet-50 text-violet-700'},
+    {label:'تراز ماهانه',value:profile?.analytics?.monthly_surplus_toman,glyph:Wallet,tone:'bg-blue-50 text-blue-700'},
+  ];
+  const scale=Math.max(1,...cash.map(({value})=>Math.abs(Number(value??0))));
   const incomplete=!hasAssessment&&!hasAssets&&!Object.values(profile?.amounts??{}).some(value=>BigInt(value)!==0n);
   const displayMetrics=incomplete?null:metrics;
 
   return <>
-    <div className="coach-controls dashboard-heading">
-      <button type="button" className="secondary" onClick={()=>documents.current?.showModal()}>ورود از اکسل / سند</button>
-    </div>
+    <header className="mb-3 flex flex-wrap items-center justify-between gap-2">
+      <h2 className="m-0! font-bold">داشبورد مالی من</h2>
+      <Button variant="outline" onClick={()=>documents.current?.showModal()}><FileUp aria-hidden="true" strokeWidth={1.85}/> ورود از اکسل / سند</Button>
+    </header>
     <UnifiedModal ref={documents} title="ورود از اکسل / سند">
       <DocumentPanel csrf={csrf} onApplied={()=>{documents.current?.close();setToast('سند ثبت شد.');refresh();}}/>
     </UnifiedModal>
     {toast&&<p className="finance-toast" role="status">{toast}</p>}
     {loading&&<p role="status">در حال بارگیری وضعیت مالی…</p>}
     {error&&<p role="alert">{error}</p>}
-    <div className="dashboard-grid dashboard-overview">
-      <section className="dashboard-card">
-        <h3>امتیاز سلامت مالی</h3>
+    <Card className="mb-3 rounded-2xl">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2"><Wallet className="text-primary" size={19} aria-hidden="true" strokeWidth={1.85}/> جریان نقد ماهانه</CardTitle>
+        <span ref={setCashTarget}/>
+      </CardHeader>
+      <CardContent>
+        <dl className="m-0 grid gap-2.5 sm:grid-cols-2 xl:grid-cols-4">
+          {cash.map(({label,value,glyph:Glyph,tone})=><Card key={label} className="grid gap-2 bg-canvas/65 p-3 shadow-none">
+            <dt className="flex items-center gap-2 text-sm text-muted">
+              <span className={'grid size-8 shrink-0 place-items-center rounded-lg '+tone}><Glyph size={17} aria-hidden="true" strokeWidth={1.85}/></span>{label}
+            </dt>
+            <dd className="m-0 text-lg font-bold tabular-nums">
+              {value!=null?<><bdi dir="ltr">{number.format(BigInt(value))}</bdi> <span className="text-xs font-medium text-muted">تومان</span></>:'—'}
+            </dd>
+            {value!=null&&<Progress className={Number(value)<0?'h-1.5 bg-red-100 [&>div]:bg-red-600':'h-1.5'}
+              value={Math.abs(Number(value))} max={scale} aria-label={'اندازهٔ '+label+' نسبت به بزرگ‌ترین رقم ماهانه'}/>}
+          </Card>)}
+        </dl>
+      </CardContent>
+    </Card>
+    <div className="dashboard-overview mb-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
+      <Card className="rounded-2xl p-4">
+        <CardTitle className="flex items-center gap-2"><HeartPulse className="text-emerald-700" size={19} aria-hidden="true" strokeWidth={1.85}/> امتیاز سلامت مالی</CardTitle>
         <svg className="health-gauge" role="img" aria-label={displayMetrics?'امتیاز '+number.format(displayMetrics.score):'امتیاز ثبت نشده'}
           viewBox="0 0 120 120">
           <circle cx="60" cy="60" r="48" stroke="#e2e8f0" strokeWidth="9" fill="none"/>
@@ -295,22 +374,12 @@ function ProfilePanel({csrf,hasAssessment}:{csrf:string;hasAssessment?:boolean})
             strokeWidth="9" strokeLinecap="round" pathLength="100" strokeDasharray={displayMetrics.score+' 100'} transform="rotate(-90 60 60)"/>}
           <text x="60" y="60" dominantBaseline="middle" textAnchor="middle">{displayMetrics?number.format(displayMetrics.score):'—'}</text>
         </svg>
-        <div className="gauge-caption">از <bdi dir="ltr">۱۰۰</bdi><Status status={displayMetrics?.status??'تکمیل‌نشده'}/></div>
-      </section>
-      <section className="dashboard-card">
+        <div className="flex flex-wrap items-center justify-center gap-2 text-sm text-muted"><span>از <bdi dir="ltr">۱۰۰</bdi></span><Status status={displayMetrics?.status??'تکمیل‌نشده'}/></div>
+      </Card>
+      <Card className="rounded-2xl p-4">
         <LadderPreference csrf={csrf} enabled={loaded}/>
-        <ol className="capability-stages">{stages.map(stage=><li key={stage.id}
-          aria-current={stage.id===profile?.analytics?.current_stage?'step':undefined}>{stage.title}</li>)}</ol>
-      </section>
-      <section className="dashboard-card">
-        <div className="financial-card-heading"><h3>جریان نقد ماهانه</h3><span ref={setCashTarget}/></div>
-        {cash.length?<dl className="cash-flow">{cash.map(([label,value])=><div key={label}>
-          <dt>{label}</dt><dd><BidiText text={tomanLabel(BigInt(value))}/></dd>
-          <span className="cash-flow-track" aria-hidden="true"><span
-            data-negative={Number(value)<0} style={{width:100*Math.abs(Number(value))/scale+'%'}}/>
-          </span>
-        </div>)}</dl>:<p>با ثبت درآمد و هزینه، نمودار نمایش داده می‌شود.</p>}
-      </section>
+        <CapabilityStages analytics={profile?.analytics}/>
+      </Card>
     </div>
     {loaded&&<MemarProfile csrf={csrf} refresh={reviewRefresh} onSave={()=>{setToast('اعداد مالی ثبت شدند.');refresh();}} cashTarget={cashTarget} onBalanceData={setHasAssets}
       indicators={<>
@@ -319,9 +388,10 @@ function ProfilePanel({csrf,hasAssessment}:{csrf:string;hasAssessment?:boolean})
         <div><dt>پوشش صندوق اضطراری</dt><dd>{metrics?.emergency_coverage_months==null?'—':<><bdi dir="ltr">{number.format(metrics.emergency_coverage_months)}</bdi> ماه</>}</dd></div>
       </>}/>}
     {loaded&&<ProfileAnalysis csrf={csrf} profile={profile} metrics={displayMetrics}/>}
-    {loaded&&<details className="dashboard-card financial-details"><summary>پرونده‌های بررسی متخصص</summary>
+    {loaded&&<Card asChild className="rounded-2xl px-4 py-2"><details>
+      <summary className="min-h-11 cursor-pointer content-center font-semibold">پرونده‌های بررسی متخصص</summary>
       <MyReviews key={reviewRefresh} csrf={csrf} sourceType="profile_risk" canRequest={false}/>
-    </details>}
+    </details></Card>}
   </>;
 }
 
@@ -411,7 +481,7 @@ function LadderPreference({csrf,enabled}:{csrf:string;enabled:boolean}){
     finally{setBusy(false);}
   }
   return <>
-    <div className="financial-card-heading"><h3>پلکان توانمندی مالی</h3>
+    <div className="financial-card-heading"><CardTitle className="flex items-center gap-2"><Layers className="text-primary" size={19} aria-hidden="true" strokeWidth={1.85}/> پلکان توانمندی مالی</CardTitle>
       <EditSection label="پلکان توانمندی مالی" text="تنظیم پلهٔ من" disabled={!enabled}
         onClick={()=>{setSelected(saved);dialog.current?.showModal();}}/>
     </div>
@@ -432,9 +502,7 @@ function LadderPreference({csrf,enabled}:{csrf:string;enabled:boolean}){
 }
 
 function ScoreBar({value,max=100,label}:{value:number;max?:number;label:string}){
-  return <div className="score-bar" role="progressbar" aria-label={label} aria-valuenow={value} aria-valuemin={0} aria-valuemax={max}>
-    <span data-level={value/max<.6?'practice':'steady'} style={{width:100*value/max+'%'}}/>
-  </div>;
+  return <Progress value={value} max={max} aria-label={label} className={value/max<.6?'bg-amber-100 [&>div]:bg-amber-600':undefined}/>;
 }
 
 const domainAdvice:Record<string,{strength:string;practice:string}>={
@@ -522,7 +590,7 @@ function PackResult({score,title,compact=false,onReport,job=false,fullReport=fal
       <h4>{title}</h4>
       {summary}
       {weakestAxis(score)&&<p>اولویت بررسی · {weakestAxis(score)}</p>}
-      {onReport&&<button type="button" className="secondary" onClick={onReport}>مشاهدهٔ تحلیل کامل</button>}
+      {onReport&&<Button variant="outline" onClick={onReport}>مشاهدهٔ تحلیل کامل</Button>}
     </div>
   </>;
   const report=wheel??(fullReport?radar:null);
@@ -545,11 +613,11 @@ function ProfileAnalysis({csrf,profile,metrics}:{csrf:string;profile?:ProfileDat
     (flow<0n?'کسری ماهانه':'مازاد ماهانه')+' شما '+tomanLabel(flow<0n?-flow:flow)+' است.';
   const reserveLine=coverage==null?'پوشش صندوق با ثبت هزینه‌های ضروری و موجودی مشخص می‌شود.':
     'صندوق اضطراری معادل '+number.format(coverage)+' ماه از خروجی‌های شما را پوشش می‌دهد.';
-  return <section className="finance-analysis" aria-label="خلاصهٔ تحلیل وضعیت مالی">
-    <h3>خلاصهٔ تحلیل وضعیت مالی</h3>
+  return <Card className="finance-analysis my-3 rounded-2xl p-4" aria-label="خلاصهٔ تحلیل وضعیت مالی">
+    <CardTitle className="flex items-center gap-2"><Activity className="text-primary" size={19} aria-hidden="true" strokeWidth={1.85}/> خلاصهٔ تحلیل وضعیت مالی</CardTitle>
     <p><BidiText text={cashLine}/></p>
     <p><BidiText text={reserveLine}/></p>
-    <button type="button" className="secondary" onClick={()=>dialog.current?.showModal()}>مشاهدهٔ تحلیل کامل</button>
+    <Button variant="outline" onClick={()=>dialog.current?.showModal()}>مشاهدهٔ تحلیل کامل</Button>
     <UnifiedModal ref={dialog} title="تحلیل کامل وضعیت مالی">
       <div className="analysis-report">
         <h3>وضعیت فعلی</h3>
@@ -574,16 +642,17 @@ function ProfileAnalysis({csrf,profile,metrics}:{csrf:string;profile?:ProfileDat
         {metrics&&<MyReviews csrf={csrf} sourceType="profile_risk" requestLabel="ارسال گزارش برای مشاور" compact/>}
       </div>
     </UnifiedModal>
-  </section>;
+  </Card>;
 }
 
 export type AssessmentExitGuard={current:((leave:()=>void)=>void)|null};
 
-function AssessmentPanel({csrf,exitGuard}:{csrf:string;exitGuard?:AssessmentExitGuard}){
+function AssessmentPanel({csrf,exitGuard,initialPack}:{csrf:string;exitGuard?:AssessmentExitGuard;initialPack?:string}){
   const [packs,setPacks]=useState<PackCard[]>([]);
+  const [analytics,setAnalytics]=useState<ProfileData['analytics']>();
   const report=useRef<HTMLDialogElement>(null);
   const pageStart=useRef<HTMLElement|null>(null);
-  const [selection,setSelection]=useState('');
+  const [selection,setSelection]=useState(initialPack??'');
   const localGuard=useRef<AssessmentExitGuard['current']>(null);
   const guard=exitGuard??localGuard;
   const [error,setError]=useState('');
@@ -594,46 +663,76 @@ function AssessmentPanel({csrf,exitGuard}:{csrf:string;exitGuard?:AssessmentExit
       .then(({items})=>setPacks(items.filter(isCatalogPack)))
       .catch(error=>{if(!controller.signal.aborted)setError(requestError(error));})
       .finally(()=>{if(!controller.signal.aborted)setLoading(false);});
+    void coachApi<ProfileData>('profile','GET',undefined,undefined,controller.signal)
+      .then(profile=>{if(!controller.signal.aborted)setAnalytics(profile.analytics);})
+      .catch(()=>{/* Assessment packs remain available when profile data is unavailable. */});
     return ()=>controller.abort();
   },[]);
   const latest=submittedPack(packs);
   useLayoutEffect(()=>{
-    const panel=pageStart.current?.closest('.coach-panel');
+    const panel=pageStart.current?.closest('.coach-scroll');
     if(panel)panel.scrollTop=0;
   },[selection]);
   const selected=packs.find(pack=>pack.pack_code===selection);
   if(selected)return <section className="assessment-wizard" ref={pageStart}>
-    <button type="button" className="secondary" onClick={()=>{const leave=()=>setSelection('');if(guard.current)guard.current(leave);else leave();}}>بازگشت به آزمون‌ها</button>
+    <Button variant="outline" onClick={()=>{const leave=()=>setSelection('');if(guard.current)guard.current(leave);else leave();}}>بازگشت به آزمون‌ها</Button>
     <PackAttempt key={selection} csrf={csrf} pack={selection} exitGuard={guard} onLeave={()=>setSelection('')}
       onStatus={(status,score,submittedAt,version)=>setPacks(current=>current.map(item=>item.pack_code===selection?
         {...item,completion_status:status??(item.latest_result?'submitted':null),...(score&&submittedAt?{latest_result:score,latest_submitted_at:submittedAt,latest_version_code:version}:{})}:item))}/>
   </section>;
   return <>
     <span ref={pageStart} aria-hidden="true"/>
+    <h2 className="font-bold">آزمون‌ها و ارزیابی</h2>
     <SectionGuideCard section="assessment"/>
     {loading&&<p role="status">در حال بارگیری بسته‌ها…</p>}
     {error&&<p role="alert">{error}</p>}
-    {!loading&&<section className="assessment-overview" aria-label="آخرین ارزیابی">
+    {!loading&&<Card className="assessment-overview mb-3 flex flex-col gap-3 rounded-2xl p-4 sm:flex-row sm:items-center sm:gap-6" aria-label="آخرین ارزیابی">
       {latest?.latest_result?<PackResult compact score={latest.latest_result} title={packTitle(latest.pack_code,latest.title)}
         job={latest.pack_code===jobCode} onReport={()=>report.current?.showModal()}/>
-        :<div className="assessment-summary"><h3>آخرین ارزیابی</h3><p>هنوز ارزیابی ثبت نشده است.</p></div>}
-    </section>}
+        :<div className="assessment-summary">
+          <CardTitle className="flex items-center gap-2"><ClipboardList className="text-primary" size={19} aria-hidden="true" strokeWidth={1.85}/> آخرین ارزیابی</CardTitle>
+          <Badge variant="outline" className="mt-1 rounded-full">در انتظار</Badge>
+          <p>هنوز ارزیابی ثبت نشده است.</p>
+        </div>}
+    </Card>}
     {latest?.latest_result&&<UnifiedModal ref={report} title="تحلیل کامل آخرین ارزیابی">
       <PackResult score={latest.latest_result} title={packTitle(latest.pack_code,latest.title)}
         job={latest.pack_code===jobCode} fullReport/>
     </UnifiedModal>}
-    {!loading&&!error&&!packs.length&&<p>آزمون فعالی در دسترس نیست.</p>}
-    <div className="dashboard-grid assessment-catalog" aria-label="بسته‌های آزمون">
-      {packs.map(pack=><article className="dashboard-card" key={pack.pack_code}>
-        <h3>{packTitle(pack.pack_code,pack.title)}</h3>
-        <p>{financialDisplayLabel(pack.description)||'ارزیابی توانمندی و اولویت‌های مالی'}</p>
-        <p><bdi dir="ltr">{number.format(pack.question_count)}</bdi> سؤال · {pack.completion_status==='submitted'?'تکمیل شده':
-          pack.completion_status==='draft'?'در حال تکمیل':'شروع نشده'}</p>
-        <button type="button" className="secondary" onClick={()=>setSelection(pack.pack_code)}>
-          {pack.completion_status==='submitted'?'مشاهدهٔ نتیجه':pack.completion_status==='draft'?'ادامهٔ آزمون':'شروع آزمون'}
-        </button>
-      </article>)}
-    </div>
+    <Card className="mb-3 rounded-2xl p-4">
+      <CardTitle className="flex items-center gap-2"><Layers size={19} aria-hidden="true" strokeWidth={1.85} className="text-primary"/> پلکان توانمندی مالی</CardTitle>
+      <CapabilityStages analytics={analytics}/>
+    </Card>
+    <Tabs defaultValue="financial">
+      <TabsList aria-label="نوع آزمون" className="mb-1 border border-border bg-surface">
+        <TabsTrigger className="border-0 bg-transparent" value="financial">ارزیابی‌های مالی</TabsTrigger>
+        <TabsTrigger className="border-0 bg-transparent" value="courses">آزمون‌های دوره‌ها</TabsTrigger>
+      </TabsList>
+      <TabsContent value="financial">
+        {!loading&&!error&&!packs.length&&<p>آزمون فعالی در دسترس نیست.</p>}
+        <div className="assessment-catalog grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="بسته‌های آزمون">
+          {packs.map(pack=><Card asChild className="flex flex-col gap-3 rounded-2xl p-4" key={pack.pack_code}>
+            <article>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="grid size-9 place-items-center rounded-xl bg-blue-50 text-primary"><ClipboardList size={18} aria-hidden="true" strokeWidth={1.85}/></span>
+                <Badge variant={pack.completion_status==='submitted'?'success':'outline'} className="rounded-full">
+                  {pack.completion_status==='submitted'?'تکمیل‌شده':pack.completion_status==='draft'?'در حال تکمیل':'شروع نشده'}
+                </Badge>
+              </div>
+              <div className="grid flex-1 gap-1">
+                <CardTitle>{packTitle(pack.pack_code,pack.title)}</CardTitle>
+                <p className="m-0 text-sm text-muted">{financialDisplayLabel(pack.description)||'ارزیابی توانمندی و اولویت‌های مالی'}</p>
+                <span className="text-xs text-muted"><bdi dir="ltr">{number.format(pack.question_count)}</bdi> سؤال</span>
+              </div>
+              <Button variant="outline" onClick={()=>setSelection(pack.pack_code)}>
+                {pack.completion_status==='submitted'?'مشاهدهٔ نتیجه':pack.completion_status==='draft'?'ادامهٔ آزمون':'شروع آزمون'}
+              </Button>
+            </article>
+          </Card>)}
+        </div>
+      </TabsContent>
+      <TabsContent value="courses"><CourseAssessmentCatalog/></TabsContent>
+    </Tabs>
   </>;
 }
 
@@ -667,10 +766,10 @@ function SatisfactionScore({value,disabled,onPick}:{value:string;disabled:boolea
           if(next!=='')onPick(String(Number(next)));
         }}/>
       <div className="quick-values" role="group" aria-label="انتخاب سریع امتیاز رضایت">
-        {[0,20,40,60,80,100].map(score=><button type="button" className="coach-chip" key={score}
+        {[0,20,40,60,80,100].map(score=><Button className="coach-chip" key={score}
           disabled={disabled} aria-pressed={value===String(score)} onClick={()=>{setEditing(false);onPick(String(score));}}>
           {number.format(score)}
-        </button>)}
+        </Button>)}
       </div>
     </div>
     <small>۰ یعنی کاملاً ناراضی و ۱۰۰ یعنی کاملاً راضی.</small>
@@ -795,7 +894,7 @@ function PackAttempt({csrf,pack,onStatus,exitGuard,onLeave}:{
     finally{setSubmitting(false);}
   }
   useLayoutEffect(()=>{
-    const panel=formElement.current?.closest('.coach-panel');
+    const panel=formElement.current?.closest('.coach-scroll');
     if(panel)panel.scrollTop=0;
   },[step]);
   const last=assessment?step===assessment.questions_json.length-1:false;
@@ -805,26 +904,26 @@ function PackAttempt({csrf,pack,onStatus,exitGuard,onLeave}:{
       <p>می‌توانید پاسخ‌های این نوبت را نگه دارید یا با پاسخ‌های قبلی ادامه دهید.</p>
       {error&&<p role="alert">{error}</p>}
       <ModalActions>
-        <button type="button" className="secondary" disabled={leaving} onClick={()=>exitDialog.current?.close()}>ادامهٔ آزمون</button>
-        <button type="button" className="primary" disabled={leaving} onClick={()=>void leave(true)}>ذخیره و خروج</button>
-        <button type="button" className="secondary" disabled={leaving} onClick={()=>void leave(false)}>خروج بدون ذخیره</button>
+        <Button variant="outline" disabled={leaving} onClick={()=>exitDialog.current?.close()}>ادامهٔ آزمون</Button>
+        <Button disabled={leaving} onClick={()=>void leave(true)}>ذخیره و خروج</Button>
+        <Button variant="outline" disabled={leaving} onClick={()=>void leave(false)}>خروج بدون ذخیره</Button>
       </ModalActions>
     </UnifiedModal>
     {loading&&<p role="status">در حال بارگیری آزمون…</p>}
     {error&&<p role="alert">{error}</p>}
-    {score?<section className="assessment-result">
+    {score?<Card className="assessment-result rounded-2xl p-4">
       <h3>نتیجهٔ ثبت‌شده</h3>
       <PackResult score={score} title={packTitle(pack,assessment?.title??'نتیجهٔ آزمون')} job={pack===jobCode}/>
-    </section>:assessment?<form ref={formElement} className="coach-form" onSubmit={submit}>
+    </Card>:assessment?<form ref={formElement} className="coach-form" onSubmit={submit}>
       <h3>{packTitle(pack,assessment.title)}</h3>
       <div className="wizard-progress">سؤال {number.format(step+1)} از {number.format(assessment.questions_json.length)}
         <ScoreBar value={answered} max={assessment.questions_json.length} label="پیشرفت پاسخ‌دهی"/>
       </div>
       {previous&&<details><summary>نتیجهٔ نسخهٔ پیشین</summary>
         <PackResult score={previous} title={packTitle(pack,assessment.title)}/></details>}
-      {assessment.questions_json.slice(step,step+1).map(question=><section className="wizard-question" key={question.id}
+      {assessment.questions_json.slice(step,step+1).map(question=><Card className="wizard-question grid gap-2 rounded-2xl p-4" key={question.id}
         role="group" aria-labelledby={'question-'+question.id}>
-        {question.group&&<span className="wizard-category">{financialDisplayLabel(question.group)}</span>}
+        {question.group&&<Badge className="justify-self-start">{financialDisplayLabel(question.group)}</Badge>}
         <h4 id={'question-'+question.id}><BidiText text={financialDisplayLabel(assessment.version_code==='memar_job_satisfaction_6-v1'?jobQuestions[question.id]??question.text:question.text)}/></h4>
         {assessment.renderer_type==='radar_6'&&<SatisfactionScore
           value={answers[question.id]??''} disabled={submitting} onPick={value=>saveAnswer(question.id,value)}/>}
@@ -832,19 +931,19 @@ function PackAttempt({csrf,pack,onStatus,exitGuard,onLeave}:{
           <input type="radio" name={question.id} value={id} disabled={submitting} checked={answers[question.id]===id}
             onChange={()=>saveAnswer(question.id,id)}/><BidiText text={label}/>
         </label>)}
-      </section>)}
+      </Card>)}
       {last&&assessment.renderer_type==='ladder_5'&&<label>یادداشت کوتاه
         <textarea maxLength={500} disabled={submitting} value={answers._note??''}
           onChange={event=>setAnswers(current=>({...current,_note:event.target.value}))}
           onBlur={event=>{if((latestAnswers.current._note??'')!==event.target.value)saveAnswer('_note',event.target.value);}}/>
       </label>}
       <div className="coach-form-footer">
-        <button type="button" className="secondary" disabled={step===0||submitting}
-          onClick={()=>{setError('');setStep(value=>value-1);}}>قبلی</button>
-        {last?<button type="submit" disabled={submitting}>{submitting?'در حال ثبت…':'ثبت نهایی آزمون'}</button>:
-          <button type="button" onClick={()=>{setError('');setStep(value=>value+1);}}>بعدی</button>}
-        {error&&!pending&&latestAnswers.current!==persisted.current&&<button type="button" className="secondary"
-          onClick={()=>persist(latestAnswers.current)}>تلاش دوباره برای ذخیره</button>}
+        <Button variant="outline" disabled={step===0||submitting}
+          onClick={()=>{setError('');setStep(value=>value-1);}}>قبلی</Button>
+        {last?<Button type="submit" disabled={submitting}>{submitting?'در حال ثبت…':'ثبت نهایی آزمون'}</Button>:
+          <Button onClick={()=>{setError('');setStep(value=>value+1);}}>بعدی</Button>}
+        {error&&!pending&&latestAnswers.current!==persisted.current&&<Button variant="outline"
+          onClick={()=>persist(latestAnswers.current)}>تلاش دوباره برای ذخیره</Button>}
       </div>
     </form>:!loading&&!error&&<p>آزمون فعالی در دسترس نیست.</p>}
   </>;
@@ -862,7 +961,7 @@ const actionEffects:Record<string,string>={
   planning:'با تعیین زمان و بررسی نتیجه، می‌توانید ببینید این کار چه تغییری در برنامهٔ مالی ایجاد کرده است.',
 };
 
-function ActionsPanel({csrf}:{csrf:string}){
+function ActionsPanel({csrf,initialWorksheet}:{csrf:string;initialWorksheet?:string}){
   const [tasks,setTasks]=useState<ActionTask[]>([]);
   const [loading,setLoading]=useState(true);
   const [busy,setBusy]=useState<string|null>(null);
@@ -901,35 +1000,44 @@ function ActionsPanel({csrf}:{csrf:string}){
   const completed=tasks.filter(task=>task.is_completed).length;
   const upcoming=tasks.find(task=>!task.is_completed);
   return <>
-    <section className="actions-card">
-      <div className="actions-heading">
-        <h3>اقدام‌ها</h3>
-        <button type="button" className="secondary" disabled={Boolean(busy)||loading} onClick={()=>void add(true)}>ساخت برنامهٔ پیشنهادی</button>
+    <Card className="actions-card mb-4 rounded-2xl p-4 sm:p-5">
+      <div className="actions-heading flex flex-wrap items-center justify-between gap-2">
+        <CardTitle className="flex items-center gap-2"><CalendarCheck className="text-primary" size={21} aria-hidden="true" strokeWidth={1.85}/> اقدام‌ها</CardTitle>
+        <Button className="rounded-xl" disabled={Boolean(busy)||loading} onClick={()=>void add(true)}>
+          <Sparkles aria-hidden="true" strokeWidth={1.85}/> ساخت برنامهٔ پیشنهادی
+        </Button>
       </div>
-      {!loading&&<div className="action-progress" aria-label="پیشرفت و اثر برنامه">
-        <p role="status"><strong>{number.format(completed)} از {number.format(tasks.length)} اقدام انجام شد</strong></p>
-        <ScoreBar value={completed} max={Math.max(1,tasks.length)} label="پیشرفت برنامهٔ اقدام"/>
-        <p>{upcoming?actionEffects[upcoming.category]??actionEffects.planning:
+      {!loading&&<div className="action-progress my-3 grid gap-2 rounded-xl border border-emerald-100 bg-emerald-50/65 p-3 text-sm" aria-label="پیشرفت و اثر برنامه">
+        <p className="m-0 flex items-center gap-2 font-semibold text-emerald-800" role="status">
+          <Check size={17} aria-hidden="true" strokeWidth={1.85}/> {number.format(completed)} از {number.format(tasks.length)} اقدام انجام شد
+        </p>
+        <Progress value={completed} max={Math.max(1,tasks.length)} aria-label="پیشرفت برنامهٔ اقدام"/>
+        <p className="m-0 text-muted">{upcoming?actionEffects[upcoming.category]??actionEffects.planning:
           completed?'همهٔ اقدام‌ها انجام شده‌اند. نتیجهٔ آن‌ها را در داشبورد و برنامهٔ هفته مرور کنید.':
           'یک اقدام اضافه کنید یا برنامهٔ پیشنهادی را بر اساس پرونده بسازید.'}</p>
       </div>}
       {error&&<p role="alert">{error}</p>}
-    <form className="coach-add-action" onSubmit={event=>{event.preventDefault();void add(false);}}>
-      <label>عنوان اقدام تازه<input value={title} onChange={event=>setTitle(event.target.value)} maxLength={160} required/></label>
-      <button type="submit" disabled={Boolean(busy)||loading||!title.trim()}>افزودن</button>
-    </form>
-    {loading?<p role="status">در حال بارگیری اقدام‌ها…</p>:tasks.length>0?<ul className="coach-actions">
-      {tasks.map(task=><li key={task.id} data-completed={task.is_completed}>
-        <label>
-          <input type="checkbox" checked={task.is_completed} disabled={Boolean(busy)} onChange={()=>void toggle(task)}/>
-          <span><BidiText text={task.title}/></span>
-          <small>{task.is_completed?'انجام شد':categories[task.category]+' · '+priorities[task.priority]}</small>
+      <form className="coach-add-action my-3 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2"
+        onSubmit={event=>{event.preventDefault();void add(false);}}>
+        <label className="grid gap-1 text-sm font-medium">عنوان اقدام تازه
+          <Input data-slot="input" value={title} onChange={event=>setTitle(event.target.value)} maxLength={160} required/>
         </label>
-        <p className="action-effect">{actionEffects[task.category]??actionEffects.planning}</p>
-      </li>)}
-    </ul>:!error&&<p>هنوز اقدامی ثبت نشده است.</p>}
-    </section>
-    <WorksheetPanel csrf={csrf} onActions={()=>{
+        <Button type="submit" variant="outline" disabled={Boolean(busy)||loading||!title.trim()}><Plus strokeWidth={1.85} aria-hidden="true"/> افزودن</Button>
+      </form>
+      {loading?<p role="status">در حال بارگیری اقدام‌ها…</p>:tasks.length>0?<ul className="coach-actions m-0 grid list-none gap-2 p-0">
+        {tasks.map(task=><Card asChild key={task.id} className="rounded-xl p-2.5 shadow-none data-[completed=true]:border-emerald-200 data-[completed=true]:bg-emerald-50/60">
+          <li data-completed={task.is_completed}>
+            <label className="flex min-h-11 cursor-pointer flex-wrap items-center gap-2">
+              <input type="checkbox" className="size-4 shrink-0 accent-primary" checked={task.is_completed} disabled={Boolean(busy)} onChange={()=>void toggle(task)}/>
+              <span><BidiText text={task.title}/></span>
+              <Badge variant={task.is_completed?'success':'outline'} className="ms-auto rounded-full">{task.is_completed?'انجام شد':categories[task.category]+' · '+priorities[task.priority]}</Badge>
+            </label>
+            <p className="action-effect m-0 ps-6 text-sm text-muted">{actionEffects[task.category]??actionEffects.planning}</p>
+          </li>
+        </Card>)}
+      </ul>:!error&&<p>هنوز اقدامی ثبت نشده است.</p>}
+    </Card>
+    <WorksheetPanel csrf={csrf} initialWorksheet={initialWorksheet} onActions={()=>{
       window.dispatchEvent(new Event('coach-context-updated'));
       void coachApi<{items:ActionTask[]}>('actions')
         .then(data=>setTasks(data.items)).catch(cause=>setError(requestError(cause)));
@@ -937,9 +1045,13 @@ function ActionsPanel({csrf}:{csrf:string}){
   </>;
 }
 
-export function CoachPanel({section,csrf,exitGuard,hasAssessment}:{section:CoachSection;csrf?:string;exitGuard?:AssessmentExitGuard;hasAssessment?:boolean}){
+export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountName,onLessonLink}:{
+  section:CoachSection;csrf?:string;exitGuard?:AssessmentExitGuard;hasAssessment?:boolean;target?:string;
+  accountName?:string;onLessonLink:(link:LearningLink)=>void;
+}){
   if(!csrf)return <p>برای استفاده از این بخش <a href="/login">وارد حساب شوید</a>.</p>;
   if(section==='profile')return <ProfilePanel csrf={csrf} hasAssessment={hasAssessment}/>;
-  if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard}/>;
-  return <ActionsPanel csrf={csrf}/>;
+  if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target}/>;
+  if(section==='learning')return <LearningPanel csrf={csrf} accountName={accountName} onLink={onLessonLink}/>;
+  return <ActionsPanel csrf={csrf} initialWorksheet={target}/>;
 }

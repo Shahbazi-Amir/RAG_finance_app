@@ -1,4 +1,7 @@
 import {BidiText} from './answer-markdown';
+import {Icon} from './shell-icons';
+import {Card} from '../components/ui/card';
+import {Button} from '../components/ui/button';
 
 const guides={
   assessment:['پاسخ‌هایتان را بر اساس رفتار معمول خود انتخاب کنید تا اولویت‌های یادگیری روشن شوند.','اگر هر ۳۰ روز مخارج را مرور می‌کنید، گزینه‌ای را انتخاب کنید که همین عادت را توصیف می‌کند.'],
@@ -23,11 +26,15 @@ export function SectionGuideCard({section,videoUrl}:{section:keyof typeof guides
       if(url.protocol==='https:'&&['aparat.com','www.aparat.com'].includes(url.hostname)&&!url.username&&!url.password)video=url;
     }
   }catch{/* No published video. */}
-  return <details className="section-guide">
-    <summary><span aria-hidden="true">ⓘ</span> راهنمای تکمیل این بخش</summary>
-    <p>{guides[section][0]}</p>
-    <p><strong>مثال</strong> · <BidiText text={guides[section][1]}/></p>
-    {video?<a className="section-guide-video" href={video.href} target="_blank" rel="noreferrer">تماشای راهنما در آپارات</a>:
-      <p className="section-guide-video">ویدیوی راهنمای این بخش به‌زودی بارگذاری می‌شود.</p>}
-  </details>;
+  return <Card asChild className="section-guide mb-3 rounded-xl border-blue-100 bg-blue-50/55 px-3 text-sm shadow-none">
+    <details>
+      <summary className="min-h-11 cursor-pointer content-center font-semibold text-primary"><Icon name="info"/> راهنمای تکمیل این بخش</summary>
+      <div className="grid gap-2 pb-3">
+        <p className="m-0">{guides[section][0]}</p>
+        <p className="m-0"><strong>مثال</strong> · <BidiText text={guides[section][1]}/></p>
+        {video?<Button asChild variant="outline" className="justify-self-start"><a className="section-guide-video" href={video.href} target="_blank" rel="noreferrer">تماشای راهنما در آپارات</a></Button>:
+          <p className="section-guide-video m-0 text-muted">ویدیوی راهنمای این بخش به‌زودی بارگذاری می‌شود.</p>}
+      </div>
+    </details>
+  </Card>;
 }

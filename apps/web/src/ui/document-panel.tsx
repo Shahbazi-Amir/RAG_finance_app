@@ -61,7 +61,7 @@ async function request<T>(csrf:string,path:string,method='GET',body?:unknown,sig
 }
 
 function RowEditor({group,rows,change}:{group:Group;rows:RecordRow[];change:(rows:RecordRow[])=>void}){
-  return <fieldset><legend>{nestedGroups[group]}</legend>
+  return <section className="coach-group"><h4 className="coach-group-title">{nestedGroups[group]}</h4>
     {rows.map((row,index)=><div className="coach-fields" key={index}>
       {Object.keys(newRow[group]).map(key=>{
         const value=String(row[key]??'');
@@ -79,7 +79,7 @@ function RowEditor({group,rows,change}:{group:Group;rows:RecordRow[];change:(row
       <button type="button" className="secondary" onClick={()=>change(rows.filter((_,i)=>i!==index))}>حذف ردیف</button>
     </div>)}
     <button type="button" className="secondary" disabled={rows.length>=50} onClick={()=>change([...rows,newRow[group]])}>افزودن ردیف</button>
-  </fieldset>;
+  </section>;
 }
 
 export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}){
@@ -216,8 +216,8 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
       <p>{methods[detail.document.extraction_method]} · {statuses[detail.draft.status]}</p>
       {detail.draft.warnings_json.length>0&&<ul>{detail.draft.warnings_json.map(text=><li key={text}>{text}</li>)}</ul>}
       <form className="coach-form" id={confirmId} onSubmit={event=>{event.preventDefault();if(!changed)void run(()=>finalize(true));}}>
-        <fieldset disabled={!editing||busy}>
-          <legend>مقادیر قابل ثبت</legend>
+        <section className="coach-group" inert={!editing||busy}>
+          <h4 className="coach-group-title">مقادیر قابل ثبت</h4>
           <label>هدف ثبت<select value={draftTarget} onChange={event=>setDraftTarget(event.target.value as Target)}>
             {Object.entries(targets).map(([key,label])=><option value={key} key={key}>{label}</option>)}
           </select></label>
@@ -288,7 +288,7 @@ export function DocumentPanel({csrf,onApplied}:{csrf:string;onApplied?:()=>void}
             <button type="submit" form={confirmId} disabled={busy||Boolean(changed)}>تأیید و ثبت نهایی</button>
             <button type="button" className="secondary" disabled={busy} onClick={()=>void run(()=>finalize(false))}>انصراف</button>
           </ModalActions>}
-        </fieldset>
+        </section>
       </form>
     </div>}
   </section>;

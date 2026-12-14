@@ -25,7 +25,7 @@ test('both shells place connected navigation inside the rail and use bottom navi
     assert.match(rail,/<div className="rail-content">/);
     assert.doesNotMatch(rail,/<hr\b/);
     assert.match(rail,/<summary className="nav-section-title">پوشه‌ها<\/summary>/);
-    assert.match(rail,/<strong>دستیار هوشمند مالی<\/strong>/);
+    assert.match(rail,/<strong className="rail-label">دستیار هوشمند مالی<\/strong>/);
     assert.match(rail,/گفت‌وگوی تازه/);
     assert.match(rail,/پوشهٔ جدید/);
     assert.match(source,/<CoachNavigation mobile/);
@@ -34,7 +34,7 @@ test('both shells place connected navigation inside the rail and use bottom navi
     assert.doesNotMatch(source,/className=.*coach-nav/);
   }
   const styles=web('app/history/history.css');
-  assert.match(styles,/\.rail-content > \.history-sidebar-scroll\{height:44vh;min-height:240px;max-height:44vh;[^}]+overflow-y:auto\}/);
+  assert.match(styles,/\.rail-content > \.history-sidebar-scroll\{[^}]*min-height:0;flex:0 1 auto\}/);
   assert.match(styles,/\.nav-rail > \.history-sidebar-bottom\{[^}]*margin-top:auto;[^}]*border:0\}/);
   assert.doesNotMatch(styles,/\.financial-tabs|\.nav-rail > \.history-sidebar-scroll\{[^}]*border-top/);
   assert.match(styles,/@media\(max-width:820px\)\s*\{\s*\.mobile-nav\s*\{/);
@@ -47,12 +47,12 @@ test('financial panels expose a unified dashboard modal, staged import and singl
   assert.match(panels,/questions_json\.slice\(step,step\+1\)/);
   assert.doesNotMatch(panels,/تحلیل در چت/);
   assert.match(panels,/خلاصهٔ تحلیل وضعیت مالی/);
-  assert.match(panels,/className="dashboard-grid dashboard-overview"/);
-  assert.match(panels,/className="assessment-overview"/);
-  assert.match(panels,/className="actions-heading"[^]*?ساخت برنامهٔ پیشنهادی/);
+  assert.match(panels,/className="dashboard-overview\b/);
+  assert.match(panels,/<Card className="assessment-overview\b/);
+  assert.match(panels,/className="actions-heading\b[^]*?ساخت برنامهٔ پیشنهادی/);
   const navigation=panels.slice(panels.indexOf('export function CoachNavigation'),panels.indexOf('type ContextTask'));
   assert.doesNotMatch(navigation,/پرونده مالی من|FinancialTabs/);
-  assert.match(navigation,/railTabs\.map[\s\S]*?onNavigate\(tab\)[\s\S]*?tab==='profile'&&<span className="coach-chip"/);
+  assert.match(navigation,/railTabs\.map[\s\S]*?onNavigate\(tab\)[\s\S]*?tab==='profile'&&<Badge[^>]*className="rail-label/);
   assert.match(panels,/profile:'داشبورد مالی من'[^]*assessment:'آزمون‌ها و ارزیابی'[^]*actions:'برنامه اقدام و کاربرگ‌ها'/);
 });
 
@@ -180,4 +180,41 @@ test('financial panels scope their edits, priorities and assessment catalog',()=
   assert.doesNotMatch(css,/\.assessment-summary\{[^}]*overflow/);
   const profile=web('src/ui/memar-panels.tsx');
   for(const name of ['cash','funds','balance'])assert.match(profile,new RegExp("editing==='"+name+"'"));
+});
+
+test('learning uses the full-width shell, dedicated sidebar progress and shared modals',()=>{
+  const shell=web('app/history/history.css');
+  assert.match(shell,/\.coach-scroll\{width:100%;flex:1;min-height:0;overflow-y:auto/);
+  assert.match(shell,/\.coach-panel\{height:auto;overflow:visible/);
+  const panels=web('src/ui/coach-panels.tsx');
+  assert.match(panels,/financialTabs=\['profile','assessment','actions','learning'\]/);
+  assert.match(panels,/aria-label="تعداد دوره‌ها"/);
+  const learning=web('src/ui/learning-panel.tsx');
+  assert.match(learning,/api\('learning\/activity','POST'/);
+  assert.match(learning,/api\('learning\/certificate','POST'/);
+  assert.match(learning,/<UnifiedModal ref=\{dialog\}/);
+  assert.match(learning,/window\.print\(\)/);
+  assert.match(learning,/requestFullscreen\(\)/);
+  assert.match(learning,/className="academy-quiz-page"/);
+  assert.doesNotMatch(learning,/<progress|<fieldset|<legend/);
+});
+
+test('academy uses the shared kit and reserves fullscreen for video',()=>{
+  const learning=web('src/ui/learning-panel.tsx');
+  assert.doesNotMatch(learning,/academy-course-corner|دوره‌های شما/);
+  assert.match(learning,/<Card className="lesson-reference/);
+  assert.match(learning,/<Accordion[\s\S]*?<AccordionTrigger>/);
+  assert.match(learning,/بازگشت به چت مربی هوشمند/);
+  assert.match(learning,/allowFullScreen/);
+  for(const path of ['src/ui/product-chat.tsx','app/phase4-preview/preview.tsx']){
+    const shell=web(path);
+    assert.match(shell,/sidebarCollapsed\?'menu':'collapse'/);
+    const heading=shell.slice(shell.indexOf('workspace-heading'),shell.indexOf('</header>',shell.indexOf('workspace-heading')));
+    assert.doesNotMatch(heading,/fullscreen|focus-toggle/);
+  }
+  const styles=web('app/globals.css');
+  assert.match(styles,/@theme inline/);
+  for(const color of ['#f5f7fb','#ffffff','#e2e8f0','#0f172a','#64748b','#1d4ed8','#059669','#d97706']){
+    assert.ok(styles.includes(color),color);
+  }
 });

@@ -1,6 +1,8 @@
 'use client';
 
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent} from 'react';
+import {Button} from '../../src/components/ui/button';
+import {Icon,academyHref,useShellRail} from '../../src/ui/shell-icons';
 import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from '../../src/ui/coach-panels';
 import {tomanLabel} from '../../src/ui/money-field';
 import {ChatMenu,CopyMessage,FolderMenu,sendOnEnter} from '../../src/ui/chat-controls';
@@ -9,7 +11,7 @@ import {api,decodeChatUiCards,failureLabel,HistoryFailure,type ChatUiCard} from 
 
 const actor='member-1' as const;
 type Actor=typeof actor;
-const tabs:CoachTab[]=['chat','profile','assessment','actions'];
+const tabs:CoachTab[]=['chat','profile','assessment','actions','learning'];
 type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];quick?:string;history?:string[];connected?:boolean;
   error?:string;destination?:'assessment'|'actions';proposal?:Proposal};
 type Thread={id:string;turns:Turn[];folder?:string;title?:string;pinned?:boolean;archived?:boolean;deleted?:boolean};
@@ -77,7 +79,8 @@ function threadTitle(thread:Thread){
 }
 
 export default function Preview(){
-  const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'>('chat');
+  const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'|'learning'>('chat');
+  const [coachTarget,setCoachTarget]=useState<string>();
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [access,setAccess]=useState(false);
   const [connected,setConnected]=useState(true);
@@ -87,6 +90,7 @@ export default function Preview(){
   const [selections,setSelections]=useState<Partial<Record<Actor,string>>>({});
   const [restored,setRestored]=useState(false);
   const [mobileOpen,setMobileOpen]=useState(false);
+  const {sidebarCollapsed,toggleRail,focus,setFocus}=useShellRail();
   const [openFolders,setOpenFolders]=useState<Record<string,boolean>>({});
   const [menu,setMenu]=useState<Menu>();
   const [edit,setEdit]=useState<Edit>();
@@ -172,9 +176,18 @@ export default function Preview(){
     seenTurnCount.current=thread?.turns.length??0;
   },[draftKey,tab,thread?.turns.length,lastTurn?.reply]);
 
-  function navigate(value:CoachTab,prepare?:()=>void){
+  useEffect(()=>{
+    const sync=()=>{if(location.hash.startsWith('#academy')){setTab('learning');setMobileOpen(false);}};
+    sync();window.addEventListener('hashchange',sync);
+    return ()=>window.removeEventListener('hashchange',sync);
+  },[]);
+
+  function navigate(value:CoachTab,prepare?:()=>void,academyRoute=academyHref()){
     if(value==='admin'||value==='hr'||value==='specialist')return;
-    const leave=()=>{prepare?.();setTab(value);setMobileOpen(false);closeMenu();};
+    const leave=()=>{
+      if(value==='learning')location.hash=academyRoute;
+      else if(location.hash.startsWith('#academy'))history.replaceState(history.state,'',location.pathname+location.search);
+      setCoachTarget(undefined);prepare?.();setTab(value);setMobileOpen(false);closeMenu();};
     if(tab==='assessment'&&value!=='assessment'&&assessmentExit.current)assessmentExit.current(leave);
     else leave();
   }
@@ -343,14 +356,17 @@ export default function Preview(){
     </div>;
   }
 
-  return <main className="history-shell product-shell preview-shell" dir="rtl">
+  return <main className={'history-shell product-shell preview-shell'+(sidebarCollapsed?' sidebar-collapsed':'')+(focus?' focus-mode':'')} dir="rtl">
     <aside id="preview-rail" className={'history-sidebar nav-rail'+(mobileOpen?' is-mobile-open':'')} aria-label="فهرست گفت‌وگوها">
-      <button className="history-mobile-close" type="button" onClick={()=>setMobileOpen(false)} aria-label="بستن فهرست">→</button>
+      <button className="history-mobile-close" type="button" onClick={()=>setMobileOpen(false)} aria-label="بستن فهرست"><Icon name="collapse"/></button>
       <div className="rail-content">
         <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
-          <strong>دستیار هوشمند مالی</strong></div>
+          <strong className="rail-label">دستیار هوشمند مالی</strong>
+          <Button variant="outline" size="icon" className="rail-collapse" aria-label={sidebarCollapsed?'باز کردن سایدبار':'جمع کردن سایدبار'}
+            title={sidebarCollapsed?'باز کردن سایدبار':'جمع کردن سایدبار'} aria-expanded={!sidebarCollapsed} onClick={toggleRail}>
+            <Icon name={sidebarCollapsed?'menu':'collapse'}/></Button></div>
         <div className="history-actions">
-          <button className="nav-new-chat" type="button" onClick={()=>newThread()}>+ گفت‌وگوی تازه</button>
+          <button className="nav-new-chat" type="button" aria-label="گفت‌وگوی تازه" title="گفت‌وگوی تازه" onClick={()=>newThread()}><Icon name="plus"/><span className="rail-label">گفت‌وگوی تازه</span></button>
         </div>
         <div className="history-sidebar-scroll">
           <details ref={folderList} open className="conversation-folders">
@@ -377,11 +393,11 @@ export default function Preview(){
             {visibleThreads.filter(item=>!item.folder).map(conversationRow)}
           </details>
         </div>
-        <CoachNavigation tabs={tabs} active={tab} onNavigate={navigate} score={context?.score}/>
+        <CoachNavigation tabs={tabs} active={tab} onNavigate={navigate} score={context?.score} learning={context?.learning} onCourseNavigate={href=>navigate('learning',undefined,href)}/>
       </div>
       <footer className="history-sidebar-bottom">
-        <button type="button" className="account-trigger" aria-haspopup="menu" aria-expanded={menu?.kind==='account'}
-          onClick={event=>setMenu({kind:'account',id:actor,trigger:event.currentTarget})}>حساب کاربری</button>
+        <button type="button" className="account-trigger" aria-label="حساب کاربری" title="حساب کاربری" aria-haspopup="menu" aria-expanded={menu?.kind==='account'}
+          onClick={event=>setMenu({kind:'account',id:actor,trigger:event.currentTarget})}><Icon name="account"/><span className="rail-label">حساب کاربری</span></button>
       </footer>
     </aside>
     {menu?.kind==='folder'&&<FolderMenu anchor={{folder:{name:menu.id},trigger:menu.trigger}}
@@ -407,6 +423,8 @@ export default function Preview(){
       </ChatMenu>;
     })()}
     {menu?.kind==='account'&&<ChatMenu trigger={menu.trigger} label="حساب کاربری" onClose={closeMenu}>
+      <Button variant="ghost" className="focus-toggle" role="menuitemcheckbox" aria-checked={focus}
+        onClick={()=>{closeMenu();setFocus(!focus);setMobileOpen(false);}}><Icon name="focus"/> حالت تمرکز</Button>
       <button type="button" role="menuitem" onClick={()=>{closeMenu();archiveDialog.current?.showModal();}}>گفت‌وگوهای بایگانی‌شده</button>
     </ChatMenu>}
     <ModalShell ref={archiveDialog} aria-label="گفت‌وگوهای بایگانی‌شده">
@@ -438,13 +456,13 @@ export default function Preview(){
     {mobileOpen&&<button type="button" className="history-mobile-scrim" aria-label="بستن فهرست" onClick={()=>setMobileOpen(false)}/>}
     <section className="history-main">
       <header className="history-heading workspace-heading">
-        <button type="button" className="history-mobile-toggle" aria-controls="preview-rail" aria-expanded={mobileOpen}
-          aria-label="فهرست گفت‌وگوها و حساب کاربری" onClick={()=>setMobileOpen(value=>!value)}>☰</button>
+        <Button variant="outline" size="icon" className="history-mobile-toggle" aria-controls="preview-rail" aria-expanded={mobileOpen}
+          aria-label="فهرست گفت‌وگوها و حساب کاربری" onClick={()=>setMobileOpen(value=>!value)}><Icon name={mobileOpen?'collapse':'menu'}/></Button>
         <CoachContextStrip context={context} onNavigate={navigate}/>
       </header>
       {error&&<p className="history-feedback" role="alert">{error}{!access&&<button type="button"
         onClick={()=>{setError('');setAccessRetry(value=>value+1);}}>تلاش مجدد</button>}</p>}
-      {access&&<section id={'coach-panel-'+tab} className={tab==='chat'?'coach-chat-panel':'coach-panel'} key={actor+'-'+tab+(tab==='actions'?revision:'')}>
+      {access&&<section id={'coach-panel-'+tab} className={tab==='chat'?'coach-chat-panel':'coach-scroll'} key={actor+'-'+tab+(tab==='actions'?revision:'')}>
         {tab==='chat'?<>
           <div ref={messagePane} className="history-message-pane" role="log" aria-label="پیام‌های گفت‌وگو"
             onScroll={event=>{scrolls.current[draftKey]=event.currentTarget.scrollTop;}}>
@@ -488,7 +506,9 @@ export default function Preview(){
             {sending&&selected?<button type="button" className="secondary" onClick={()=>stopThread(selected)}>توقف ارسال</button>:
               <button className="primary" type="submit" disabled={!question.trim()}>ارسال پرسش</button>}
           </div></form>
-        </>:<CoachPanel section={tab} csrf="preview" exitGuard={assessmentExit} hasAssessment={context?.hasAssessment}/>}
+        </>:<div className="coach-panel"><CoachPanel section={tab} csrf="preview" exitGuard={assessmentExit}
+          hasAssessment={context?.hasAssessment} target={coachTarget}
+          onLessonLink={link=>navigate(link.section,()=>setCoachTarget(link.code))}/></div>}
       </section>}
       <CoachNavigation mobile tabs={tabs} active={tab} onNavigate={navigate}/>
     </section>

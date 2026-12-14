@@ -157,8 +157,8 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
         {...form,scoring_config_json:{...form.scoring_config_json,question_count:form.questions_json.length}}:form;
       void run(()=>updateVersion(selected?'/'+selected.id:'',selected?'PUT':'POST',payload));
     }}>
-      <fieldset disabled={busy||!editable}>
-        <legend>تعریف نسخه</legend>
+      <section className="coach-group" inert={busy||!editable}>
+        <h4 className="coach-group-title">تعریف نسخه</h4>
         <div className="coach-fields">
           <label>شناسهٔ بسته<input dir="ltr" required value={form.pack_code} maxLength={48} readOnly={Boolean(selected)}
             onChange={event=>change({pack_code:event.target.value})}/></label>
@@ -177,8 +177,8 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
           <label><input type="checkbox" checked={form.is_primary}
             onChange={event=>change({is_primary:event.target.checked})}/> بستهٔ اصلی</label>
         </div>
-        {form.questions_json.map((question,index)=><fieldset key={index}>
-          <legend>سؤال {index+1}</legend>
+        {form.questions_json.map((question,index)=><section className="coach-group" key={index}>
+          <h4 className="coach-group-title">سؤال {index+1}</h4>
           <label>شناسهٔ سؤال<input dir="ltr" required value={question.id}
             onChange={event=>updateQuestion(index,{id:event.target.value})}/></label>
           <label>متن سؤال<textarea required maxLength={800} value={question.text}
@@ -205,10 +205,10 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
           }}>افزودن گزینه</button>}
           <button type="button" className="secondary"
             onClick={()=>change({questions_json:form.questions_json.filter((_,i)=>i!==index)})}>حذف سؤال</button>
-        </fieldset>)}
+        </section>)}
         <button type="button" className="secondary" onClick={addQuestion}>افزودن سؤال</button>
-        {form.renderer_type==='allocation_band'&&<fieldset>
-          <legend>بازه‌های امتیاز</legend>
+        {form.renderer_type==='allocation_band'&&<section className="coach-group">
+          <h4 className="coach-group-title">بازه‌های امتیاز</h4>
           <label>تعداد سؤالات برای انتشار<input type="number" min={1} max={100}
             value={form.scoring_config_json.question_count??form.questions_json.length}
             onChange={event=>change({scoring_config_json:{...form.scoring_config_json,question_count:Number(event.target.value)}})}/></label>
@@ -228,9 +228,9 @@ export function AssessmentPackEditor({csrf}:{csrf:string}){
             const min=(bands.at(-1)?.max??-1)+1;
             setBands([...bands,{min,max:min,equity:0,fixed_income:100}]);
           }}>افزودن بازه</button>
-        </fieldset>}
+        </section>}
         {editable&&<button type="submit" disabled={!dirty}>ذخیرهٔ پیش‌نویس</button>}
-      </fieldset>
+      </section>
     </form>}
     <details>
       <summary>ورود بسته از JSON</summary>

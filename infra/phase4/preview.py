@@ -19,6 +19,7 @@ from starlette.concurrency import run_in_threadpool
 import psycopg
 from psycopg.rows import dict_row
 
+from apps.api.routers.learning import build_learning_router
 from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.reviews import build_reviews_router
 from apps.api.routers.memar import build_memar_router
@@ -106,7 +107,7 @@ def _transaction(request, raw, expected, action):
         raise Denied()
     with _connect() as conn, conn.transaction():
         conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
-        if (request.method == "POST" and expected == b"/v1/profile"
+        if (request.method == "POST" and expected in (b"/v1/profile", b"/v1/learning/coach")
                 or request.method == "POST" and expected.startswith(b"/v1/documents/drafts/") and expected.endswith(b"/confirm")
                 or expected == CONFIRM_PROFILE_PROPOSAL_PATH):
             # Serialize preview writes with the existing detailed-profile writer.
@@ -116,7 +117,8 @@ def _transaction(request, raw, expected, action):
 
 _errors = (Denied, psycopg.Error, OSError)
 # Pack-aware routes opt out of requests without pack_code. They must match first.
-for factory in (build_profile_router, build_assessment_packs_router, build_assessments_router,
+app.include_router(build_profile_router(_transaction, _errors, _error, include_learning=False))
+for factory in (build_learning_router, build_assessment_packs_router, build_assessments_router,
                 build_actions_router, build_admin_router, build_reviews_router, build_memar_router,
                 build_documents_router):
     app.include_router(factory(_transaction, _errors, _error))

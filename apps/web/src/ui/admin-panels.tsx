@@ -1,6 +1,7 @@
 'use client';
 
 
+import {ShellProgress} from './shell-icons';
 import {useEffect,useState,type FormEvent} from 'react';
 import {persianError as errorMessage} from './persian-errors';
 import {api} from '../history/client';
@@ -173,8 +174,8 @@ export function AdminPanel({csrf}:{csrf:string}){
       </table></div>
       {cursor&&<button type="button" className="secondary" disabled={busy} onClick={()=>void nextPage()}>کاربران بیشتر</button>}
       <form className="coach-form" onSubmit={saveSettings}>
-        <fieldset disabled={busy}>
-          <legend>تنظیمات سامانه</legend>
+        <section className="coach-group" inert={busy}>
+          <h4 className="coach-group-title">تنظیمات سامانه</h4>
           <div className="coach-fields">
             <label>نسخهٔ آستانه‌ها<input dir="ltr" value={version} maxLength={64}
               pattern={String.raw`[A-Za-z0-9._\-]{1,64}`} onChange={event=>setVersion(event.target.value)}/></label>
@@ -191,8 +192,8 @@ export function AdminPanel({csrf}:{csrf:string}){
             <label className="coach-choice"><input type="checkbox" checked={narrative}
               onChange={event=>setNarrative(event.target.checked)}/>ارجاع خودکار پاسخ‌های تشریحی</label>
           </div>
-          <fieldset>
-            <legend>قواعد مدل سه‌صندوقی</legend>
+          <section className="coach-group">
+            <h4 className="coach-group-title">قواعد مدل سه‌صندوقی</h4>
             <div className="coach-fields">{ruleKeys.map(key=>{
               const months=key.includes('_months_');
               return <label key={key}>{memarRules[key][0]}
@@ -200,18 +201,18 @@ export function AdminPanel({csrf}:{csrf:string}){
                   onChange={event=>setFinancialRules({...financialRules,[key]:event.target.value})}/>
               </label>;
             })}</div>
-          </fieldset>
-          <fieldset>
-            <legend>بارگذاری اسناد</legend>
+          </section>
+          <section className="coach-group">
+            <h4 className="coach-group-title">بارگذاری اسناد</h4>
             <div className="coach-fields">
               <label>سقف فایل (مگابایت)<input type="number" min={1} max={10} step={1} required value={uploadLimit}
                 onChange={event=>setUploadLimit(event.target.value)}/></label>
               <label className="coach-choice"><input type="checkbox" checked={vision}
                 onChange={event=>setVision(event.target.checked)}/>استخراج بینایی برای عکس و PDF</label>
             </div>
-          </fieldset>
+          </section>
           <button type="submit">ذخیرهٔ تنظیمات</button>
-        </fieldset>
+        </section>
       </form>
     </>}
   </div>;
@@ -268,7 +269,7 @@ export function HrPanel({organizations}:{organizations:CoachAccess['organization
         <h3>توزیع وضعیت سلامت مالی</h3>
         <ul className="coach-hr-distribution">{statusKeys.map(key=><li key={key} data-color={key}>
           <span>{statusLabels[key]}</span><bdi dir="ltr">{format.format(report.distribution[key])}٪</bdi>
-          <progress aria-label={statusLabels[key]} value={report.distribution[key]} max={100}/>
+          <ShellProgress label={statusLabels[key]} value={report.distribution[key]}/>
         </li>)}</ul>
         <h3>اولویت‌های بهبود</h3>
         {report.priorities.length?<ul>{report.priorities.map(key=><li key={key}>{priorityLabels[key]}</li>)}</ul>:

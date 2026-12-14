@@ -1,3 +1,47 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" source(none);
+@source ".";
+@source "../src";
+
+:root {
+  --surface: #ffffff;
+  --surface-soft: #f5f7fb;
+  --text: #0f172a;
+  --muted: #64748b;
+  --border: #e2e8f0;
+  --primary: #1d4ed8;
+  --primary-soft: #eff6ff;
+  --primary-border: #bfdbfe;
+  --emerald: #059669;
+  --emerald-soft: #ecfdf5;
+  --emerald-border: #a7f3d0;
+  --amber: #d97706;
+  --amber-soft: #fffbeb;
+  --amber-border: #fde68a;
+  --card-shadow: 0 2px 10px rgba(15, 23, 42, .05);
+}
+
+@theme inline {
+  --font-sans: var(--font-vazirmatn), Tahoma, sans-serif;
+  --color-surface: var(--surface);
+  --color-canvas: var(--surface-soft);
+  --color-foreground: var(--text);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+  --color-primary: var(--primary);
+  --color-primary-soft: var(--primary-soft);
+  --color-progress: var(--emerald);
+  --color-reference: var(--amber);
+  --color-reference-soft: var(--amber-soft);
+  --shadow-card: var(--card-shadow);
+}
+
+@utility scrollbar-none {
+  scrollbar-width: none;
+  &::-webkit-scrollbar { display: none; }
+}
+
 /* UI-CHAT-L1-COMPOSITION-06: unboxed reading column, one natural document scroll. */
 :root {
   color-scheme:light;

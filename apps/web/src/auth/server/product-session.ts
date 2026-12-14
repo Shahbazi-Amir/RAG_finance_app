@@ -63,6 +63,13 @@ async function privateConfig(){
 import {DOCUMENT_MAX_MULTIPART,validMultipart} from '../../history/bounded-body.ts';
 
 const coachRoutes={
+  'learning-courses':['GET','/v1/learning/courses'],
+  'learning-activity':['POST','/v1/learning/activity'],
+  'learning-coach':['POST','/v1/learning/coach'],
+  'learning-read':['GET','/v1/learning'],
+  'learning-quiz':['POST','/v1/learning/quiz'],
+  'learning-certificate':['POST','/v1/learning/certificate'],
+  'learning-verify':['POST','/v1/learning/verify'],
   'profile-read':['GET','/v1/profile'],
   'profile-save':['POST','/v1/profile'],
   'document-upload':['POST','/v1/documents/upload'],

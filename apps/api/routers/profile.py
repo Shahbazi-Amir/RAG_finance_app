@@ -16,7 +16,7 @@ _PATH = b"/v1/profile"
 _MAX_BODY_BYTES = 4096
 
 
-def build_profile_router(signed_history, history_errors, history_error):
+def build_profile_router(signed_history, history_errors, history_error, *, include_learning=True):
     router = APIRouter()
 
     @router.api_route("/v1/profile", methods=["GET", "POST"])
@@ -65,4 +65,7 @@ def build_profile_router(signed_history, history_errors, history_error):
                             status_code=201 if request.method == "POST" else 200,
                             headers={"Cache-Control": "no-store"})
 
+    if include_learning:
+        from apps.api.routers.learning import build_learning_router
+        router.include_router(build_learning_router(signed_history, history_errors, history_error))
     return router

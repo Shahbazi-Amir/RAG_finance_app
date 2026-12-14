@@ -199,7 +199,7 @@ def test_http_stage_edit_confirm_delete_and_all_targets(database, tmp_path, monk
     monkeypatch.setenv("PHASE4_VISION_ENABLED", "false")
     assert run_migrations(database).applied == MIGRATIONS
     assert run_migrations(database).already_applied == MIGRATIONS
-    database.execute((MIGRATION_DIR / MIGRATIONS[-1]).read_text())
+    database.execute((MIGRATION_DIR / "026_phase4_document_ingestion.sql").read_text())
     database.execute("""
         INSERT INTO auth_l1.owners VALUES ('reviewer-doc');
         INSERT INTO coach_l1.organizations(name,slug) VALUES ('Test','documents-test');

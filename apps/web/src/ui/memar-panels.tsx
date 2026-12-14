@@ -1,5 +1,12 @@
 'use client';
 
+import {ShellProgress} from './shell-icons';
+import {ArrowLeft,ChartPie,ClipboardCheck,Coins,FileStack,Lightbulb,Pencil,ShieldCheck,ShoppingCart,Wallet} from 'lucide-react';
+import {Button} from '../components/ui/button';
+import {Badge} from '../components/ui/badge';
+import {Card,CardTitle} from '../components/ui/card';
+import {Input as UiInput} from '../components/ui/input';
+import {Progress} from '../components/ui/progress';
 import {FormError,persianError} from './persian-errors';
 
 import {useEffect,useId,useRef,useState,type ReactNode} from 'react';
@@ -15,6 +22,13 @@ const labels={
   risk_insurance_checklist:'پوشش ریسک و بیمهٔ دارایی‌ها',money_beliefs:'اصلاح نگرش‌های نادرست دربارهٔ پول',
 } as const;
 type Kind=keyof typeof labels;
+const worksheetInfo={
+  purchase_filter:{icon:ShoppingCart,tone:'bg-blue-50 text-blue-700',description:'ضرورت خرید، گزینه‌های جایگزین و هزینه‌فرصت را مقایسه کنید.'},
+  investment_charter:{icon:ClipboardCheck,tone:'bg-violet-50 text-violet-700',description:'هدف، راهبرد و قدم‌های اجرایی سرمایه‌گذاری را ثبت کنید.'},
+  risk_insurance_checklist:{icon:ShieldCheck,tone:'bg-emerald-50 text-emerald-700',description:'پوشش بیمهٔ دارایی‌ها را مرور و موارد نیازمند پیگیری را پیدا کنید.'},
+  money_beliefs:{icon:Lightbulb,tone:'bg-amber-50 text-amber-800',description:'باورهای مالی را به جایگزین‌های عملی و تمرین تبدیل کنید.'},
+} satisfies Record<Kind,{icon:typeof Wallet;tone:string;description:string}>;
+
 type Asset={title:string;amount:string;asset_class:string;is_income_generating:boolean;is_insured:boolean;risk_insurance_plan:string};
 type Cash={title:string;amount:string};
 type Debt={title:string;lender:string;received_amount:string;finance_cost:string;balance:string;
@@ -74,7 +88,7 @@ async function request<T>(csrf:string,path:string,method='GET',body?:unknown,sig
 function Input({label,value,onChange,required=false,type='text'}:{
   label:string;value:string;onChange:(value:string)=>void;required?:boolean;type?:'text'|'date'|'number';
 }){
-  return <label>{label}<input type={type} required={required} value={value}
+  return <label>{label}<UiInput data-slot="input" type={type} required={required} value={value}
     onChange={event=>onChange(event.target.value)}/></label>;
 }
 
@@ -92,7 +106,7 @@ function FundSummary({funds,meta}:{funds:Funds;meta:FinancialForm['funds_meta_js
   return <section>
     <h3>سه صندوق مالی</h3>
     <label>پیشرفت صندوق اضطراری ({currency.format(funds.emergency_months_target)} ماه)
-      <progress value={funds.emergency_progress_pct??0} max={100} style={{width:'100%'}}/>
+      <ShellProgress label="پوشش صندوق اضطراری" value={funds.emergency_progress_pct??0}/>
       <bdi dir="ltr">{pct(funds.emergency_progress_pct)}</bdi> · <BidiText text={amount(funds.emergency_target)}/>
     </label>
     {funds.is_emergency_complete&&<p><strong>ارتقای خودکار پس‌انداز به {pct(funds.monthly_rates_pct.savings)}</strong></p>}
@@ -133,14 +147,14 @@ function NeedsCircle({budget}:{budget:Summary['budget_circle']}){
 
 function Rows<T,>({title,values,change,empty,render}:{title:string;values:T[];change:(rows:T[])=>void;
   empty:T;render:(row:T,change:(row:T)=>void)=>React.ReactNode}){
-  return <fieldset><legend>{title}</legend>
+  return <section className="coach-group"><h4 className="coach-group-title">{title}</h4>
     {values.map((row,index)=><div key={index} className="coach-fields">
       {render(row,next=>change(values.map((item,i)=>i===index?next:item)))}
       <button type="button" className="secondary" onClick={()=>change(values.filter((_,i)=>i!==index))}>حذف ردیف</button>
     </div>)}
     <button type="button" className="secondary" disabled={values.length>=50}
       onClick={()=>change([...values,empty])}>افزودن ردیف</button>
-  </fieldset>;
+  </section>;
 }
 
 const sectionTitles={cash:'ویرایش جریان نقد ماهانه',funds:'ویرایش مدل سه‌صندوقی',balance:'ویرایش جزئیات بودجه و ترازنامه'};
@@ -152,13 +166,10 @@ const budgetFields=Object.keys(budgetLabels) as BudgetField[];
 export function EditSection({label,onClick,disabled=false,text='ویرایش'}:{
   label:string;onClick:()=>void;disabled?:boolean;text?:string;
 }){
-  return <button type="button" className="secondary financial-edit" disabled={disabled}
+  return <Button variant="outline" className="financial-edit shrink-0 rounded-full px-3 text-xs" disabled={disabled}
     aria-label={text==='ویرایش'?'ویرایش '+label:text} onClick={onClick}>
-    <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-      <path d="m15 5 4 4M4 20l4-1 12-12a2.8 2.8 0 0 0-4-4L4 15z"/>
-    </svg>
-    {text}
-  </button>;
+    <Pencil aria-hidden="true" size={15} strokeWidth={1.85}/> {text}
+  </Button>;
 }
 
 function emptyProfile(rules:ProfileResponse['rules']):FinancialForm{
@@ -246,42 +257,58 @@ export function MemarProfile({csrf,refresh,onSave,cashTarget,indicators,onBalanc
   let offset=0;
   return <>
     {cashTarget&&createPortal(<EditSection label="جریان نقد ماهانه" disabled={!data} onClick={()=>open('cash')}/>,cashTarget)}
-    <div className="dashboard-grid dashboard-details">
-      <section className="dashboard-card key-indicators">
-        <h3>شاخص‌های کلیدی</h3>
-        <dl className="coach-metrics">
+    <div className="mb-3 grid gap-3 lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]">
+      <Card className="funds-overview rounded-2xl p-4">
+        <div className="financial-card-heading">
+          <CardTitle className="flex items-center gap-2"><ChartPie className="text-primary" size={19} aria-hidden="true" strokeWidth={1.85}/> مدل سه‌صندوقی</CardTitle>
+          <EditSection label="مدل سه‌صندوقی" disabled={!data} onClick={()=>open('funds')}/>
+        </div>
+        <div className="mt-2 grid items-center gap-3 sm:grid-cols-[6rem_minmax(0,1fr)]">
+          <svg className="fund-donut mx-auto w-24" viewBox="0 0 120 120" role="img" aria-label="سهم صندوق‌ها از مجموع موجودی">
+            <circle cx="60" cy="60" r="46" fill="none" stroke="#e2e8f0" strokeWidth="14"/>
+            {balances.map((value,index)=>{
+              const share=total?100*value/total:0;
+              const start=offset;
+              offset+=share;
+              return share>0&&<circle key={fundKeys[index]} cx="60" cy="60" r="46" pathLength="100" fill="none"
+                stroke={['#059669','#1d4ed8','#d97706'][index]} strokeWidth="14"
+                strokeDasharray={share+' 100'} strokeDashoffset={-start} transform="rotate(-90 60 60)">
+                <title>{fundsNames[fundKeys[index]]}</title>
+              </circle>;
+            })}
+          </svg>
+          <ul className="m-0 grid min-w-0 list-none gap-2 p-0">
+            {fundKeys.map(kind=><li key={kind} className="grid gap-1">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-2 text-sm">
+                <span>{fundsNames[kind]}</span><strong className="tabular-nums"><BidiText text={summary?amount(summary.three_funds.balances[kind]):'—'}/></strong>
+              </div>
+              {summary&&<div className="flex items-center gap-2">
+                <Progress value={summary.three_funds.monthly_rates_pct[kind]}
+                  className={kind==='emergency'?'h-1.5':kind==='savings'?'h-1.5 bg-blue-100 [&>div]:bg-blue-600':'h-1.5 bg-amber-100 [&>div]:bg-amber-600'}
+                  aria-label={'سهم واریز ماهانهٔ '+fundsNames[kind]}/>
+                <Badge variant="outline" className="shrink-0 rounded-full"><bdi dir="ltr">{pct(summary.three_funds.monthly_rates_pct[kind])}</bdi></Badge>
+              </div>}
+            </li>)}
+          </ul>
+        </div>
+        {summary?.three_funds.emergency_progress_pct!=null&&<div className="mt-3 grid gap-1.5 rounded-xl border border-emerald-100 bg-emerald-50/65 p-2.5 text-sm text-emerald-900">
+          <div className="flex flex-wrap items-center justify-between gap-1"><span>پوشش هدف صندوق اضطراری</span><bdi dir="ltr" className="font-semibold">{pct(summary.three_funds.emergency_progress_pct)}</bdi></div>
+          <Progress value={summary.three_funds.emergency_progress_pct} aria-label="پوشش هدف صندوق اضطراری"/>
+        </div>}
+        {rules&&<p className="mb-0 mt-2 text-xs text-muted">با تکمیل صندوق اضطراری، سهم پس‌انداز از <bdi dir="ltr">{pct(rules.memar_savings_rate_initial_pct)}</bdi> به <bdi dir="ltr">{pct(rules.memar_savings_rate_post_emergency_pct)}</bdi> می‌رسد.</p>}
+      </Card>
+      <Card className="key-indicators rounded-2xl p-4">
+        <CardTitle className="flex items-center gap-2"><Coins className="text-amber-700" size={19} aria-hidden="true" strokeWidth={1.85}/> شاخص‌های کلیدی</CardTitle>
+        <dl className="m-0 mt-3 grid grid-cols-1 gap-2 text-sm sm:grid-cols-2 [&>div]:grid [&>div]:gap-1 [&>div]:rounded-xl [&>div]:border [&>div]:border-border [&>div]:bg-canvas/65 [&>div]:p-2.5 [&_dd]:m-0 [&_dd]:font-semibold [&_dd]:tabular-nums [&_dt]:text-muted">
           {indicators}
           <div><dt>ثروت خالص</dt><dd><BidiText text={summary?amount(summary.balance_sheet.net_worth):'—'}/></dd></div>
+          <div><dt>ماندهٔ بدهی‌ها</dt><dd><BidiText text={summary?amount(summary.balance_sheet.debts_total):'—'}/></dd></div>
         </dl>
-      </section>
-      <section className="dashboard-card funds-overview">
-        <div className="financial-card-heading"><h3>مدل سه‌صندوقی</h3><EditSection label="مدل سه‌صندوقی" disabled={!data} onClick={()=>open('funds')}/></div>
-        <div className="funds-overview-content">
-    <svg className="fund-donut" viewBox="0 0 120 120" role="img" aria-label="سهم صندوق‌ها از مجموع موجودی">
-      <circle cx="60" cy="60" r="46" fill="none" stroke="#e2e8f0" strokeWidth="14"/>
-      {balances.map((value,index)=>{
-        const share=total?100*value/total:0;
-        const start=offset;
-        offset+=share;
-        return share>0&&<circle key={fundKeys[index]} cx="60" cy="60" r="46" pathLength="100" fill="none"
-          stroke={['#059669','#1d4ed8','#d97706'][index]} strokeWidth="14"
-          strokeDasharray={share+' 100'} strokeDashoffset={-start} transform="rotate(-90 60 60)">
-          <title>{fundsNames[fundKeys[index]]}</title>
-        </circle>;
-      })}
-    </svg>
-    <div>
-      <ul className="fund-legend">{fundKeys.map(kind=><li key={kind}>
-        <span>{fundsNames[kind]}</span><BidiText text={summary?amount(summary.three_funds.balances[kind]):'—'}/>
-      </li>)}</ul>
-      {rules&&<p>با تکمیل صندوق اضطراری، سهم پس‌انداز از <bdi dir="ltr">{pct(rules.memar_savings_rate_initial_pct)}</bdi> به <bdi dir="ltr">{pct(rules.memar_savings_rate_post_emergency_pct)}</bdi> می‌رسد.</p>}
-    </div>
-    </div>
-    </section>
+      </Card>
     </div>
     {error&&<p role="alert">{error}</p>}
-    <section className="dashboard-card financial-details">
-      <div className="financial-card-heading"><h3>جزئیات بودجه و ترازنامه</h3>
+    <Card className="my-3 rounded-2xl p-4">
+      <div className="financial-card-heading"><CardTitle className="flex items-center gap-2"><FileStack className="text-primary" size={19} aria-hidden="true" strokeWidth={1.85}/> جزئیات بودجه و ترازنامه</CardTitle>
         <EditSection label="جزئیات بودجه و ترازنامه" disabled={!data} onClick={()=>open('balance')}/>
       </div>
       {summary?<details><summary>نمایش جزئیات</summary>
@@ -304,11 +331,11 @@ export function MemarProfile({csrf,refresh,onSave,cashTarget,indicators,onBalanc
     </table></div>}
     <NeedsCircle budget={summary.budget_circle}/>
     </details>:<p>با ثبت اقلام، جزئیات این بخش نمایش داده می‌شود.</p>}
-    </section>
+    </Card>
     <UnifiedModal ref={dialog} title={editing?sectionTitles[editing]:'ویرایش اعداد مالی'}>
     {form&&rules&&editing&&<><SectionGuideCard section="finance"/>
       <form className="coach-form" id={formId} onSubmit={event=>{event.preventDefault();void save();}}>
-        <fieldset disabled={busy} className="focused-editor-fields">
+        <section inert={busy} className="coach-group focused-editor-fields">
           {editing==='cash'&&<>
           <div className="coach-fields">
             <MoneyField presets="monthly" label="درآمد ماهانه (تومان)" value={form.monthly_income}
@@ -340,13 +367,13 @@ export function MemarProfile({csrf,refresh,onSave,cashTarget,indicators,onBalanc
           })}</div>
           </>}
           {editing==='balance'&&<>
-          <fieldset><legend>ردیف‌های بودجهٔ ماهانه</legend>
+          <section className="coach-group"><h4 className="coach-group-title">ردیف‌های بودجهٔ ماهانه</h4>
             <div className="coach-fields">{budgetFields.filter(key=>budgetRows.includes(key)).map(key=><div key={key} className="budget-edit-row">
               <MoneyField label={budgetLabels[key]} value={form[key]} onChange={value=>change({[key]:value})} required/>
-              <button type="button" className="secondary" aria-label={'حذف '+budgetLabels[key]} onClick={()=>{
+              <Button variant="outline" aria-label={'حذف '+budgetLabels[key]} onClick={()=>{
                 change({[key]:'0'});
                 setBudgetRows(rows=>rows.filter(row=>row!==key));
-              }}>حذف ردیف</button>
+              }}>حذف ردیف</Button>
             </div>)}</div>
             {budgetFields.some(key=>!budgetRows.includes(key))&&<label>افزودن ردیف بودجه
               <select value="" onChange={event=>{
@@ -357,7 +384,7 @@ export function MemarProfile({csrf,refresh,onSave,cashTarget,indicators,onBalanc
                 {budgetFields.filter(key=>!budgetRows.includes(key)).map(key=><option key={key} value={key}>{budgetLabels[key]}</option>)}
               </select>
             </label>}
-          </fieldset>
+          </section>
           <Rows title="وجه نقد و حساب‌ها (جدا از صندوق‌ها)" values={form.cash_items_json}
             change={cash_items_json=>change({cash_items_json})} empty={{title:'',amount:''}} render={(row,update)=><>
               <Input label="عنوان" value={row.title} onChange={title=>update({...row,title})} required/>
@@ -386,8 +413,8 @@ export function MemarProfile({csrf,refresh,onSave,cashTarget,indicators,onBalanc
                 onChange={value=>update({...row,settlement_date:value||null})}/>
             </>}/>
           </>}
-          <ModalActions><button type="submit" form={formId} disabled={busy}>{busy?'در حال ثبت…':'ذخیرهٔ تغییرات'}</button></ModalActions>
-        </fieldset>
+          <ModalActions><Button type="submit" form={formId} disabled={busy}>{busy?'در حال ثبت…':'ذخیرهٔ تغییرات'}</Button></ModalActions>
+        </section>
       </form>
     {editError&&<p role="alert">{editError}</p>}
     </>}
@@ -434,7 +461,7 @@ function WorksheetFields({row,change}:{row:Editor;change:(value:Editor['payload_
     </>}/>;
 }
 
-export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kind;onActions?:()=>void;rate?:number}){
+export function WorksheetPanel({csrf,only,onActions,rate,initialWorksheet}:{csrf:string;only?:Kind;onActions?:()=>void;rate?:number;initialWorksheet?:string}){
   const formId=useId();
   const dialog=useRef<HTMLDialogElement>(null);
   const [items,setItems]=useState<Worksheet[]>([]);
@@ -447,9 +474,16 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
     if(only)return;
     const controller=new AbortController();
     void request<{items:Worksheet[]}>(csrf,'worksheets','GET',undefined,controller.signal)
-      .then(data=>setItems(data.items)).catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
+      .then(data=>{
+        if(controller.signal.aborted)return;
+        setItems(data.items);
+        if(initialWorksheet&&Object.hasOwn(labels,initialWorksheet)){
+          const kind=initialWorksheet as Kind;
+          open(data.items.find(item=>item.worksheet_type===kind)??fresh(kind));
+        }
+      }).catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
     return ()=>controller.abort();
-  },[csrf,only]);
+  },[csrf,only,initialWorksheet]);
   function change(patch:Partial<Editor>){setRow(current=>({...current,...patch}));setDirty(true);setNotice('');}
   async function run(action:()=>Promise<void>){
     setBusy(true);setNotice('');setError('');
@@ -491,8 +525,8 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
     </label>}
     {rate!==undefined&&!summary&&<p>نرخ سالانهٔ محاسبه · <bdi dir="ltr">{pct(rate)}</bdi></p>}
     <form className="coach-form" id={formId} onSubmit={event=>{event.preventDefault();void run(save);}}>
-      <fieldset disabled={busy}>
-        <legend>{labels[row.worksheet_type]}</legend>
+      <section className="coach-group" inert={busy}>
+        <h4 className="coach-group-title">{labels[row.worksheet_type]}</h4>
         {!only&&<div className="coach-fields">
           <Input label="عنوان" required value={row.title} onChange={title=>change({title})}/>
           <label>وضعیت<select value={row.status} onChange={event=>change({status:event.target.value as Worksheet['status']})}>
@@ -500,8 +534,8 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
           </select></label>
         </div>}
         <WorksheetFields row={row} change={payload_json=>change({payload_json})}/>
-        <ModalActions><button type="submit" form={formId} disabled={busy}>{row.worksheet_type==='purchase_filter'?'محاسبه و ذخیرهٔ کاربرگ':'ذخیرهٔ کاربرگ'}</button></ModalActions>
-      </fieldset>
+        <ModalActions><Button type="submit" form={formId} disabled={busy}>{row.worksheet_type==='purchase_filter'?'محاسبه و ذخیرهٔ کاربرگ':'ذخیرهٔ کاربرگ'}</Button></ModalActions>
+      </section>
     </form>
     {summary?.recommendation&&!dirty&&<div className="coach-result purchase-result">
       <h3>نتیجهٔ فیلتر · {recommendations[summary.recommendation]}</h3>
@@ -511,35 +545,47 @@ export function WorksheetPanel({csrf,only,onActions,rate}:{csrf:string;only?:Kin
     </div>}
     {row.id&&!dirty&&row.worksheet_type!=='purchase_filter'&&<div className="coach-form-footer">
       {['investment_charter','risk_insurance_checklist'].includes(row.worksheet_type)&&
-        <button type="button" disabled={busy} onClick={()=>void run(async ()=>{
+        <Button disabled={busy} onClick={()=>void run(async ()=>{
           const data=await request<{items:unknown[]}>(csrf,'worksheets/'+row.id+'/to-actions','POST',{});
           onActions?.();setNotice(data.items.length?'آیتم‌ها در برنامهٔ اقدام ثبت شدند.':'اقدام قابل تبدیل وجود ندارد.');
-        })}>تبدیل به اقدام ماهانه</button>}
-      <button type="button" className="secondary" disabled={busy} onClick={()=>void run(async ()=>{
+        })}>تبدیل به اقدام ماهانه</Button>}
+      <Button variant="outline" disabled={busy} onClick={()=>void run(async ()=>{
         const result=await request<{case_code:string}>(csrf,'reviews/request','POST',{source_type:'worksheet',source_id:row.id});
         setNotice('پروندهٔ بررسی '+result.case_code+' ثبت شد.');
-      })}>ارسال به کارتابل متخصص</button>
+      })}>ارسال به کارتابل متخصص</Button>
     </div>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}
   </>;
-  return <section dir="rtl">
-    {only?<button type="button" className="secondary" onClick={()=>open(row)}>باز کردن {labels[only]}</button>:<>
-    <h3>کاربرگ‌های عملیاتی مدیریت مالی</h3>
-    <div className="dashboard-grid worksheet-grid">
-      {(Object.keys(labels) as Kind[]).map(kind=>{
-        const saved=items.find(item=>item.worksheet_type===kind);
-        return <article className="dashboard-card" key={kind}>
-          <h4>{labels[kind]}</h4>
-          <button type="button" className="secondary" onClick={()=>open(saved??fresh(kind))}>
-            {saved?'باز کردن':'کاربرگ تازه'}
-          </button>
-        </article>;
-      })}
-    </div>
+  return <div dir="rtl">
+    {only?<Button variant="outline" onClick={()=>open(row)}>باز کردن {labels[only]}</Button>:<>
+      <h3 className="mb-3 flex items-center gap-2 font-semibold"><FileStack size={20} className="text-primary" aria-hidden="true" strokeWidth={1.85}/> کاربرگ‌های عملیاتی مدیریت مالی</h3>
+      <div className="worksheet-grid grid gap-3 md:grid-cols-2">
+        {(Object.keys(labels) as Kind[]).map(kind=>{
+          const saved=items.find(item=>item.worksheet_type===kind);
+          const {icon:Glyph,tone,description}=worksheetInfo[kind];
+          return <Card asChild className="flex flex-col gap-3 rounded-2xl p-4" key={kind}>
+            <article>
+              <div className="flex items-center justify-between gap-2">
+                <span className={'grid size-10 place-items-center rounded-xl '+tone}><Glyph size={20} strokeWidth={1.85} aria-hidden="true"/></span>
+                {saved&&<Badge variant={saved.status==='completed'?'success':'outline'} className="rounded-full">
+                  {saved.status==='completed'?'تکمیل‌شده':saved.status==='active'?'فعال':'پیش‌نویس'}
+                </Badge>}
+              </div>
+              <div className="grid flex-1 gap-1">
+                <CardTitle>{labels[kind]}</CardTitle>
+                <p className="m-0 text-sm text-muted">{description}</p>
+              </div>
+              <Button variant="outline" className="self-start" onClick={()=>open(saved??fresh(kind))}>
+                باز کردن کاربرگ <ArrowLeft strokeWidth={1.85} aria-hidden="true"/>
+              </Button>
+            </article>
+          </Card>;
+        })}
+      </div>
     </>}
     <UnifiedModal ref={dialog} title={labels[row.worksheet_type]}>{content}</UnifiedModal>
-  </section>;
+  </div>;
 }
 
 type MemarCard=Extract<ChatUiCard,{kind:'purchase_filter_card'|'three_funds_card'|'investment_charter_card'}>;
@@ -563,7 +609,7 @@ export function MemarChatCard({card,csrf,onProfile}:{card:MemarCard;csrf?:string
   return <section dir="rtl" className="coach-result">
     <h3>سه صندوق مالی</h3>
     {card.rates_pct?<><p>پیشرفت اضطراری · <bdi dir="ltr">{pct(card.progress_pct)}</bdi></p>
-      {card.progress_pct!==null&&<progress value={card.progress_pct} max={100}/>}
+      {card.progress_pct!==null&&<ShellProgress label="پیشرفت صندوق" value={card.progress_pct}/>}
       {card.is_emergency_complete&&<strong>ارتقای خودکار پس‌انداز به <bdi dir="ltr">{pct(card.rates_pct.savings)}</bdi></strong>}
       <dl className="coach-metrics">{fundKeys.map(key=><div key={key}><dt>{fundsNames[key]}</dt>
         <dd><bdi dir="ltr">{pct(card.rates_pct?.[key])}</bdi></dd></div>)}</dl>
