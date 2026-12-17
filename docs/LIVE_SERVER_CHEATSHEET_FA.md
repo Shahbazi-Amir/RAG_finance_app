@@ -57,6 +57,26 @@ sudo cp -a -- arvan_live_dispatch.py.20261217T172053Z.bak arvan_live_dispatch.py
 sudo systemctl restart rag-arvan-api.service
 ```
 
+**تقویت گیت و پرامپت روتر** — بازگشت به پچ قبلی BUG-21.
+
+```bash
+cd /opt/rag-finance-staging/phase3/arvan-candidate/src/phase3/rag_runtime &&
+sudo cp -a -- arvan_live_dispatch.py.20261217T174756Z.bak arvan_live_dispatch.py &&
+sudo systemctl restart rag-arvan-api.service
+```
+
+**متن NO_ANSWER** — بازگشت هم‌زمان فایل منبع و بیلد قبلی وب بدون بیلد دوباره.
+
+```bash
+cd /opt/rag-finance-staging/phase3/arvan-candidate/apps/web &&
+test -f .next.20261217T174846Z.bak/BUILD_ID &&
+sudo cp -a -- src/ui/answer-visibility.ts.20261217T174846Z.bak src/ui/answer-visibility.ts &&
+saved=$(sudo mktemp -d "$PWD/.next-no-answer-rollback.XXXXXX") &&
+sudo mv -- .next "$saved/" &&
+sudo mv -- .next.20261217T174846Z.bak .next &&
+sudo systemctl restart rag-arvan-web.service
+```
+
 ## ۳. سلامت سرویس‌ها و لاگ زنده
 
 ```bash
@@ -88,4 +108,4 @@ PY
 
 ## ۴. وضعیت متن NO_ANSWER
 
-متن نمایشی `NO_ANSWER` هنوز در بیلد فعلی ثابت است. نمایش «برای این پرسش در منابع فعلی پاسخ مستندی پیدا نشد» به تغییر `apps/web/src/ui/answer-visibility.ts`، بیلد و ری‌استارت وب نیاز دارد.
+متن «برای این پرسش در منابع فعلی پاسخ مستندی پیدا نشد.» در بیلد زنده فعال است. تغییر بعدی متن در `apps/web/src/ui/answer-visibility.ts` به بیلد و ری‌استارت وب نیاز دارد.
