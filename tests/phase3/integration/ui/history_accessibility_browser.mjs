@@ -7,7 +7,8 @@ assert.equal(base.hostname, '127.0.0.1');
 assert.equal(base.protocol, 'http:');
 const playwright = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
 const engine = process.env.HISTORY_BROWSER_ENGINE ?? 'chromium';
-const responseFeatures=process.env.EXPECT_RESPONSE_FEATURES!=='false';
+const expectCitations=process.env.UI_SHOW_RESPONSE_CITATIONS?.trim().toLowerCase()==='true';
+const expectDuration=process.env.UI_SHOW_RESPONSE_DURATION?.trim().toLowerCase()==='true';
 assert.ok(['chromium', 'firefox', 'webkit'].includes(engine));
 const registry = JSON.parse(await readFile(new URL(
   '../../../../packages/contracts/fixtures/product.v1.cases.json', import.meta.url), 'utf8'));
@@ -210,7 +211,7 @@ try {
   await send.click();
   const stop=page.getByTestId('history-stop');
   await stop.waitFor();
-  await page.waitForFunction(()=>document.querySelector('.live-waiting')!==null);
+  await page.getByRole('status').filter({hasText:'در حال بررسی سؤال'}).waitFor();
   await stop.click();
   await page.getByText('ارسال توسط شما متوقف شد.',{exact:true}).waitFor();
   await page.waitForFunction(()=>document.activeElement?.id==='product-question');
@@ -225,12 +226,10 @@ try {
       response.url().includes('/message-requests/status?')&&response.status()===503);
     await send.click();
     await unavailableStatus;
-    await page.waitForFunction(()=>document.querySelector('.live-waiting')!==null);
-    if(responseFeatures)await page.getByTestId('response-timer').waitFor();
-    else assert.equal(await page.getByTestId('response-timer').count(),0);
+    assert.equal(await page.getByTestId('response-timer').count(),0);
     historyReady=true;
     await log.getByText(question,{exact:true}).waitFor();
-    await page.locator('.live-waiting').waitFor({state:'hidden'});
+    await page.locator('[role=status][aria-atomic=true][dir=rtl]').waitFor({state:'hidden'});
     await stop.waitFor({state:'hidden'});
     await page.waitForFunction(()=>JSON.parse(
       sessionStorage.getItem('rag-finance-attempt-correlation-v1')??'[]').length===0);
@@ -310,14 +309,14 @@ try {
     }));
   }
   const quoteDisclosure=log.getByText('مشاهده منابع و نقل‌قول‌ها',{exact:true});
-  if(responseFeatures){
-    await log.getByTestId('response-duration').waitFor();
+  if(expectDuration)await log.getByTestId('response-duration').waitFor();
+  else assert.equal(await log.getByTestId('response-duration').count(),0);
+  if(expectCitations){
     await quoteDisclosure.click();
     await log.getByText('شاهد پاسخ',{exact:true}).waitFor();
     await page.keyboard.press('Escape');
     await log.getByText('شاهد پاسخ',{exact:true}).waitFor({state:'hidden'});
   }else{
-    assert.equal(await log.getByTestId('response-duration').count(),0);
     assert.equal(await quoteDisclosure.count(),0);
   }
   await settleFromHistory('msg_history_no_answer','پیگیری بدون شاهد',{
@@ -355,7 +354,7 @@ try {
   await composer.fill(draft);
   assert.equal(await composer.inputValue(),draft);
   await log.getByRole('button',{name:'تلاش مجدد',exact:true}).click();
-  await page.locator('.live-waiting').waitFor();
+  await page.getByRole('status').filter({hasText:'در حال بررسی سؤال'}).waitFor();
   assert.equal(await composer.inputValue(),draft);
   assert.equal(await log.getByTestId('history-message-'+expectedRetry).count(),1);
   historyReady=true;

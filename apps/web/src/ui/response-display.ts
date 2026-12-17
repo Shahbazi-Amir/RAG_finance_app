@@ -1,29 +1,46 @@
-export function responseFeatureEnabled(value:string|undefined):boolean{
-  return value?.trim().toLowerCase()!=='false'&&value?.trim()!=='0';
+export type WaitingStageSeconds=readonly [number,number,number,number];
+
+const defaultStageSeconds:WaitingStageSeconds=[0,6,16,30];
+const waitingLabels=[
+  'در حال بررسی سؤال',
+  'جمع‌آوری منابع معتبر',
+  'جمع‌بندی پاسخ',
+  'آماده‌سازی برای ارائه',
+] as const;
+
+export type ResponseDisplaySettings={
+  showCitations:boolean;
+  showDuration:boolean;
+  stageSeconds:WaitingStageSeconds;
+};
+
+export function readResponseDisplaySettings(env:Readonly<Record<string,string|undefined>>={}):ResponseDisplaySettings{
+  const parts=env.UI_WAITING_STAGE_SECONDS?.split(',')??[];
+  const [first,second,third,fourth]=parts.map(part=>Number(part.trim()));
+  const stageSeconds:WaitingStageSeconds=parts.length===4&&parts.every(part=>part.trim()!=='')&&
+    first===0&&first<second&&second<third&&third<fourth&&fourth*1000<=2147483647
+    ?[first,second,third,fourth]:defaultStageSeconds;
+  return {
+    showCitations:env.UI_SHOW_RESPONSE_CITATIONS?.trim().toLowerCase()==='true',
+    showDuration:env.UI_SHOW_RESPONSE_DURATION?.trim().toLowerCase()==='true',
+    stageSeconds,
+  };
 }
 
 export function responseSeconds(milliseconds:number):string{
   return new Intl.NumberFormat('fa-IR',{maximumFractionDigits:1}).format(Math.max(0,milliseconds)/1000)+' ثانیه';
 }
 
-export const showResponseTimer=responseFeatureEnabled(process.env.NEXT_PUBLIC_SHOW_RESPONSE_TIMER);
-export const showCitations=responseFeatureEnabled(process.env.NEXT_PUBLIC_SHOW_CITATIONS);
-
-const waitingStages=[
-  {afterMs:0,label:'در حال بررسی سؤال'},
-  {afterMs:2000,label:'جمع‌آوری منابع معتبر'},
-  {afterMs:5000,label:'جمع‌بندی پاسخ'},
-  {afterMs:8500,label:'آماده‌سازی برای ارائه'},
-] as const;
-
-export function responseWaitingLabel(elapsedMs:number):string{
-  return (waitingStages.findLast(stage=>stage.afterMs<=elapsedMs)??waitingStages[0]).label;
+export function responseWaitingLabel(elapsedMs:number,stageSeconds:WaitingStageSeconds):string{
+  return waitingLabels[Math.max(0,stageSeconds.findLastIndex(seconds=>seconds*1000<=elapsedMs))];
 }
 
-export function trackResponseWaiting(started:number,onChange:(label:string)=>void):()=>void{
+export function trackResponseWaiting(started:number,stageSeconds:WaitingStageSeconds,onChange:(label:string)=>void):()=>void{
   const elapsedMs=Math.max(0,Date.now()-started);
-  onChange(responseWaitingLabel(elapsedMs));
-  const timers=waitingStages.filter(stage=>stage.afterMs>elapsedMs)
-    .map(stage=>setTimeout(()=>onChange(stage.label),stage.afterMs-elapsedMs));
+  onChange(responseWaitingLabel(elapsedMs,stageSeconds));
+  const timers=stageSeconds.flatMap((seconds,index)=>{
+    const remainingMs=seconds*1000-elapsedMs;
+    return remainingMs>0?[setTimeout(()=>onChange(waitingLabels[index]),Math.ceil(remainingMs))]:[];
+  });
   return ()=>timers.forEach(timer=>clearTimeout(timer));
 }

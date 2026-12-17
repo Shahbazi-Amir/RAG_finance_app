@@ -5,6 +5,7 @@ import {productRequest} from '../../src/auth/server/product-session.ts';
 import {stagingRequested} from '../../src/auth/server/private-staging.ts';
 import {SESSION,cookie,csrf,secureBrowser} from '../../src/auth/server/initial-browser.ts';
 import ProductChat from '../../src/ui/product-chat';
+import {readResponseDisplaySettings} from '../../src/ui/response-display';
 import './history.css';
 
 export default async function HistoryPage({searchParams}:{
@@ -48,5 +49,5 @@ export default async function HistoryPage({searchParams}:{
     try{logoutCsrf=csrf(handle);}catch{/* Auth configuration is unavailable. */}
   }
   return <ProductChat logoutCsrf={logoutCsrf} recoverExpiredSession={staging} accountName={accountName}
-    initialSupport={(await searchParams).support==='1'}/>;
+    initialSupport={(await searchParams).support==='1'} responseDisplay={readResponseDisplaySettings(process.env)}/>;
 }

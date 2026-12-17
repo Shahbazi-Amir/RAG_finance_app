@@ -1,24 +1,35 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {responseFeatureEnabled,responseSeconds,trackResponseWaiting} from '../../../apps/web/src/ui/response-display.ts';
+import {readResponseDisplaySettings,responseSeconds,trackResponseWaiting} from '../../../apps/web/src/ui/response-display.ts';
 
-test('response flags default on and accept false or zero',()=>{
-  assert.equal(responseFeatureEnabled(undefined),true);
-  assert.equal(responseFeatureEnabled('true'),true);
-  assert.equal(responseFeatureEnabled(' FALSE '),false);
-  assert.equal(responseFeatureEnabled('0'),false);
-  assert.equal(responseSeconds(4800),'۴٫۸ ثانیه');
+test('runtime response flags are independent and default to hidden',()=>{
+  assert.deepEqual(readResponseDisplaySettings(),{
+    showCitations:false,showDuration:false,stageSeconds:[0,6,16,30],
+  });
+  for(const [citations,duration] of [[true,false],[false,true],[true,true],[false,false]]){
+    assert.deepEqual(readResponseDisplaySettings({
+      UI_SHOW_RESPONSE_CITATIONS:String(citations),UI_SHOW_RESPONSE_DURATION:String(duration),
+    }),{showCitations:citations,showDuration:duration,stageSeconds:[0,6,16,30]});
+  }
+  assert.equal(responseSeconds(47500),'۴۷٫۵ ثانیه');
 });
 
-test('waiting changes at 2, 5 and 8.5 seconds and stays on the last stage',({mock})=>{
+test('runtime stages accept four increasing thresholds starting at zero',()=>{
+  assert.deepEqual(readResponseDisplaySettings({UI_WAITING_STAGE_SECONDS:'0, 1.5, 3, 5'}).stageSeconds,[0,1.5,3,5]);
+  for(const invalid of ['','1,6,16,30','0,6,6,30','0,6,16','0,,16,30','0,6,16,Infinity','0,6,16,2147484']){
+    assert.deepEqual(readResponseDisplaySettings({UI_WAITING_STAGE_SECONDS:invalid}).stageSeconds,[0,6,16,30]);
+  }
+});
+
+test('waiting changes at 6, 16 and 30 seconds and stays on the last stage',({mock})=>{
   mock.timers.enable({apis:['Date','setTimeout'],now:10000});
   const labels=[];
-  const stop=trackResponseWaiting(Date.now(),label=>labels.push(label));
+  const stop=trackResponseWaiting(Date.now(),readResponseDisplaySettings().stageSeconds,label=>labels.push(label));
   assert.deepEqual(labels,['در حال بررسی سؤال']);
   for(const [delay,label] of [
-    [2000,'جمع‌آوری منابع معتبر'],
-    [3000,'جمع‌بندی پاسخ'],
-    [3500,'آماده‌سازی برای ارائه'],
+    [6000,'جمع‌آوری منابع معتبر'],
+    [10000,'جمع‌بندی پاسخ'],
+    [14000,'آماده‌سازی برای ارائه'],
   ]){
     mock.timers.tick(delay-1);
     assert.notEqual(labels.at(-1),label);
@@ -30,11 +41,13 @@ test('waiting changes at 2, 5 and 8.5 seconds and stays on the last stage',({moc
   stop();
 });
 
-test('a resumed wait starts at the current stage and cleanup cancels all remaining updates',({mock})=>{
+test('custom stages drive transitions and cleanup stops a wait before the reply deadline',({mock})=>{
   mock.timers.enable({apis:['Date','setTimeout'],now:10000});
   const labels=[];
-  const stop=trackResponseWaiting(Date.now()-2250,label=>labels.push(label));
+  const {stageSeconds}=readResponseDisplaySettings({UI_WAITING_STAGE_SECONDS:'0,1.5,3,5'});
+  const stop=trackResponseWaiting(Date.now()-1250,stageSeconds,label=>labels.push(label));
+  mock.timers.tick(250);
   stop();
   mock.timers.tick(10000);
-  assert.deepEqual(labels,['جمع‌آوری منابع معتبر']);
+  assert.deepEqual(labels,['در حال بررسی سؤال','جمع‌آوری منابع معتبر']);
 });

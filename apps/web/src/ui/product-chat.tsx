@@ -18,7 +18,8 @@ import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
 import {AnswerMarkdown} from './answer-markdown';
 import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from './coach-panels';
 import type {CoachAccess} from './admin-panels';
-import {responseSeconds,responseWaitingLabel,showCitations,showResponseTimer,trackResponseWaiting} from './response-display';
+import {readResponseDisplaySettings,responseSeconds,responseWaitingLabel,trackResponseWaiting,
+  type ResponseDisplaySettings,type WaitingStageSeconds} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
@@ -83,7 +84,7 @@ function CitationView({citation}:{citation:Citation}){
     <span className="history-note">دلیل انتخاب این منبع در قرارداد فعلی ارائه نشده است.</span>
   </li>;
 }
-function AnswerPanel({answer}:{answer:Answer}){
+function AnswerPanel({answer,showCitations}:{answer:Answer;showCitations:boolean}){
   if(!isVerifiedLiveAnswer(answer))return <p role="status" className="history-note">
     پاسخ نمونه یا تأییدنشده از API دریافت شده و عمداً نمایش داده نمی‌شود.
   </p>;
@@ -103,9 +104,9 @@ function AnswerPanel({answer}:{answer:Answer}){
   </div>;
 }
 
-function ResponseWaiting({started}:{started:number}){
-  const [label,setLabel]=useState(()=>responseWaitingLabel(Date.now()-started));
-  useEffect(()=>trackResponseWaiting(started,setLabel),[started]);
+function ResponseWaiting({started,stageSeconds}:{started:number;stageSeconds:WaitingStageSeconds}){
+  const [label,setLabel]=useState(()=>responseWaitingLabel(Date.now()-started,stageSeconds));
+  useEffect(()=>trackResponseWaiting(started,stageSeconds,setLabel),[started,stageSeconds]);
   return <p className="flex items-center gap-2 text-sm text-muted" dir="rtl" role="status" aria-atomic="true">
     <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-2 border-primary/20 border-t-primary motion-safe:animate-spin"/>{label}
   </p>;
@@ -137,8 +138,8 @@ function QuoteDisclosure({claims}:{claims:StagingLiveResult['claims']}){
 
 type CardControls={csrf?:string;onAdd?:()=>void;onNavigate?:(tab:CoachTab)=>void};
 
-function LiveAnswer({result,onRetry,responseMs,onNavigate,onAdd,csrf}:{result:StagingLiveResult;onRetry?:()=>void;
-  responseMs?:number}&CardControls){
+function LiveAnswer({result,onRetry,responseMs,responseDisplay,onNavigate,onAdd,csrf}:{result:StagingLiveResult;onRetry?:()=>void;
+  responseMs?:number;responseDisplay:ResponseDisplaySettings}&CardControls){
   if(result.state==='CANCELLED')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(result.state==='REVIEW_REQUIRED'||result.state==='UNKNOWN')return <section
     role="status" className="history-answer live-technical-error" data-testid="live-technical-error"
@@ -162,25 +163,25 @@ function LiveAnswer({result,onRetry,responseMs,onNavigate,onAdd,csrf}:{result:St
       ?<AnswerMarkdown text={result.reply ?? ''} renderCard={renderCard}/>:
       result.outcome==='NO_ANSWER'?<p data-testid="live-no-answer" className="live-source-notice" data-error-code="NOT_IN_SOURCES">{NO_ANSWER_MESSAGE}</p>:<>
       <AnswerMarkdown text={result.answer_markdown ?? result.claims.map(claim=>claim.text.trim()).join('\n')} renderCard={renderCard}/>
-      {showCitations&&<QuoteDisclosure claims={result.claims}/>}
+      {responseDisplay.showCitations&&<QuoteDisclosure claims={result.claims}/>}
     </>}
 
     {result.ui_cards?.length?<ChatUiCards cards={result.ui_cards} onNavigate={onNavigate} onAdd={onAdd} csrf={csrf}/>:null}
     {onNavigate&&result.cards?.length?<CoachCards cards={result.cards} onNavigate={onNavigate}/>:null}
-    {showResponseTimer&&responseMs!==undefined&&<time className="response-timer"
+    {responseDisplay.showDuration&&responseMs!==undefined&&<time className="response-timer"
       data-testid="response-duration">{responseSeconds(responseMs)}</time>}
   </section>{reply&&<CopyMessage text={reply}/>}</div>;
 }
 
-function LiveProgress({attempt,onRetry,...cardControls}:{attempt:Attempt;onRetry?:()=>void}&CardControls){
-  if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer result={attempt.live}
+function LiveProgress({attempt,onRetry,responseDisplay,...cardControls}:{attempt:Attempt;onRetry?:()=>void;responseDisplay:ResponseDisplaySettings}&CardControls){
+  if(attempt.live&&attempt.live.state!=='PENDING')return <LiveAnswer responseDisplay={responseDisplay} result={attempt.live}
     onRetry={onRetry} responseMs={attempt.responseMs} {...cardControls}/>;
   if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(isTerminal(attempt.phase))
-    return <LiveAnswer result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
+    return <LiveAnswer responseDisplay={responseDisplay} result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
   if(attempt.phase==='transport_unknown'||attempt.phase==='status_error')
     return <p role="status" className="history-note" dir="rtl">{phaseLabel(attempt)}</p>;
-  return <ResponseWaiting key={attempt.record.created_at} started={attempt.record.created_at}/>;
+  return <ResponseWaiting key={attempt.record.created_at} started={attempt.record.created_at} stageSeconds={responseDisplay.stageSeconds}/>;
 }
 
 // Storage access is optional. Sending requires checkpoint persistence first.
@@ -192,8 +193,8 @@ const settingsTabs={
 } as const;
 type SettingsTab=keyof typeof settingsTabs;
 
-export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName,initialSupport=false}:{
-  logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;
+export default function ProductChat({logoutCsrf,recoverExpiredSession=false,accountName,initialSupport=false,responseDisplay=readResponseDisplaySettings()}:{
+  logoutCsrf?:string;recoverExpiredSession?:boolean;accountName?:string;initialSupport?:boolean;responseDisplay?:ResponseDisplaySettings;
 }){
   const [actionsRevision,setActionsRevision]=useState(0);
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
@@ -1755,16 +1756,16 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
               <article data-testid={'history-message-'+m.id}
                 className={m.role==='user'?'history-user':'history-answer'}>
                 {m.role==='user'?<p className="history-message-text"><BidiText text={m.text}/></p>:
-                  answer?<AnswerPanel answer={answer}/>:
+                  answer?<AnswerPanel showCitations={responseDisplay.showCitations} answer={answer}/>:
                   <p role="status" className="history-note">پاسخ فاقد شاهد معتبر است؛ محتوای آن نمایش داده نمی‌شود.</p>}
               </article>
               {copy&&<CopyMessage text={copy}/>}
             </div>
             {m.role==='user'&&liveMode&&(locallyStoppedMessages.has(m.id)
               ?<p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>:
-              attempt?.retry?<LiveProgress attempt={attempt} onRetry={retry} {...cardControls}/>:
-              liveAnswer?<LiveAnswer result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs} {...cardControls}/>:
-              attempt?<LiveProgress attempt={attempt} onRetry={retry} {...cardControls}/>:
+              attempt?.retry?<LiveProgress responseDisplay={responseDisplay} attempt={attempt} onRetry={retry} {...cardControls}/>:
+              liveAnswer?<LiveAnswer responseDisplay={responseDisplay} result={liveAnswer} onRetry={retry} responseMs={attempt?.responseMs} {...cardControls}/>:
+              attempt?<LiveProgress responseDisplay={responseDisplay} attempt={attempt} onRetry={retry} {...cardControls}/>:
               <article className="history-answer">
                 <p role="status" className="history-note">برای این پرسش نتیجه‌ای در تاریخچه ثبت نشده است.</p>
               </article>)}
@@ -1774,7 +1775,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         {liveMode&&selectedAttempts.filter(a=>!a.messageId||!renderedIds.has(a.messageId)).map(a=>
           <Fragment key={a.record.client_message_id}>
             {a.question&&<div className="message-with-copy message-with-copy--user"><article className="history-user"><p className="history-message-text"><BidiText text={a.question}/></p></article><CopyMessage text={a.question}/></div>}
-            {a.question&&<LiveProgress attempt={a} {...cardControls}/>}
+            {a.question&&<LiveProgress responseDisplay={responseDisplay} attempt={a} {...cardControls}/>}
           </Fragment>)}
         {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
           className="history-answer product-attempt"
@@ -1791,13 +1792,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             </p>}
             <p>این گزارش فنی پاسخ مدل یا استناد قابل‌نمایش نیست.</p>
           </section>}
-          {showCitations&&!liveMode&&a.attemptId&&<RetrievedSourcesPanel
+          {responseDisplay.showCitations&&!liveMode&&a.attemptId&&<RetrievedSourcesPanel
             receipt={a.sources} unavailable={a.sourcesUnavailable}/>}
           {a.engineUnavailable&&<p role="status" className="history-note">
             وضعیت فنی جداگانه در دسترس نیست؛ فقط وضعیت اصلی پیگیری می‌شود.
           </p>}
           {a.phase==='answer_committed'&&a.answer&&
-            !renderedIds.has(a.answer.message_id)&&<AnswerPanel answer={a.answer}/>}
+            !renderedIds.has(a.answer.message_id)&&<AnswerPanel showCitations={responseDisplay.showCitations} answer={a.answer}/>}
           {a.phase==='invalid_answer'&&<p className="history-note">
             محتوای دریافت‌شده از منبع آزمایشی قابل ارائه نیست.
           </p>}
