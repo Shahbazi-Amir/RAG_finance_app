@@ -18,7 +18,7 @@ import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
 import {AnswerMarkdown} from './answer-markdown';
 import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from './coach-panels';
 import type {CoachAccess} from './admin-panels';
-import {responseSeconds,showCitations,showResponseTimer} from './response-display';
+import {responseSeconds,responseWaitingLabel,showCitations,showResponseTimer,trackResponseWaiting} from './response-display';
 import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
@@ -103,15 +103,12 @@ function AnswerPanel({answer}:{answer:Answer}){
   </div>;
 }
 
-function ResponseTimer({started}:{started:number}){
-  const [elapsed,setElapsed]=useState(0);
-  useEffect(()=>{
-    const update=()=>setElapsed(Date.now()-started);
-    update();
-    const timer=window.setInterval(update,100);
-    return ()=>window.clearInterval(timer);
-  },[started]);
-  return <time className="response-timer" aria-live="off" data-testid="response-timer">{responseSeconds(elapsed)}</time>;
+function ResponseWaiting({started}:{started:number}){
+  const [label,setLabel]=useState(()=>responseWaitingLabel(Date.now()-started));
+  useEffect(()=>trackResponseWaiting(started,setLabel),[started]);
+  return <p className="flex items-center gap-2 text-sm text-muted" dir="rtl" role="status" aria-atomic="true">
+    <span aria-hidden="true" className="size-3.5 shrink-0 rounded-full border-2 border-primary/20 border-t-primary motion-safe:animate-spin"/>{label}
+  </p>;
 }
 
 function QuoteDisclosure({claims}:{claims:StagingLiveResult['claims']}){
@@ -181,10 +178,9 @@ function LiveProgress({attempt,onRetry,...cardControls}:{attempt:Attempt;onRetry
   if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(isTerminal(attempt.phase))
     return <LiveAnswer result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
-  return <p className="live-waiting" role="status"><span aria-hidden="true"/>
-    در حال بررسی پرسش...
-    {showResponseTimer&&<ResponseTimer started={attempt.record.created_at}/>}
-  </p>;
+  if(attempt.phase==='transport_unknown'||attempt.phase==='status_error')
+    return <p role="status" className="history-note" dir="rtl">{phaseLabel(attempt)}</p>;
+  return <ResponseWaiting key={attempt.record.created_at} started={attempt.record.created_at}/>;
 }
 
 // Storage access is optional. Sending requires checkpoint persistence first.
@@ -729,12 +725,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }
     }catch(e){
       if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
-      if(!invalidate(e)&&!lost.current&&!liveMode)
+      if(!invalidate(e)&&!lost.current)
         setAttempts(all=>{
           const prev=all[record.client_message_id];
-          return prev&&!isTerminal(prev.phase)?{...all,[record.client_message_id]:
-            {...prev,phase:'status_error',answer:null,live:undefined,engine:null,engineUnavailable:true,
-               sources:null,sourcesUnavailable:true,attemptId:null,messageId:null}}:all;
+          if(!prev||isTerminal(prev.phase)||(prev.live&&prev.live.state!=='PENDING'))return all;
+          return {...all,[record.client_message_id]:liveMode
+            ?{...prev,phase:'status_error'}
+            :{...prev,phase:'status_error',answer:null,live:undefined,engine:null,engineUnavailable:true,
+               sources:null,sourcesUnavailable:true,attemptId:null,messageId:null}};
         });
     }finally{
       try{
