@@ -48,7 +48,7 @@ export async function dailyQuota():Promise<DailyQuota>{
 
 export type ChatErrorCode = 'TIMEOUT'|'UNUSABLE_RESPONSE'|'TEMPORARY_UNAVAILABLE'|
   'NETWORK_OFFLINE'|'QUOTA_OR_SESSION_EXPIRED'|'NOT_IN_SOURCES';
-type FailureReason = 'unauthorized'|'conflict'|'invalid'|'unavailable'|'unknown'|'busy'|'quota'|'offline'|'timeout';
+type FailureReason = 'unauthorized'|'conflict'|'invalid'|'unusable'|'unavailable'|'unknown'|'busy'|'quota'|'offline'|'timeout';
 
 export class HistoryFailure extends Error {
   readonly status:number;
@@ -142,14 +142,18 @@ export function mergeUnique<T>(left:T[],right:T[],key:(value:T)=>string):T[]{
   return [...left,...right.filter(value=>{const id=key(value);if(ids.has(id))return false;ids.add(id);return true;})];
 }
 export async function api(path:string, method:'GET'|'POST'|'PUT'|'PATCH'='GET',payload?:unknown,signal?:AbortSignal,csrf?:string):Promise<unknown>{
-  const timeout=AbortSignal.timeout(method==='GET'?8_000:240_000);
+  return requestChatJson('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
+    ...(method==='PUT'?{keepalive:true}:{}),
+    headers:payload===undefined?undefined:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
+    body:payload===undefined?undefined:JSON.stringify(payload)},method==='GET'?8_000:240_000,signal);
+}
+
+export async function requestChatJson(url:string, options:RequestInit, timeoutMs:number, signal?:AbortSignal):Promise<unknown>{
+  const timeout=AbortSignal.timeout(timeoutMs);
+  const method=options.method??'GET';
   let response:Response;
   try{
-    response=await fetch('/api/history/'+path,{method,cache:'no-store',credentials:'same-origin',
-      signal:signal?AbortSignal.any([signal,timeout]):timeout,
-      ...(method==='PUT'?{keepalive:true}:{}),
-      headers:payload===undefined?undefined:{'Content-Type':'application/json',...(csrf?{'X-CSRF-Token':csrf}:{})},
-      body:payload===undefined?undefined:JSON.stringify(payload)});
+    response=await fetch(url,{...options,signal:signal?AbortSignal.any([signal,timeout]):timeout});
   }catch(error){
     const transportLost=typeof navigator!=='undefined'&&
       (navigator.onLine===false||(error instanceof TypeError&&!signal?.aborted));
@@ -174,9 +178,9 @@ export async function api(path:string, method:'GET'|'POST'|'PUT'|'PATCH'='GET',p
       }
     }
     const code=response.headers.get('X-Chat-Error-Code');
-    if(code==='UNUSABLE_RESPONSE')throw new HistoryFailure(response.status,'invalid');
+    if(response.status===504||code==='TIMEOUT')throw new HistoryFailure(response.status,'timeout');
+    if(code==='UNUSABLE_RESPONSE')throw new HistoryFailure(response.status,'unusable');
     if(code==='TEMPORARY_UNAVAILABLE')throw new HistoryFailure(response.status,'unavailable');
-    if(response.status===504||code==='TIMEOUT')throw new HistoryFailure(504,'timeout');
     throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
   }
   try{return await response.json();}
@@ -670,10 +674,12 @@ export function historyErrorCode(err:unknown):ChatErrorCode {
     if(err.reason==='unauthorized'||err.reason==='quota')return 'QUOTA_OR_SESSION_EXPIRED';
     if(err.reason==='offline')return 'NETWORK_OFFLINE';
     if(err.reason==='timeout')return 'TIMEOUT';
-    if(err.reason==='invalid')return 'UNUSABLE_RESPONSE';
+    if(err.reason==='invalid'||err.reason==='unusable')return 'UNUSABLE_RESPONSE';
   }
   return 'TEMPORARY_UNAVAILABLE';
 }
+
+export const CHAT_CONNECTION_MESSAGE='اتصال به سرور برقرار نیست؛ پس از وصل شدن اینترنت دوباره تلاش کنید.';
 
 export function failureLabel(err:unknown):string{
   if(!(err instanceof HistoryFailure))return 'خطای نامشخص؛ وضعیت ثبت تأیید نشده است.';
@@ -685,7 +691,8 @@ export function failureLabel(err:unknown):string{
     const wait=seconds>=60?`حدود ${Math.ceil(seconds/60).toLocaleString('fa-IR')} دقیقهٔ دیگر`:'چند دقیقهٔ دیگر';
     return `سامانه در حال حاضر شلوغ است؛ لطفاً ${wait} دوباره تلاش کنید.`;
   }
-  if(err.reason==='offline')return 'اتصال اینترنت قطع است یا ارتباط با سامانه برقرار نمی‌شود. پس از برقراری اتصال دوباره تلاش کنید.';
+  if(err.reason==='offline')return CHAT_CONNECTION_MESSAGE;
+  if(err.reason==='unusable')return 'پاسخ قابل‌استفاده برنگشت';
   if(err.reason==='timeout')return 'زمان پاسخ‌دهی سرویس به پایان رسید. وضعیت ثبت پیام هنوز مشخص نیست.';
   if(err.reason==='conflict')return 'تعارض درخواست؛ این پیام ثبت موفق جدید نیست.';
   if(err.reason==='unknown')return 'نتیجهٔ شبکه نامعلوم است؛ ثبت پیام تأیید نشده است.';

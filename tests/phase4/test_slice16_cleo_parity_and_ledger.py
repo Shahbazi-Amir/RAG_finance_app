@@ -76,3 +76,49 @@ def test_onboarding_widgets_owner_scope_and_idempotent_ingestion(database):
             assert latest_snapshot(database, "cleo-other") is None
         finally:
             database.row_factory = original
+
+
+@pytest.mark.parametrize(("failure", "status", "code"), [
+    (TimeoutError("private deadline"), 504, "TIMEOUT"),
+    (OSError("private provider error"), 503, "TEMPORARY_UNAVAILABLE"),
+    ("session", 401, "QUOTA_OR_SESSION_EXPIRED"),
+])
+def test_coach_http_errors_preserve_public_chat_codes(failure, status, code):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from apps.api.product_session_api import _HISTORY_ERRORS, _history_error
+    from apps.api.routers.cleo import build_cleo_router
+    from src.phase3.auth.transactional_admission import DeviceSessionRejected
+
+    def signed(*args):
+        if failure == "session":
+            raise DeviceSessionRejected()
+        raise failure
+
+    app = FastAPI()
+    app.include_router(build_cleo_router(signed, _HISTORY_ERRORS, _history_error))
+    with TestClient(app) as client:
+        response = client.post("/v1/coach/turns", json={"question": "بودجه"})
+    assert response.status_code == status
+    assert response.headers["X-Chat-Error-Code"] == code
+    assert "private" not in response.text
+    if status == 401:
+        assert response.headers["X-Product-Session-Invalid"] == "1"
+
+
+@pytest.mark.parametrize(("result", "code"), [
+    ({"state": "READY", "outcome": "NO_ANSWER", "claims": []}, "NOT_IN_SOURCES"),
+    ({"state": "REVIEW_REQUIRED", "outcome": None, "claims": [],
+      "failure": "NO_USABLE_RESPONSE"}, "UNUSABLE_RESPONSE"),
+    ({"state": "UNKNOWN", "outcome": None, "claims": [], "failure": "TIMEOUT"}, "TIMEOUT"),
+    ({"state": "UNKNOWN", "outcome": None, "claims": [],
+      "failure": "PROVIDER_UNAVAILABLE"}, "TEMPORARY_UNAVAILABLE"),
+])
+def test_existing_history_wire_keeps_terminal_outcomes_distinct(result, code):
+    from apps.api.product_session_api import _live_result_wire
+
+    response = _live_result_wire(result)
+    assert response["error_code"] == code
+    assert response["state"] == result["state"]
+    assert response["outcome"] == result["outcome"]

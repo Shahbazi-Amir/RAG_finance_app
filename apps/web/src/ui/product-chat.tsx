@@ -5,7 +5,7 @@ import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,requestCoach
 import {Icon,ShellProgress,academyHref,useShellRail} from './shell-icons';
 import Link from 'next/link';
 import {api,decodeCoachCards,conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
-  failureLabel,historyErrorCode,type ChatErrorCode,mergeUnique,folders,updateFolder,type Folder,type ConversationSidebar,type ConversationView,type SidebarMutation,type MessageView,
+  failureLabel,CHAT_CONNECTION_MESSAGE,historyErrorCode,type ChatErrorCode,mergeUnique,folders,updateFolder,type Folder,type ConversationSidebar,type ConversationView,type SidebarMutation,type MessageView,
   type AnswerView,type DailyQuota,type HistoryStatus,type EngineStatus,type RetrievedSources,type StagingLiveResult} from '../history/client';
 import type {Answer,Citation} from '../mock/transport';
 import {verifiedSourceUrl,verifiedSourceLocatorLabel,verifiedSourceTypeLabel} from './source-locator';
@@ -838,9 +838,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const refreshHistory=useCallback(async (forceThread=false)=>{
     if(await loadList()){
       setError('');setErrorCode(undefined);
+      setConnectionFailure('coach',false);
       if(forceThread||threadWarning===selected||connectionFailures.has(`thread:${selected}`))await loadThread(selected);
     }
-  },[loadList,loadThread,selected,threadWarning,connectionFailures]);
+  },[loadList,loadThread,selected,threadWarning,connectionFailures,setConnectionFailure]);
   useEffect(()=>{
     // A read-only identity heartbeat detects a revoked session or account
     // rotation even when no Attempt is pending. It never dispatches C018.
@@ -1091,6 +1092,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   }
   async function submitCoach(question:string,tool?:CoachTool){
     if(!logoutCsrf||!canUseCoach||!question||coachPending.current||lost.current)return;
+    if(navigator.onLine===false){setConnectionFailure('browser',true);return;}
     const threadId=selected;
     const identity=JSON.stringify([threadId,question,tool,lesson]);
     const key=coachRetry.current?.identity===identity?coachRetry.current.key:crypto.randomUUID();
@@ -1099,6 +1101,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     try{
       const result=await requestCoachTurn({question,idempotency_key:key,tool,lesson:tool==='lesson'?lesson:undefined},logoutCsrf);
       if(lost.current)return;
+      setConnectionFailure('coach',false);
       coachRetry.current=null;
       if(result===null){void submitQuestion(question);return;}
       setCoachTurns(current=>({...current,[threadId]:[...(current[threadId]??[]),
@@ -1107,7 +1110,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(result.needs_snapshot)openOnboarding();
       if(result.widgets.some(widget=>widget.kind==='snapshot_delta'))window.dispatchEvent(new Event('coach-context-updated'));
     }catch(cause){
-      if(!lost.current&&!invalidate(cause))setError('پاسخ مربی دریافت نشد. دوباره تلاش کنید.');
+      if(lost.current||invalidate(cause))return;
+      if(cause instanceof HistoryFailure&&cause.reason==='offline'){
+        setConnectionFailure('coach',true);
+      }else{
+        if(cause instanceof HistoryFailure&&cause.reason==='quota'&&cause.dailyQuota)setQuota(cause.dailyQuota);
+        setErrorCode(historyErrorCode(cause));setError(failureLabel(cause));
+      }
     }finally{coachPending.current=false;setCoachBusy(false);}
   }
   async function submitQuestion(question:string,retryMessage?:string){
@@ -1260,7 +1269,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const answers=new Map((messagesFor?.answers??[]).map(a=>[a.messageId,a.payload]));
   const selectedAttempts=verifiedPage?Object.values(attempts).filter(a=>a.viewId===selected):[];
   const connectionWarning=!sessionInvalidated&&(
-    ['browser','capability','list',`thread:${selected}`].some(source=>connectionFailures.has(source))||
+    ['browser','capability','list','coach',`thread:${selected}`].some(source=>connectionFailures.has(source))||
     selectedAttempts.some(a=>!isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')&&
       connectionFailures.has(`status:${a.record.client_message_id}`)));
   const stoppable=selectedAttempts.find(a=>!isTerminal(a.phase)&&
@@ -1777,7 +1786,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </p>}
       {error&&<p className="history-error" role="alert" data-error-code={errorCode}>{error}</p>}
       {connectionWarning&&<p role="status" className="text-sm text-muted-foreground" data-testid="chat-connection-warning">
-        اتصال به سرور برقرار نیست؛ پس از وصل شدن اینترنت دوباره تلاش کنید.
+        {CHAT_CONNECTION_MESSAGE}
       </p>}
       {!connectionWarning&&(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
         data-testid="history-owner-revalidation-required" className="history-note history-read-warning" data-error-code="TEMPORARY_UNAVAILABLE">

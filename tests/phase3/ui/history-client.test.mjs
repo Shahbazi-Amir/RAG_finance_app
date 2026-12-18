@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {
  HistoryFailure,newSend,newCreate,mergeUnique,sendMessage,createConversation,
- recoverStatus,recoverLiveResult,conversations,messages,failureLabel,historyErrorCode
+ recoverStatus,recoverLiveResult,conversations,messages,failureLabel,historyErrorCode,requestChatJson,CHAT_CONNECTION_MESSAGE
 } from '../../../apps/web/src/history/client.ts';
 import {conformsToProductV1} from '../../../apps/web/src/history/product-validation.ts';
 import {liveTechnicalFailureLabel} from '../../../apps/web/src/ui/answer-visibility.ts';
@@ -378,4 +378,39 @@ test('browser fetch network rejection is distinct from an HTTP service outage',a
  const question=newSend('پرسش مالی چیست؟',null);
  await withFetch(async()=>{throw new TypeError('network error');},
   async()=>assert.rejects(()=>sendMessage(question),error=>historyErrorCode(error)==='NETWORK_OFFLINE'));
+});
+
+
+test('coach and history share distinct HTTP errors without treating unusable replies as owner mismatch',async()=>{
+ const expected=[
+  [504,'TEMPORARY_UNAVAILABLE','timeout',/زمان پاسخ‌دهی/],
+  [502,'UNUSABLE_RESPONSE','unusable',/پاسخ قابل‌استفاده/],
+  [503,'TEMPORARY_UNAVAILABLE','unavailable',/موقتاً/],
+  [401,'QUOTA_OR_SESSION_EXPIRED','unauthorized',/ورود/],
+ ];
+ for(const path of ['/api/coach/turns','/api/history/messages']){
+  for(const [status,code,reason,label] of expected){
+   await withFetch(async()=>new Response('{}',{status,headers:{'X-Chat-Error-Code':code}}),
+    ()=>assert.rejects(()=>requestChatJson(path,{method:'POST'},1000),error=>{
+     assert.equal(error.reason,reason);
+     assert.match(failureLabel(error),label);
+     return true;
+    }));
+  }
+  await withFetch(async()=>reply({code:'DAILY_QUOTA_EXCEEDED',daily_quota:{limit:10,remaining:0}},429),
+   ()=>assert.rejects(()=>requestChatJson(path,{method:'POST'},1000),error=>{
+    assert.equal(error.reason,'quota');
+    assert.match(failureLabel(error),/۱۰ پرسش/);
+    return true;
+   }));
+  await withFetch(async()=>{throw new TypeError('network lost');},
+   ()=>assert.rejects(()=>requestChatJson(path,{method:'POST'},1000),error=>{
+    assert.equal(historyErrorCode(error),'NETWORK_OFFLINE');
+    assert.equal(failureLabel(error),CHAT_CONNECTION_MESSAGE);
+    return true;
+   }));
+ }
+ await withFetch(async()=>reply(null),async()=>{
+  assert.equal(await requestChatJson('/api/coach/turns',{method:'POST'},1000),null);
+ });
 });

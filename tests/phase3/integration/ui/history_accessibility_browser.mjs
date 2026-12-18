@@ -325,7 +325,7 @@ try {
   const noAnswer=log.getByTestId('live-no-answer');
   await noAnswer.waitFor();
   assert.equal(await noAnswer.getAttribute('data-error-code'),'NOT_IN_SOURCES');
-  assert.match(await noAnswer.textContent(),/منابع متقن.*پاسخ مستندی پیدا نشد/);
+  assert.match(await noAnswer.textContent(),/^برای این پرسش در منابع فعلی پاسخ مستندی پیدا نشد/);
   await composer.fill('پرسش بعدی آماده است');
   assert.equal(await send.isEnabled(),true);
   assert.equal(writes,3,'History recovery issued no duplicate POST');

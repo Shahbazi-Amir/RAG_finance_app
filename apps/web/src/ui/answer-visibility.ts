@@ -7,8 +7,8 @@ import type {Answer,Source} from '../mock/transport';
 import {verifiedSourceLocatorLabel} from './source-locator.ts';
 
 export const NO_ANSWER_MESSAGE =
-  'این دستیار فقط به پرسش‌های سواد مالی و بر پایهٔ منابع متقن پاسخ می‌دهد. '+
-  'برای این پرسش در منابع فعلی پاسخ مستندی پیدا نشد؛ می‌توانید پرسش مشخص‌تری در حوزهٔ سواد مالی بپرسید.';
+  'برای این پرسش در منابع فعلی پاسخ مستندی پیدا نشد. '+
+  'پاسخ‌های دانشی بر پایهٔ شواهد همین منابع تهیه می‌شوند. می‌توانید پرسش را دقیق‌تر مطرح کنید.';
 
 function trustedCitationSource(source:Source):boolean{
   return verifiedSourceLocatorLabel(source)!==null;

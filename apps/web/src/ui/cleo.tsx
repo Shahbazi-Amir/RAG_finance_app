@@ -6,7 +6,7 @@ import {Button} from '../components/ui/button';
 import {Badge} from '../components/ui/badge';
 import {Card} from '../components/ui/card';
 import {Progress} from '../components/ui/progress';
-import {HistoryFailure} from '../history/client';
+import {HistoryFailure,requestChatJson,failureLabel} from '../history/client';
 import {cn} from '../lib/utils';
 import {BidiText} from './answer-markdown';
 import {amountInToman,CurrencyInput} from './money-field';
@@ -73,16 +73,14 @@ export function decodeCoachReply(value:unknown):CoachReply|null{
     needs_snapshot:value.needs_snapshot===true};
 }
 async function request(path:string,method:'POST'|'PATCH',body:unknown,csrf:string){
-  const response=await fetch('/api/coach/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-    cache:'no-store',body:JSON.stringify(body),signal:AbortSignal.timeout(12_000)});
-  if(!response.ok)throw new HistoryFailure(response.status,response.status===409?'conflict':'unknown');
-  return response.json() as Promise<unknown>;
+  return requestChatJson('/api/coach/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
+    cache:'no-store',credentials:'same-origin',body:JSON.stringify(body)},12_000);
 }
 export async function requestCoachTurn(command:CoachCommand,csrf:string){
   const result=await request('turns','POST',command,csrf);
   if(result===null)return null;
   const decoded=decodeCoachReply(result);
-  if(!decoded)throw new Error('Invalid coach response');
+  if(!decoded)throw new HistoryFailure(200,'unusable');
   return decoded;
 }
 
@@ -239,7 +237,7 @@ export function OnboardingWizard({csrf,auto,onComplete,dialogRef}:{
       dialogRef.current?.close();setStep(0);setConcern('');setValues(['','','','']);key.current='';
       window.dispatchEvent(new Event('coach-context-updated'));
       onComplete(result);
-    }catch(cause){setError(persianError(cause));}
+    }catch(cause){setError(cause instanceof HistoryFailure?failureLabel(cause):persianError(cause));}
     finally{setBusy(false);}
   }
   return <UnifiedModal ref={dialogRef} title="سنجش سریع ۹۰ثانیه‌ای">

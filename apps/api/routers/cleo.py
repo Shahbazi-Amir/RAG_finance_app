@@ -32,6 +32,9 @@ def build_cleo_router(signed, history_errors, history_error):
                 return JSONResponse({"error": "EVENT_IDEMPOTENCY_CONFLICT"}, 409, no_store)
             except (ValueError, RecursionError):
                 return JSONResponse({"error": "INVALID_COACH_INPUT"}, 422, no_store)
+            except TimeoutError:
+                return JSONResponse({"error": "COACH_TIMEOUT"}, 504,
+                                    {**no_store, "X-Chat-Error-Code": "TIMEOUT"})
             except history_errors as exc:
                 return history_error(exc)
             return JSONResponse(result, headers=no_store)
