@@ -12,8 +12,12 @@ import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
 function coachOperation(parts:string[],method:string):CoachOperation|undefined{
-  if(method==='GET'&&parts.length===3&&parts[0]==='coach'&&parts[1]==='turns'&&parts[2]==='status')return 'coach-turn-status';
+  if(method==='GET'&&parts.length===3&&parts[0]==='coach'&&parts[1]==='turns'){
+    if(parts[2]==='status')return 'coach-turn-status';
+    if(parts[2]==='history')return 'coach-turn-history';
+  }
   if(parts[0]==='coach'&&method==='POST'){
+    if(parts.length===3&&parts[1]==='turns'&&parts[2]==='cancel')return 'coach-turn-cancel';
     if(parts.length===2&&parts[1]==='turns')return 'coach-turn';
     if(parts.length===3&&parts[1]==='events'&&parts[2]==='ingest')return 'coach-event';
   }
@@ -173,7 +177,13 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     let multipart:{bytes:Uint8Array;contentType:string}|undefined;
     if(coach){
       if(coach==='coach-turn-status'&&query.size!==1)return new Response(null,{status:422,headers:noStore});
-      if(coach==='worksheet-list'){
+      if(coach==='coach-turn-history'){
+        const id=query.get('conversation_id'),ids=query.get('message_ids')?.split(',')??[];
+        if(query.size!==2||!id||!/^[A-Za-z0-9_-]{1,64}$/.test(id)||ids.length<1||ids.length>100||
+           new Set(ids).size!==ids.length||ids.some(mid=>!/^[A-Za-z0-9_-]{1,64}$/.test(mid)))
+          return new Response(null,{status:422,headers:noStore});
+        signedQuery='?'+new URLSearchParams({conversation_id:id,message_ids:ids.join(',')});
+      }else if(coach==='worksheet-list'){
         const kind=query.get('worksheet_type');
         if(query.size!==Number(kind!==null)||kind!==null&&
            !['purchase_filter','investment_charter','risk_insurance_checklist','money_beliefs'].includes(kind))

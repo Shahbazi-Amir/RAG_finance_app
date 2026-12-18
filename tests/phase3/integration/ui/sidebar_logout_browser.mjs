@@ -47,6 +47,21 @@ try {
       res.end(JSON.stringify({...listFixture,page:{...listFixture.page,limit:Number(req.url.split("=")[1])}}));
       return;
     }
+    if(req.method==='GET'&&req.url==='/v1/coach/turns/history?conversation_id=thread-fixture&message_ids=msg_1%2Cmsg_2'){
+      assert.match(req.headers.authorization,/^BFF-Assertion /);
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({conversation_id:'thread-fixture',owner_user_id:'fixture-owner',results:{}}));
+      return;
+    }
+    if(req.method==='POST'&&req.url==='/v1/coach/turns/cancel'){
+      assert.match(req.headers.authorization,/^BFF-Assertion /);
+      let body='';
+      for await(const part of req)body+=part;
+      assert.deepEqual(JSON.parse(body),{idempotency_key:'fixture-cancel-key'});
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({state:'CANCELLED'}));
+      return;
+    }
     if (req.method==='POST'&&req.url==='/v1/conversations/thread-fixture/soft-delete') {
       let size=0;
       for await (const chunk of req) size+=chunk.length;
@@ -191,16 +206,36 @@ try {
     await page.goto(origin + (mobile ? '/history' : '/'));
     if (mobile) await page.getByRole('button', {name:'بازکردن فهرست گفت‌وگوها'}).click();
     assert.equal((await context.request.get(origin+'/api/history/conversations?limit=2')).status(),200);
+    const coachPage=await context.request.get(origin+'/api/coach/turns/history?conversation_id=thread-fixture&message_ids=msg_1%2Cmsg_2');
+    assert.equal(coachPage.status(),200);
+    assert.deepEqual((await coachPage.json()).results,{});
+    assert.equal((await context.request.get(origin+'/api/coach/turns/history?conversation_id=thread-fixture&message_ids=msg_1%2Cmsg_1')).status(),422);
+    const cancelled=await page.evaluate(async()=>{
+      const body=JSON.stringify({idempotency_key:'fixture-cancel-key'});
+      const rejected=await fetch('/api/coach/turns/cancel',{method:'POST',
+        headers:{'Content-Type':'application/json'},body});
+      const csrf=document.querySelector('form[action="/api/auth/logout"] input[name=csrf]').value;
+      const response=await fetch('/api/coach/turns/cancel',{method:'POST',
+        headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body});
+      return {rejected:rejected.status,status:response.status,receipt:await response.json()};
+    });
+    assert.deepEqual(cancelled,{rejected:403,status:200,receipt:{state:'CANCELLED'}});
     const submit = page.getByTestId('sidebar-logout');
     const account=page.getByTestId('sidebar-account');
     const accountMenu=page.getByRole('menu',{name:'منوی حساب کاربری'});
     const openAccount=()=>account.click();
     await account.waitFor();
-    await account.getByText(displayName,{exact:true}).waitFor();
+    await openAccount();
+    await accountMenu.getByText(displayName,{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await accountMenu.waitFor({state:'hidden'});
     assert.doesNotMatch(await account.textContent(),/پایلوت/);
     await page.reload();
     if(mobile)await page.getByRole('button',{name:'بازکردن فهرست گفت‌وگوها'}).click();
-    await account.getByText(displayName,{exact:true}).waitFor();
+    await openAccount();
+    await accountMenu.getByText(displayName,{exact:true}).waitFor();
+    await page.keyboard.press('Escape');
+    await accountMenu.waitFor({state:'hidden'});
     assert.equal((await context.request.get(origin + '/api/auth/logout')).status(), 405);
     const row=page.getByTestId('conversation-thread-fixture');
     const menu=page.getByRole('menu',{name:'گزینه‌های گفت‌وگو'});
@@ -237,7 +272,7 @@ try {
       await page.mouse.click(12,12);
       await accountMenu.waitFor({state:'hidden'});
       assert.equal(await page.locator('.history-sidebar-scroll').evaluate(
-        el=>getComputedStyle(el).scrollbarWidth),'thin');
+        el=>getComputedStyle(el).scrollbarWidth),'none');
       await openAccount();
       await accountMenu.getByRole('menuitem',{name:'تنظیمات'}).click();
       const settingsDialog=page.getByRole('dialog',{name:'تنظیمات'});
@@ -317,7 +352,7 @@ try {
       const folderMenu=page.getByRole('menu',{name:'گزینه‌های پوشهٔ بودجه'});
       await folderTrigger.click();
       await folderMenu.waitFor();
-      assert.deepEqual(await folderMenu.getByRole('menuitem').allTextContents(),['تغییر نام پوشه','حذف پوشه']);
+      assert.deepEqual(await folderMenu.getByRole('menuitem').allTextContents(),['گفت‌وگوی جدید','تغییر نام پوشه','حذف پوشه']);
       assert.deepEqual(await folderMenu.evaluate(el=>{
         const style=getComputedStyle(el);
         const deletion=getComputedStyle(el.querySelector('.folder-delete'));
@@ -412,7 +447,7 @@ try {
       assert.equal(await row.evaluate(el=>el===document.activeElement),true);
       await row.press('Shift+F10');
       await menu.waitFor();
-      await page.locator('#product-main').click();
+      await page.locator('.history-message-pane').click({position:{x:10,y:10}});
       await menu.waitFor({state:'hidden'});
       await row.click({button:'right'});
     }

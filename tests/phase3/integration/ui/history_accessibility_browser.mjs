@@ -199,10 +199,8 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await drawer.isVisible(), true);
   await drawer.getByTestId('conversation-'+ids[1]).click();
-  await drawer.waitFor({state:'hidden'});
+  assert.equal(await drawer.isVisible(),true);
   assert.equal(await page.locator('.history-main').evaluate(el => el.inert), false);
-  await trigger.click();
-  await drawer.waitFor({state:'visible'});
   await drawer.getByRole('button', {name:'بستن فهرست',exact:true}).click();
   await drawer.waitFor({state:'hidden'});
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false');

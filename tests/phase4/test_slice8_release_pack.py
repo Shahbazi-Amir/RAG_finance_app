@@ -29,6 +29,7 @@ CREATE SCHEMA auth_l1;
 CREATE SCHEMA history_l1;
 CREATE TABLE auth_l1.owners(owner_id text PRIMARY KEY);
 CREATE TABLE history_l1.folders(owner_id text);
+CREATE TABLE history_l1.messages(owner_id text,conversation_id text,id text, UNIQUE(owner_id,conversation_id,id));
 INSERT INTO auth_l1.owners VALUES ('owner-one');
 """
 

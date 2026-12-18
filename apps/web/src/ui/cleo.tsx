@@ -24,10 +24,10 @@ type Quiz={kind:'micro_quiz';title:string;tip:string;question:string;options:str
 type Delta={kind:'snapshot_delta';event_type:string;source:'chat'|'sms';previous_toman:string;new_toman:string;
   score_before:number|null;score_after:number|null;score_change:number|null};
 export type Widget=Health|Checklist|Quiz|Delta;
-export type CoachReply={reply:string;widgets:Widget[];needs_snapshot?:boolean};
+export type CoachReply={reply:string;widgets:Widget[];needs_snapshot?:boolean;history?:{conversation_id:string;message_id:string}};
 export type CoachTool='health'|'actions'|'lesson';
 export type CoachCommand={question:string;idempotency_key:string;tool?:CoachTool|'onboarding';lesson?:string[];
-  connected?:boolean;profile?:Record<string,string>;concern?:string};
+  connected?:boolean;profile?:Record<string,string>;concern?:string;conversation_id?:string|null};
 
 const fa=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 const eventLabels:Record<string,string>={
@@ -69,31 +69,60 @@ function validWidget(value:unknown):value is Widget{
 }
 export function decodeCoachReply(value:unknown):CoachReply|null{
   if(!object(value)||typeof value.reply!=='string'||!value.reply.trim()||value.reply.length>4000)return null;
+  const history=value.history;
+  const validId=(id:unknown):id is string=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(id);
+  if(history!==undefined&&(!object(history)||!validId(history.conversation_id)||!validId(history.message_id)))return null;
   return {reply:value.reply,widgets:Array.isArray(value.widgets)?value.widgets.slice(0,4).filter(validWidget):[],
-    needs_snapshot:value.needs_snapshot===true};
+    needs_snapshot:value.needs_snapshot===true,
+    ...(object(history)?{history:{conversation_id:history.conversation_id as string,message_id:history.message_id as string}}:{})};
 }
-async function request(path:string,method:'POST'|'PATCH',body:unknown,csrf:string){
+async function request(path:string,method:'POST'|'PATCH',body:unknown,csrf:string,signal?:AbortSignal){
   return requestChatJson('/api/coach/'+path,{method,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},
-    cache:'no-store',credentials:'same-origin',body:JSON.stringify(body)},12_000);
+    cache:'no-store',credentials:'same-origin',body:JSON.stringify(body)},12_000,signal);
 }
-export async function requestCoachTurn(command:CoachCommand,csrf:string){
-  const result=await request('turns','POST',command,csrf);
+export async function requestCoachTurn(command:CoachCommand,csrf:string,signal?:AbortSignal){
+  const result=await request('turns','POST',command,csrf,signal);
   if(result===null)return null;
   const decoded=decodeCoachReply(result);
   if(!decoded)throw new HistoryFailure(200,'unusable');
   return decoded;
 }
 
-export async function recoverCoachTurn(key:string,signal?:AbortSignal):Promise<
-  {state:'UNKNOWN'}|{state:'READY';question:string;result:CoachReply|null}>{
-  const result=await requestChatJson('/api/coach/turns/status?'+new URLSearchParams({idempotency_key:key}),
-    {method:'GET',cache:'no-store',credentials:'same-origin'},8000,signal);
+type CoachReceipt={state:'UNKNOWN'}|{state:'CANCELLED'}|{state:'READY';question:string;result:CoachReply|null};
+function decodeCoachReceipt(result:unknown):CoachReceipt{
   if(object(result)&&result.state==='UNKNOWN')return {state:'UNKNOWN'};
+  if(object(result)&&result.state==='CANCELLED')return {state:'CANCELLED'};
   if(object(result)&&result.state==='READY'&&typeof result.question==='string'&&result.question.length<=2000){
     const reply=result.result===null?null:decodeCoachReply(result.result);
     if(result.result===null||reply)return {state:'READY',question:result.question,result:reply};
   }
   throw new HistoryFailure(200,'unusable');
+}
+
+export async function recoverCoachTurn(key:string,signal?:AbortSignal):Promise<CoachReceipt>{
+  return decodeCoachReceipt(await requestChatJson('/api/coach/turns/status?'+new URLSearchParams({idempotency_key:key}),
+    {method:'GET',cache:'no-store',credentials:'same-origin'},8000,signal));
+}
+export async function cancelCoachTurn(key:string,csrf:string):Promise<CoachReceipt>{
+  return decodeCoachReceipt(await request('turns/cancel','POST',{idempotency_key:key},csrf));
+}
+
+export async function readCoachHistory(conversationId:string,owner:string,messageIds:string[]):Promise<Record<string,CoachReply>>{
+  if(!messageIds.length)return {};
+  const data=await requestChatJson('/api/coach/turns/history?'+new URLSearchParams({
+    conversation_id:conversationId,message_ids:messageIds.join(',')
+  }),{method:'GET',cache:'no-store',credentials:'same-origin'},8000);
+  if(!object(data)||data.conversation_id!==conversationId||data.owner_user_id!==owner)
+    throw new HistoryFailure(0,'invalid');
+  if(!object(data.results))throw new HistoryFailure(200,'unusable');
+  const results:Record<string,CoachReply>=Object.create(null);
+  for(const [id,value] of Object.entries(data.results)){
+    const reply=decodeCoachReply(value);
+    if(!messageIds.includes(id)||!reply||reply.history?.conversation_id!==conversationId||reply.history?.message_id!==id)
+      throw new HistoryFailure(200,'unusable');
+    results[id]=reply;
+  }
+  return results;
 }
 
 export const QUICK_COACH_TOOLS=[
@@ -219,8 +248,8 @@ const fields=[
 ] as const;
 const concerns=[['debt','فشار اقساط'],['reserve','نداشتن صندوق اضطراری'],['inflation','سرمایه‌گذاری در تورم']] as const;
 
-export function OnboardingWizard({csrf,auto,onComplete,dialogRef}:{
-  csrf:string;auto:boolean;onComplete:(reply:CoachReply)=>void;dialogRef:React.RefObject<HTMLDialogElement|null>;
+export function OnboardingWizard({csrf,auto,onComplete,dialogRef,conversationId}:{
+  csrf:string;auto:boolean;onComplete:(reply:CoachReply)=>void;dialogRef:React.RefObject<HTMLDialogElement|null>;conversationId?:string|null;
 }){
   const opened=useRef(false);
   const key=useRef('');
@@ -244,7 +273,7 @@ export function OnboardingWizard({csrf,auto,onComplete,dialogRef}:{
     try{
       const profile=Object.fromEntries(fields.map(([field],position)=>[field,amountInToman(values[position],'toman')!.toString()]));
       const result=await requestCoachTurn({question:'سنجش سریع ۹۰ثانیه‌ای',idempotency_key:key.current||=crypto.randomUUID(),
-        tool:'onboarding',concern,profile:{...profile,currency_input_unit:'toman'}},csrf);
+        tool:'onboarding',concern,profile:{...profile,currency_input_unit:'toman'},conversation_id:conversationId},csrf);
       if(!result)throw new Error('Missing onboarding response');
       dialogRef.current?.close();setStep(0);setConcern('');setValues(['','','','']);key.current='';
       window.dispatchEvent(new Event('coach-context-updated'));

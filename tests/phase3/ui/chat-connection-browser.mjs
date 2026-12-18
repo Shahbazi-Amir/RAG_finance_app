@@ -42,9 +42,14 @@ let disabled=false;
 let coachMode=false;
 let coachStatus=200;
 const coachKeys=[];
+const heldCoach=new Map();
+const cancelledCoach=new Set();
 let recoverableCoachKey;
+const recoveryReads=[];
 const folderId="a".repeat(32);
 let folderMode=false,moved=false,created=false;
+let linkedMode=false;
+const linkedResults={};
 let capabilitiesFailed=0;
 let statusFailed=0;
 const errors=[];
@@ -79,13 +84,37 @@ try{
   });
   async function serve({requestId,request}){
     const path=new URL(request.url).pathname;
+    if(coachMode&&path==='/api/coach/turns/history'){
+      const query=new URL(request.url).searchParams;
+      const ids=query.get('message_ids').split(',');
+      return fulfill(requestId,{conversation_id:query.get('conversation_id'),owner_user_id:conversations.scope_user_id,
+        results:Object.fromEntries(ids.filter(id=>linkedResults[id]).map(id=>[id,linkedResults[id]]))});
+    }
+    if(coachMode&&path==='/api/coach/turns/cancel'){
+      const key=JSON.parse(request.postData).idempotency_key;
+      cancelledCoach.add(key);
+      return fulfill(requestId,{state:'CANCELLED'});
+    }
     if(coachMode&&path==='/api/coach/turns/status'){
       const key=new URL(request.url).searchParams.get('idempotency_key');
+      recoveryReads.push(key);
+      if(cancelledCoach.has(key))return fulfill(requestId,{state:'CANCELLED'});
       return fulfill(requestId,key===recoverableCoachKey?{state:'READY',question:'تحلیل وضعیت مالی من',
         result:{reply:'پاسخ بازیابی‌شدهٔ مربی',widgets:[]}}:{state:'UNKNOWN'});
     }
     if(coachMode&&path==='/api/coach/turns'){
-      coachKeys.push(JSON.parse(request.postData).idempotency_key);
+      const command=JSON.parse(request.postData);
+      coachKeys.push(command.idempotency_key);
+      if(coachStatus===-1){heldCoach.set(command.idempotency_key,requestId);return;}
+      if(linkedMode&&coachStatus===200){
+        assert.equal(command.conversation_id,'conv_1');
+        const mid='linked_coach_'+coachKeys.length;
+        const result={reply:'پاسخ ماندگار مربی',widgets:[],history:{conversation_id:'conv_1',message_id:mid}};
+        linkedResults[mid]=result;
+        messages.items.push({...messages.items[0],message_id:mid,text:command.question,
+          created_at:'2026-03-01T00:00:00Z'});
+        return fulfill(requestId,result);
+      }
       if(coachStatus===0)return call('Fetch.failRequest',{requestId,errorReason:'InternetDisconnected'});
       if(coachStatus===429)return fulfill(requestId,{code:'DAILY_QUOTA_EXCEEDED',daily_quota:{limit:10,remaining:0}},429);
       return fulfill(requestId,coachStatus===200?{reply:'پاسخ آزمایشی مربی',widgets:[]}:{
@@ -105,8 +134,8 @@ try{
           client_conversation_id:input.client_conversation_id,idempotency_key:input.idempotency_key,
           conversation:{...conversations.items[0],conversation_id:'conv_created',title:null}},201);
       }
-      const items=folder===folderId?[...(moved?conversations.items:[]),
-        ...(created?[{...conversations.items[0],conversation_id:'conv_created',title:null}]:[])]:moved?[]:conversations.items;
+      const items=folder===folderId?[...(created?[{...conversations.items[0],conversation_id:'conv_created',title:null,created_at:'2026-04-01T00:00:00Z'}]:[]),
+        ...(moved?conversations.items:[])]:moved?[]:conversations.items;
       return fulfill(requestId,{...conversations,items});
     }
     if(folderMode&&path==='/api/history/conversations/conv_1/sidebar'){
@@ -217,6 +246,7 @@ try{
     const submit=async(status,code,title='تحلیل وضعیت مالی من')=>{
       coachStatus=status;
       const count=coachKeys.length;
+      await until('Coach action is available',()=>read(`[...document.querySelectorAll('button')].some(b=>b.textContent.includes(${JSON.stringify(title)})&&!b.disabled)`));
       await read(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(title)})&&!b.disabled).click()`);
       await until('Coach POST missing',()=>coachKeys.length===count+1);
       if(code)await until('Coach error '+code,()=>read(
@@ -225,7 +255,11 @@ try{
         "[...document.querySelectorAll('button')].some(b=>b.textContent.includes('تحلیل وضعیت مالی من')&&!b.disabled)"));
     };
     await submit(504,'TIMEOUT');
-    await submit(502,'UNUSABLE_RESPONSE');
+    coachStatus=502;
+    await read("[...document.querySelectorAll('[data-testid=coach-turn-error] button')].find(b=>b.textContent.includes('تلاش مجدد')).click()");
+    await until('Explicit retry returns unusable response',()=>coachKeys.length===2&&read(
+      "Boolean(document.querySelector('[data-testid=coach-turn-error][data-error-code=UNUSABLE_RESPONSE]'))"));
+    await until('Coach retry finished',()=>read("!document.querySelector('[data-testid=coach-pending]')"));
     await submit(503,'TEMPORARY_UNAVAILABLE');
     await submit(429,'QUOTA_OR_SESSION_EXPIRED');
     await submit(0,'NETWORK_OFFLINE');
@@ -247,9 +281,12 @@ try{
     await read("window.__coachReloadMarker=true");
     await call('Page.reload');
     await until('New document for receipt recovery',()=>read("document.readyState==='complete'&&!window.__coachReloadMarker"));
+    await call('Page.bringToFront');
     recoverableCoachKey=committedKey;
+    await until('Coach shell is ready after refresh',()=>read("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('تحلیل وضعیت مالی من'))"));
     await read("window.dispatchEvent(new Event('online'))");
-    await until('Coach lost response recovered from durable receipt',async()=>(await pane()).includes('پاسخ بازیابی‌شدهٔ مربی'));
+    try{await until('Coach lost response recovered from durable receipt',async()=>(await pane()).includes('پاسخ بازیابی‌شدهٔ مربی'));}
+    catch(error){console.log({committedKey,recoveryReads,correlation:await read("sessionStorage.getItem('rag-finance-coach-correlation-v1')"),text:await pane(),errors});throw error;}
     assert.equal(coachKeys.length,beforeRefresh,'refresh only reads the receipt');
     // When no result was committed, explicit retry after refresh still uses
     // the original correlation and the browser never auto-posts.
@@ -263,6 +300,16 @@ try{
     // P4.1: same copy control on the recovered and normal structured turns.
     await until('Coach question and answer copy controls',()=>read(
       "Boolean([...document.querySelectorAll('.message-set')].find(row=>row.textContent.includes('پاسخ آزمایشی مربی')&&row.querySelectorAll('button[aria-label=\"کپی پیام\"]').length===2))"));
+    linkedMode=true;
+    await submit(200);
+    await until('Linked coach result rendered exactly once',()=>read(
+      "document.querySelector('[role=log]')?.innerText.split('پاسخ ماندگار مربی').length===2"));
+    const linkedCount=coachKeys.length;
+    await call('Page.reload');
+    await until('Linked coach reply survives refresh without POST',()=>read(
+      "document.querySelector('[role=log]')?.innerText.split('پاسخ ماندگار مربی').length===2"));
+    assert.equal(coachKeys.length,linkedCount);
+    linkedMode=false;
     folderMode=true;
     await call('Page.reload');
     const folderSelector=`[aria-controls="folder-${folderId}"]`;
@@ -285,9 +332,33 @@ try{
     await until('New chat created directly inside folder',()=>read(`Boolean(document.querySelector('#folder-${folderId}:not([hidden]) [data-testid=conversation-conv_created][aria-current=page]'))&&new URL(location.href).searchParams.get('chat')==='conv_created'`));
     await call('Page.reload');
     await until('New folder chat survives refresh',()=>read(`Boolean(document.querySelector('#folder-${folderId}:not([hidden]) [data-testid=conversation-conv_created][aria-current=page]'))`));
+    // Two actual chat views can hold independent coach operations.
+    await until('Both folder conversations loaded',()=>read("Boolean(document.querySelector('[data-testid=conversation-conv_1]'))"));
+    await read("document.querySelector('[data-testid=conversation-conv_1]').click()");
+    await until('First chat ready',async()=>(await pane()).includes(labels[0]));
+    await until('First coach action available',()=>read("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('تحلیل وضعیت مالی من')&&!b.disabled)"));
+    coachStatus=-1;
+    const beforeConcurrent=coachKeys.length;
+    await read("[...document.querySelectorAll('button')].find(b=>b.textContent.includes('تحلیل وضعیت مالی من')&&!b.disabled).click()");
+    await until('First coach waiting',()=>coachKeys.length===beforeConcurrent+1&&read("Boolean(document.querySelector('[data-testid=coach-stop]'))"));
+    const heldKey=coachKeys.at(-1);
+    assert.match(await pane(),/در حال بررسی سؤال|جمع‌آوری منابع معتبر/);
+    await read("document.querySelector('[data-testid=conversation-conv_created]').click()");
+    await until('Other chat coach available',()=>read("[...document.querySelectorAll('button')].some(b=>b.textContent.includes('تحلیل وضعیت مالی من')&&!b.disabled)"));
+    await submit(200);
+    await until('Second chat reply despite first waiting',async()=>(await pane()).includes('پاسخ آزمایشی مربی'));
+    await read("document.querySelector('[data-testid=conversation-conv_1]').click()");
+    await until('Original stop visible',()=>read("Boolean(document.querySelector('[data-testid=coach-stop]'))"));
+    await read("document.querySelector('[data-testid=coach-stop]').click()");
+    await until('Coach cancellation acknowledged',async()=>cancelledCoach.has(heldKey)&&await read(
+      "document.body.innerText.includes('ارسال توسط شما متوقف شد.')&&!document.querySelector('[data-testid=coach-stop]')"));
+    await until('Composer regains focus after stopping',()=>read("document.activeElement?.id==='product-question'"));
+    if(heldCoach.has(heldKey))await fulfill(heldCoach.get(heldKey),{reply:'پاسخ دیررس لغوشده',widgets:[]}).catch(()=>undefined);
+    assert.ok(!(await pane()).includes('پاسخ دیررس لغوشده'));
     await call('Page.navigate',{url:origin.origin+'/history?chat=conv_1'});
     await until('History still visible before revocation',async()=>(await pane()).includes(labels[0]));
     console.log('P4.1 active chat, folder move, direct creation, refresh and coach copy controls passed.');
+    console.log('P4.2 linked coach history persisted after refresh; P4.3 concurrent sends, stop, retry and focus passed.');
     await submit(401,'QUOTA_OR_SESSION_EXPIRED');
     await until('Session revocation removes old text',async()=>!(await pane()).includes(labels[0]));
     console.log('Coach timeout, unusable response, temporary outage, quota, disconnect and session revocation passed; explicit retry reused its key.');

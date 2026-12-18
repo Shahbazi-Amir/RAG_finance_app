@@ -6,7 +6,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from src.phase4.orchestrator.cleo import EventConflict, coach_turn_with_receipt, coach_turn_receipt, ingest_event
+from src.phase4.orchestrator.cleo import EventConflict, coach_turn_with_receipt, coach_turn_receipt, coach_history, cancel_coach_turn, ingest_event
 
 
 def build_cleo_router(signed, history_errors, history_error):
@@ -43,6 +43,7 @@ def build_cleo_router(signed, history_errors, history_error):
 
     add("/v1/coach/events/ingest", ingest_event)
     add("/v1/coach/turns", coach_turn_with_receipt)
+    add("/v1/coach/turns/cancel", cancel_coach_turn)
 
     @router.get("/v1/coach/turns/status")
     async def status(request: Request):
@@ -65,4 +66,27 @@ def build_cleo_router(signed, history_errors, history_error):
         except history_errors as exc:
             return history_error(exc)
         return JSONResponse(result, headers=no_store)
+    @router.get("/v1/coach/turns/history")
+    async def history(request: Request):
+        try:
+            conversation = request.query_params.getlist("conversation_id")
+            messages = request.query_params.getlist("message_ids")
+            if len(conversation) != 1 or len(messages) != 1 or len(request.query_params) != 2:
+                raise ValueError()
+            async for part in request.stream():
+                if part:
+                    raise ValueError()
+            _, result = await run_in_threadpool(
+                signed, request, b"", b"/v1/coach/turns/history",
+                lambda ctx: coach_history(ctx["conn"], ctx["owner"], conversation[0], messages[0].split(",")),
+            )
+        except ValueError:
+            return JSONResponse({"error": "INVALID_COACH_INPUT"}, 422, no_store)
+        except TimeoutError:
+            return JSONResponse({"error": "COACH_TIMEOUT"}, 504,
+                                {**no_store, "X-Chat-Error-Code": "TIMEOUT"})
+        except history_errors as exc:
+            return history_error(exc)
+        return JSONResponse(result, headers=no_store)
+
     return router

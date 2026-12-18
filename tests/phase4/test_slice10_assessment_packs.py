@@ -135,15 +135,17 @@ def database():
         )
         try:
             with psycopg.connect(host=directory, dbname="postgres", user="pack_test_owner", autocommit=True) as conn:
-                # The runner needs only these Phase 3 baseline relations.
+                # Install the real History tables needed by the linked coach receipt.
                 conn.execute("""
                     CREATE ROLE history_app;
                     CREATE SCHEMA auth_l1;
-                    CREATE SCHEMA history_l1;
                     CREATE TABLE auth_l1.owners (owner_id text PRIMARY KEY);
-                    CREATE TABLE history_l1.folders (id bigint PRIMARY KEY);
                     INSERT INTO auth_l1.owners VALUES ('administrator'), ('reader'), ('other');
                 """)
+                for migration in ("001_history_l1.up.sql", "002_one_attempt.up.sql",
+                                  "015_conversation_soft_delete.up.sql", "016_conversation_sidebar.up.sql",
+                                  "017_conversation_folders.up.sql"):
+                    conn.execute((MIGRATION_DIR / migration).read_text())
                 yield conn
         finally:
             subprocess.run([pg_ctl, "-D", data, "-m", "fast", "-w", "stop"], check=True, capture_output=True)

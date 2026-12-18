@@ -402,6 +402,7 @@ class ArvanLiveDispatch:
         self.rewrite = rewrite
         self.scope_router = scope_router
         self.orchestrator = orchestrator
+        self.retrieval_fingerprint = None
         self.telemetry = None
         self.attempt_ids = {}
         self.attempt_deadlines = {}
@@ -502,6 +503,7 @@ class ArvanLiveDispatch:
         worker_version = service._exchange({"version": True}, 5).get("fingerprint")
         if not isinstance(worker_version, str) or not re.fullmatch(r"[0-9a-f]{64}", worker_version):
             raise DispatchClaimDenied()
+        service.retrieval_fingerprint = worker_version
         version = _response_cache_version(worker_version, (infra / "arvan_gateway.py").read_bytes())
         service.cache = ResponseCache(state, cache_ttl, version)
         service.telemetry = AttemptTelemetry(state)
@@ -837,6 +839,14 @@ class ArvanLiveDispatch:
             if (reply["attempt_id"] != attempt_id
                     or reply["source"]["question"] != question.strip()):
                 raise DispatchClaimDenied()
+            if self.orchestrator is not None:
+                from src.phase4.orchestrator.retrieval_telemetry import emit_retrieval_observation
+
+                try:
+                    emit_retrieval_observation(binding, reply["source"], self.retrieval_fingerprint)
+                except Exception:
+                    # Optional diagnostics must never affect retrieval/generation.
+                    logging.getLogger(__name__).warning("PHASE4_RETRIEVAL_TELEMETRY_FAILED")
             self._submit(self.generation, self._generate, key, binding, message_id, reply["source"], turns, share)
         except TimeoutError:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")

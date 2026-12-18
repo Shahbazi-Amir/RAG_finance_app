@@ -67,6 +67,8 @@ const coachRoutes={
   'learning-activity':['POST','/v1/learning/activity'],
   'coach-turn':['POST','/v1/coach/turns'],
   'coach-turn-status':['GET','/v1/coach/turns/status'],
+  'coach-turn-history':['GET','/v1/coach/turns/history'],
+  'coach-turn-cancel':['POST','/v1/coach/turns/cancel'],
   'coach-event':['POST','/v1/coach/events/ingest'],
   'learning-coach':['POST','/v1/learning/coach'],
   'learning-read':['GET','/v1/learning'],
@@ -140,7 +142,8 @@ export async function productRequest(
   const documentItem=/^document-(detail|delete|edit|confirm|discard)$/.test(operation);
   const coachId=worksheetItem||documentItem?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
-  const coachQuery=operation==='coach-turn-status'?/^\?idempotency_key=[A-Za-z0-9_-]{1,128}$/:
+  const coachQuery=operation==='coach-turn-history'?/^\?conversation_id=[A-Za-z0-9_-]{1,64}&message_ids=[A-Za-z0-9_-]{1,64}(?:%2C[A-Za-z0-9_-]{1,64}){0,99}$/:
+    operation==='coach-turn-status'?/^\?idempotency_key=[A-Za-z0-9_-]{1,128}$/:
     operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
     operation==='worksheet-list'?/^(?:\?worksheet_type=(?:purchase_filter|investment_charter|risk_insurance_checklist|money_beliefs))?$/:
     operation==='review-queue'?/^(?:\?(?:status=(?:pending|in_review|approved|needs_clarification|closed)(?:&priority=(?:normal|high|urgent))?|priority=(?:normal|high|urgent)))?$/:

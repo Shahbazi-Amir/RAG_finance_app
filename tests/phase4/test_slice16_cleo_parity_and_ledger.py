@@ -196,3 +196,124 @@ def test_coach_status_is_signed_read_only_and_rejects_ambiguous_keys(monkeypatch
         assert client.get("/v1/coach/turns/status?idempotency_key=a&idempotency_key=b").status_code == 422
         assert client.get("/v1/coach/turns/status?idempotency_key=a&owner=b").status_code == 422
     assert calls == [("signed-owner", "receipt-1")]
+
+
+def test_coach_turn_history_link_pagination_replay_and_soft_delete(database):
+    from src.phase3.storage.postgres.repository import NotFound, list_messages, send_t1, soft_delete_conversation, uid
+    from src.phase4.orchestrator.cleo import coach_turn_with_receipt, coach_turn_receipt, coach_history
+
+    run_migrations(database)
+    database.execute("INSERT INTO auth_l1.owners(owner_id) VALUES ('history-a'), ('history-b')")
+    with database.transaction():
+        database.execute("SET LOCAL ROLE history_app")
+        database.execute("SELECT set_config('app.owner_id','history-a',true)")
+        original = database.row_factory
+        database.row_factory = dict_row
+        try:
+            first = {"question": "درس کوتاه", "tool": "lesson", "idempotency_key": "history-key-1", "conversation_id": None}
+            reply = coach_turn_with_receipt(database, "history-a", first)
+            assert coach_turn_with_receipt(database, "history-a", first) == reply
+            cid, mid = reply["history"]["conversation_id"], reply["history"]["message_id"]
+            assert coach_turn_receipt(database, "history-a", "history-key-1")["result"] == reply
+            generic = {"question": "بودجه چیست؟", "idempotency_key": "history-key-2", "conversation_id": cid}
+            assert coach_turn_with_receipt(database, "history-a", generic) is None
+            rag = send_t1(database, "history-a", {
+                "kind": "send_message_request", "contract_version": "product.v1",
+                "requested_conversation_id": cid, "client_message_id": "rag-example",
+                "idempotency_key": "rag-key-example", "question": generic["question"],
+            }, uid(), uid())
+            second = coach_turn_with_receipt(database, "history-a", {
+                **first, "question": "درس بعدی", "idempotency_key": "history-key-3", "conversation_id": cid
+            })
+            page = list_messages(database, "history-a", cid, limit=2, session_transaction=True)
+            assert [item["message_id"] for item in page["items"]] == [mid, rag["message_id"]]
+            assert page["has_more"]
+            assert coach_history(database, "history-a", cid, [mid, rag["message_id"]])["results"] == {mid: reply}
+            next_page = list_messages(database, "history-a", cid, limit=2, last=page["last"], session_transaction=True)
+            mid2 = second["history"]["message_id"]
+            assert [item["message_id"] for item in next_page["items"]] == [mid2]
+            assert coach_history(database, "history-a", cid, [mid2])["results"] == {mid2: second}
+            database.execute("SELECT set_config('app.owner_id','history-b',true)")
+            with pytest.raises(NotFound):
+                coach_history(database, "history-b", cid, [mid])
+            with pytest.raises(NotFound):
+                coach_turn_with_receipt(database, "history-b", {**first, "conversation_id": cid})
+            database.execute("SELECT set_config('app.owner_id','history-a',true)")
+            soft_delete_conversation(database, "history-a", cid)
+            with pytest.raises(NotFound):
+                coach_history(database, "history-a", cid, [mid])
+            with pytest.raises(NotFound):
+                coach_turn_receipt(database, "history-a", "history-key-1")
+        finally:
+            database.row_factory = original
+
+
+def test_coach_cancellation_never_reexecutes_or_relabels_committed_turn(database):
+    from src.phase4.orchestrator.cleo import coach_turn_with_receipt, coach_turn_receipt, cancel_coach_turn
+
+    run_migrations(database)
+    database.execute("INSERT INTO auth_l1.owners(owner_id) VALUES ('cancel-a'), ('cancel-b')")
+    with database.transaction():
+        database.execute("SET LOCAL ROLE history_app")
+        database.execute("SELECT set_config('app.owner_id','cancel-a',true)")
+        original = database.row_factory
+        database.row_factory = dict_row
+        try:
+            command = {"question": "درس کوتاه", "tool": "lesson", "idempotency_key": "cancel-key-1", "conversation_id": None}
+            cancel = {"idempotency_key": command["idempotency_key"]}
+            assert cancel_coach_turn(database, "cancel-a", cancel) == {"state": "CANCELLED"}
+            assert cancel_coach_turn(database, "cancel-a", cancel) == {"state": "CANCELLED"}
+            assert coach_turn_receipt(database, "cancel-a", cancel["idempotency_key"]) == {"state": "CANCELLED"}
+            with pytest.raises(EventConflict):
+                coach_turn_with_receipt(database, "cancel-a", command)
+            committed = {**command, "idempotency_key": "cancel-key-2"}
+            reply = coach_turn_with_receipt(database, "cancel-a", committed)
+            assert cancel_coach_turn(database, "cancel-a", {"idempotency_key": committed["idempotency_key"]}) == {
+                "state": "READY", "question": committed["question"], "result": reply,
+            }
+            assert coach_turn_with_receipt(database, "cancel-a", committed) == reply
+            database.execute("SELECT set_config('app.owner_id','cancel-b',true)")
+            assert coach_turn_receipt(database, "cancel-b", cancel["idempotency_key"]) == {"state": "UNKNOWN"}
+            assert coach_turn_with_receipt(database, "cancel-b", command)["history"]
+        finally:
+            database.row_factory = original
+
+
+def test_distinct_coach_operations_do_not_share_a_turn_lock(database):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+    import psycopg
+    from src.phase4.orchestrator.cleo import coach_turn_with_receipt, cancel_coach_turn
+
+    run_migrations(database)
+    database.execute("INSERT INTO auth_l1.owners(owner_id) VALUES ('parallel-owner')")
+    committed = Event()
+    release = Event()
+
+    def run(key, hold=False):
+        with psycopg.connect(database.info.dsn, row_factory=dict_row) as conn:
+            conn.execute("SET LOCAL ROLE history_app")
+            conn.execute("SELECT set_config('app.owner_id','parallel-owner',true)")
+            result = coach_turn_with_receipt(conn, "parallel-owner", {
+                "question": "درس کوتاه", "tool": "lesson", "idempotency_key": key, "conversation_id": None,
+            })
+            if hold:
+                committed.set()
+                assert release.wait(10)
+            return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first = pool.submit(run, "parallel-key-1", True)
+        try:
+            assert committed.wait(10)
+            # A different conversation/key commits before the first transaction is released.
+            other = pool.submit(run, "parallel-key-2").result(timeout=5)
+            assert other["history"]["conversation_id"]
+        finally:
+            release.set()
+        original = first.result(timeout=10)
+        assert original["history"]["conversation_id"] != other["history"]["conversation_id"]
+    with psycopg.connect(database.info.dsn, row_factory=dict_row) as conn:
+        conn.execute("SET LOCAL ROLE history_app")
+        conn.execute("SELECT set_config('app.owner_id','parallel-owner',true)")
+        assert cancel_coach_turn(conn, "parallel-owner", {"idempotency_key": "parallel-key-1"})["result"] == original

@@ -209,6 +209,29 @@ def coach_turn(conn, owner, payload):
     return {"reply": "با سنجش سریع، نخستین تصویر مالی‌تان را بسازید.", "widgets": [], "needs_snapshot": True}
 
 
+def _active_conversation(conn, owner, conversation_id):
+    from src.phase3.storage.postgres.repository import NotFound
+
+    if conn.execute(
+        """SELECT id FROM history_l1.conversations WHERE owner_id=%s AND id=%s
+           AND state='active' AND deleted_at IS NULL FOR SHARE""",
+        (owner, conversation_id),
+    ).fetchone() is None:
+        raise NotFound("NOT_FOUND")
+
+
+def _turn_lock(conn, owner, key):
+    conn.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s,26))",
+                 (json.dumps([owner, key]),))
+
+
+def _cancelled(conn, owner, key):
+    return conn.execute(
+        """SELECT 1 FROM coach_l1.coach_turn_cancellations
+           WHERE owner_id=%s AND idempotency_key=%s""", (owner, key),
+    ).fetchone() is not None
+
+
 def coach_turn_with_receipt(conn, owner, payload):
     """Commit a structured reply and its receipt in the same owner transaction."""
     if not isinstance(payload, dict):
@@ -216,23 +239,52 @@ def coach_turn_with_receipt(conn, owner, payload):
     key, question = payload.get("idempotency_key"), payload.get("question")
     if not isinstance(key, str) or not _KEY.fullmatch(key) or not isinstance(question, str):
         raise ValueError("invalid coach identity")
+    linked = "conversation_id" in payload
+    conversation_id = payload.get("conversation_id")
+    if linked and conversation_id is not None and (
+        not isinstance(conversation_id, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", conversation_id)
+    ):
+        raise ValueError("invalid conversation")
     digest = sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
-    owner_lock(conn, owner)
+    _turn_lock(conn, owner, key)
+    if _cancelled(conn, owner, key):
+        raise EventConflict()
     previous = conn.execute(
-        """SELECT request_digest, result FROM coach_l1.coach_turn_receipts
+        """SELECT request_digest, result, conversation_id FROM coach_l1.coach_turn_receipts
            WHERE owner_id=%s AND idempotency_key=%s""", (owner, key),
     ).fetchone()
     if previous:
         if previous["request_digest"] != digest:
             raise EventConflict()
+        if previous["conversation_id"] is not None:
+            _active_conversation(conn, owner, previous["conversation_id"])
         return previous["result"]
 
-    result = coach_turn(conn, owner, payload)
+    if linked and conversation_id is not None:
+        _active_conversation(conn, owner, conversation_id)
+    command = {field: value for field, value in payload.items() if field != "conversation_id"}
+    result = coach_turn(conn, owner, command)
+    message_id = None
+    if linked and result is not None:
+        from src.phase3.storage.postgres.repository import send_t1, uid
+
+        request = {
+            "kind": "send_message_request", "contract_version": "product.v1",
+            "requested_conversation_id": conversation_id,
+            "client_message_id": "coach_" + sha256(key.encode()).hexdigest()[:32],
+            "idempotency_key": key, "question": question.strip(),
+        }
+        receipt = send_t1(conn, owner, request, uid(), uid())
+        conversation_id = receipt["resolved_conversation_id"]
+        message_id = receipt["message_id"]
+        result = {**result, "history": {"conversation_id": conversation_id, "message_id": message_id}}
+    else:
+        conversation_id = None
     conn.execute(
         """INSERT INTO coach_l1.coach_turn_receipts
-           (owner_id,idempotency_key,request_digest,question,result)
-           VALUES (%s,%s,%s,%s,%s::jsonb)""",
-        (owner, key, digest, question.strip(), json.dumps(result, ensure_ascii=False)),
+           (owner_id,idempotency_key,request_digest,question,result,conversation_id,message_id)
+           VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s)""",
+        (owner, key, digest, question.strip(), json.dumps(result, ensure_ascii=False), conversation_id, message_id),
     )
     return result
 
@@ -242,7 +294,44 @@ def coach_turn_receipt(conn, owner, key):
     if not isinstance(key, str) or not _KEY.fullmatch(key):
         raise ValueError("invalid coach identity")
     row = conn.execute(
-        """SELECT question, result FROM coach_l1.coach_turn_receipts
+        """SELECT question, result, conversation_id FROM coach_l1.coach_turn_receipts
            WHERE owner_id=%s AND idempotency_key=%s""", (owner, key),
     ).fetchone()
-    return {"state": "READY", "question": row["question"], "result": row["result"]} if row else {"state": "UNKNOWN"}
+    if row and row["conversation_id"] is not None:
+        _active_conversation(conn, owner, row["conversation_id"])
+    if row:
+        return {"state": "READY", "question": row["question"], "result": row["result"]}
+    return {"state": "CANCELLED" if _cancelled(conn, owner, key) else "UNKNOWN"}
+
+
+def cancel_coach_turn(conn, owner, payload):
+    if not isinstance(payload, dict) or set(payload) != {"idempotency_key"}:
+        raise ValueError("invalid cancellation")
+    key = payload["idempotency_key"]
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise ValueError("invalid coach identity")
+    _turn_lock(conn, owner, key)
+    status = coach_turn_receipt(conn, owner, key)
+    if status["state"] != "UNKNOWN":
+        return status
+    conn.execute(
+        """INSERT INTO coach_l1.coach_turn_cancellations(owner_id,idempotency_key)
+           VALUES (%s,%s) ON CONFLICT DO NOTHING""", (owner, key),
+    )
+    return {"state": "CANCELLED"}
+
+
+def coach_history(conn, owner, conversation_id, message_ids):
+    """Project coach results onto user message IDs in the authorized History page."""
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", conversation_id) or not 1 <= len(message_ids) <= 100 or (
+        len(message_ids) != len(set(message_ids)) or any(not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", mid) for mid in message_ids)
+    ):
+        raise ValueError("invalid history page")
+    _active_conversation(conn, owner, conversation_id)
+    rows = conn.execute(
+        """SELECT message_id, result FROM coach_l1.coach_turn_receipts
+           WHERE owner_id=%s AND conversation_id=%s AND message_id=ANY(%s)""",
+        (owner, conversation_id, message_ids),
+    ).fetchall()
+    return {"conversation_id": conversation_id, "owner_user_id": owner,
+            "results": {row["message_id"]: row["result"] for row in rows}}
