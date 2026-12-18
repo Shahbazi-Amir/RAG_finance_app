@@ -50,7 +50,8 @@ docker build -f infra/auth-ci/Dockerfile.test-runner -t auth-idp-runner:ci infra
 docker compose --env-file $RUNNER_TEMP/idp-ci.env -f infra/auth-ci/compose.yml up -d
 python tests/phase3/integration/auth_idp/network_guard.py
 python -m compileall -q tests/phase3/integration/auth_idp
-docker run --rm --network authidpci_authisolated auth-idp-runner:ci python /suite/evaluate.py (with read-only suite/credentials mounts and a sanitized-report volume)
+python infra/phase4/keycloak_recovery.py --isolated-mailpit --output "$RUNNER_TEMP/phase4-recovery.json"
+docker run --rm --network authidpci_authisolated auth-idp-runner:ci python /suite/evaluate.py (with read-only suite/credentials mounts, the recovery fixture mounted at /run/phase4-recovery.json, and a sanitized-report volume)
 docker compose --env-file $RUNNER_TEMP/idp-ci.env -f infra/auth-ci/compose.yml down --volumes --remove-orphans
 
 All command/test results MUST be taken from actual GitHub CI. No claim that a future plan passed. Next separate, authorized package: Next BFF server sessions/CSRF, trusted FastAPI Auth, (issuer,subject) stable internal owner, RLS under two authenticated actors, secure logout/reset, enforced admin MFA and policy. NO product connection here.

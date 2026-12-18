@@ -1,9 +1,10 @@
 name: Auth IDP isolated Keycloak candidate evaluation
 on:
   push:
-    branches: [agent/auth-idp-ci, agent/idp-reauth-proof, agent/idp-reset-boundary, agent/idp-controlled-reset]
+    branches: [phase4/main, agent/auth-idp-ci, agent/idp-reauth-proof, agent/idp-reset-boundary, agent/idp-controlled-reset]
     paths:
       - 'infra/auth-ci/**'
+      - 'infra/phase4/keycloak_recovery.py'
       - 'tests/phase3/integration/auth_idp/**'
       - '.github/workflows/auth-idp.yml'
   pull_request:
@@ -11,6 +12,7 @@ on:
     branches: [main]
     paths:
       - 'infra/auth-ci/**'
+      - 'infra/phase4/keycloak_recovery.py'
       - 'tests/phase3/integration/auth_idp/**'
       - '.github/workflows/auth-idp.yml'
 permissions:
@@ -101,6 +103,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m compileall -q tests/phase3/integration/auth_idp
+          python infra/phase4/keycloak_recovery.py --isolated-mailpit --output "$RUNNER_TEMP/phase4-recovery.json"
           docker run --rm --init --shm-size=1g --cap-drop=ALL --security-opt=no-new-privileges \
             --user "$(id -u):$(id -g)" \
             --network authidpci_authisolated --network-alias idp-logout-receiver \
@@ -108,6 +111,7 @@ jobs:
             -e RUNNER_TEMP=/run -e IDP_ENV_FILE=/run/idp.env -e IDP_REPORT=/evidence/report.json \
             -v "$GITHUB_WORKSPACE/tests/phase3/integration/auth_idp:/suite:ro" \
             -v "$RUNNER_TEMP/idp-ci.env:/run/idp.env:ro" \
+            -v "$RUNNER_TEMP/phase4-recovery.json:/run/phase4-recovery.json:ro" \
             -v "$RUNNER_TEMP/auth-idp-evidence:/evidence" \
             auth-idp-runner:ci python /suite/evaluate.py
       - name: Unconditionally tear down containers, volumes and credentials
@@ -116,7 +120,7 @@ jobs:
           set +e
           docker compose --env-file "$RUNNER_TEMP/idp-ci.env" -f infra/auth-ci/compose.yml down --volumes --remove-orphans --timeout 15 >/dev/null 2>&1
           docker network rm authidpci_authisolated >/dev/null 2>&1
-          rm -f "$RUNNER_TEMP/idp-ci.env"
+          rm -f "$RUNNER_TEMP/idp-ci.env" "$RUNNER_TEMP/phase4-recovery.json"
           test ! -e "$RUNNER_TEMP/idp-ci.env" || exit 1
           if docker network inspect authidpci_authisolated >/dev/null 2>&1; then exit 1; fi
           echo 'EPHEMERAL_IDP_TEARDOWN_CHECK_COMPLETE'
@@ -213,6 +217,7 @@ jobs:
         run: |
           set -euo pipefail
           python -m compileall -q tests/phase3/integration/auth_idp
+          python infra/phase4/keycloak_recovery.py --isolated-mailpit --output "$RUNNER_TEMP/phase4-recovery.json"
           docker run --rm --init --shm-size=1g --cap-drop=ALL --security-opt=no-new-privileges \
             --user "$(id -u):$(id -g)" \
             --network authidpci_authisolated --network-alias idp-logout-receiver \
@@ -220,6 +225,7 @@ jobs:
             -e RUNNER_TEMP=/run -e IDP_ENV_FILE=/run/idp.env -e IDP_TEST_MODE=clean -e IDP_REPORT=/evidence/clean_bootstrap.json \
             -v "$GITHUB_WORKSPACE/tests/phase3/integration/auth_idp:/suite:ro" \
             -v "$RUNNER_TEMP/idp-ci.env:/run/idp.env:ro" \
+            -v "$RUNNER_TEMP/phase4-recovery.json:/run/phase4-recovery.json:ro" \
             -v "$RUNNER_TEMP/auth-idp-evidence:/evidence" \
             auth-idp-runner:ci python /suite/evaluate.py
       - name: Unconditionally tear down containers, volumes and credentials
@@ -228,7 +234,7 @@ jobs:
           set +e
           docker compose --env-file "$RUNNER_TEMP/idp-ci.env" -f infra/auth-ci/compose.yml down --volumes --remove-orphans --timeout 15 >/dev/null 2>&1
           docker network rm authidpci_authisolated >/dev/null 2>&1
-          rm -f "$RUNNER_TEMP/idp-ci.env"
+          rm -f "$RUNNER_TEMP/idp-ci.env" "$RUNNER_TEMP/phase4-recovery.json"
           test ! -e "$RUNNER_TEMP/idp-ci.env" || exit 1
           if docker network inspect authidpci_authisolated >/dev/null 2>&1; then exit 1; fi
           echo 'EPHEMERAL_IDP_TEARDOWN_CHECK_COMPLETE'

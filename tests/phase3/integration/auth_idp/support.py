@@ -79,6 +79,12 @@ class Admin:
         return expect_response(response, expected)
 
     def create_realm(self) -> None:
+        require_ci()
+        recovery = json.loads((Path(os.environ["RUNNER_TEMP"]) / "phase4-recovery.json").read_text())
+        assert recovery.keys() == {"smtpServer", "resetPasswordAllowed", "actionTokenGeneratedByUserLifespan"}
+        smtp = recovery["smtpServer"]
+        assert ((smtp["host"], smtp["port"], smtp["auth"], smtp["ssl"], smtp["starttls"])
+                == ("mailpit", "1025", "false", "false", "false")), "ISOLATED_SMTP_ONLY"
         data = {
             "realm": REALM, "enabled": True,
             "sslRequired": "none",  # HTTP only inside isolated localhost runner
@@ -87,7 +93,7 @@ class Admin:
             "registrationEmailAsUsername": True,
             "loginWithEmailAllowed": True,
             "duplicateEmailsAllowed": False,
-            "verifyEmail": True, "resetPasswordAllowed": True,
+            "verifyEmail": True,
             "rememberMe": False,
             "bruteForceProtected": True, "failureFactor": 5,
             "waitIncrementSeconds": 12, "maxFailureWaitSeconds": 30,
@@ -95,21 +101,17 @@ class Admin:
             "passwordPolicy": "length(12) and digits(1) and upperCase(1) and specialChars(1)",
             "accessTokenLifespan": 180,
             "actionTokenGeneratedByAdminLifespan": 180,
-            "actionTokenGeneratedByUserLifespan": 180,
             "otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA1",
             "otpPolicyDigits": 6, "otpPolicyPeriod": 30,
-            "smtpServer": {
-                "host": "mailpit", "port": "1025",
-                "from": "idp-only@example.test",
-                "fromDisplayName": "Synthetic identity CI",
-                "ssl": "false", "starttls": "false", "auth": "false",
-            },
+            **recovery,
         }
         expect_response(request("POST", BASE + "/admin/realms",
             headers={"Authorization": "Bearer " + self.token}, json=data), 201)
         r = self.call("GET", "")
         state = r.json()
         assert state["verifyEmail"] is True and state["bruteForceProtected"] is True
+        assert state["resetPasswordAllowed"] is True and state["actionTokenGeneratedByUserLifespan"] == 180
+        assert all(state["smtpServer"].get(key) == value for key, value in smtp.items()), "SMTP_POLICY_MISMATCH"
         assert state["registrationEmailAsUsername"] is True
         assert "length(12)" in state["passwordPolicy"]
 

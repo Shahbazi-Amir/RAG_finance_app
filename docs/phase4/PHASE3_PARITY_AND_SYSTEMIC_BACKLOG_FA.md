@@ -219,7 +219,14 @@
 | وضعیت | پایهٔ کنونی / مورد باز | معیار پذیرش |
 | --- | --- | --- |
 | [~] | ورود/خروج، TTL و Remember Me، رنگ نشانگر، چند دستگاه و revoke. auth/Keycloak فاز ۳ حفظ شده، آزمون‌های قرارداد/مالک و alias موجودند. | چرخهٔ ورود دو کاربر آزمایشی مجاز در Chrome و Firefox با PKCE، نام معتبر، نشست منقضی و refresh، خروج امن، حفظ نشست دستگاه دیگر، revoke هدفمند و همه‌دستگاه؛ کنترل Remember Me و autocomplete واقعی و عدم نمایش صفحهٔ واسط اضافی. در مقصد ایزوله effective TTL از policy معتبر آزمون شود. |
-| [ ] | SMTP واقعی و فراموشی رمز ایمیل، BUG-29. نمونهٔ WIP شاخهٔ مستقل e282dc2 موجود است؛ راهنمای پیشین realm resetPasswordAllowed=false را ثبت کرده است. | Keycloak خود مرجع token، expiry، single-use و password policy باشد. ارسال آزمایشی ایمیل (Mailpit/SMTP مقصد مورد تأیید)، پاسخ یکسان حساب ناشناس و معتبر، تست جلوگیری از enumeration، انقضای لینک، تغییر رمز، invalidation نشست‌های مرتبط و ورود جدید. تحویل واقعی در محیط مقصد معیار عملیاتی باز است. |
+| [~] | SMTP و فراموشی رمز ایمیل، BUG-29. P2.1 تنظیمات TLS و fixture Mailpit را محلی اضافه کرد. لینک بومی Keycloak تنها مسیر فعال بازیابی است و برای قلمرو غیرفعال راهنمای پشتیبانی باقی می‌ماند. | پاسخ همسان حساب معتبر و ناشناس و مصرف یک‌باره در fixture بررسی می‌شوند. اجرای واقعی Mailpit، اطمینان از ارسال فقط به ایمیل واجد شرایط، انقضا و ابطال نشست محصول و پذیرش SMTP مقصد بازند. |
+
+#### زیربرش‌های P2
+
+- [x] **P2.1 — تنظیمات آفلاین SMTP و مسیر بومی در fixture ایزوله.** `python3 infra/phase4/keycloak_recovery.py --output /private/path/smtp.json` با `PHASE4_SMTP_HOST` و `PHASE4_SMTP_FROM` اجرا می‌شود. `PHASE4_SMTP_SECURITY` یکی از `starttls` یا `implicit_tls` است. `PHASE4_SMTP_PORT` و زوج `PHASE4_SMTP_USERNAME` / `PHASE4_SMTP_PASSWORD` اختیاری‌اند. مقصد فایل باید خارج مخزن و تازه باشد و با مجوز `0600` ایجاد می‌شود. SMTP مقصد در خروجی جدا از پرچم فعال‌سازی recovery است. [راهنمای Keycloak](https://www.keycloak.org/docs/26.8.1/server_admin/#enabling-forgot-password)
+- [~] **پذیرش بازیابی و نشست.** کلید `--isolated-mailpit` برای workflow شبکهٔ داخلی است و فقط همان fixture را فعال می‌کند. تست مرورگر CI برای پیام یکسان حساب ناشناس و معتبر و نبود ایمیل برای حساب ناشناس آماده است. اجرای واقعی محلی IdP انجام نشد. در Keycloak 26.8.2، داشتن نشانی ایمیل به‌تنهایی به معنای بررسی `emailVerified` در ارسال reset نیست. گیت ایمیل واجد شرایط، force-login، مصرف و انقضا، و ابطال نشست‌های محصول پیش از فعال‌سازی مقصد باید تأیید شوند. [کد ارسال ResetCredentialEmail در Keycloak 26.8.2](https://github.com/keycloak/keycloak/blob/26.8.2/services/src/main/java/org/keycloak/authentication/authenticators/resetcred/ResetCredentialEmail.java)
+- [ ] **P2.2 — پایداری نشست و Remember Me.** TTL مؤثر، refresh و logout، دو دستگاه و revoke هدفمند یا سراسری با هویت‌های مجاز در محیط ایزوله آزموده شوند.
+- [ ] **تنظیمات پشتیبانی و شخصی‌سازی.** ترجیحات ذخیره‌شدهٔ P6.2 مرجع‌اند. یکپارچه‌سازی با ورودی تنظیمات حساب و مسیر واقعی پشتیبانی باقی است.
 
 ### P3 ـ گیت ارتباط و صحت تولید، بازنویسی، decomposition و کش (برش ۱/۶/۷ و گیت ۱۲ معماری)
 

@@ -1,6 +1,16 @@
 document.addEventListener('DOMContentLoaded', () => {
   const form = document.getElementById('kc-form-login');
   if (!form) return;
+  const nativeReset = [...form.querySelectorAll('a[href]')].some((link) => {
+    try {
+      const url = new URL(link.href, window.location.href);
+      return url.origin === window.location.origin &&
+        url.pathname.endsWith('/login-actions/reset-credentials');
+    } catch {
+      return false;
+    }
+  });
+  if (nativeReset) return;
   const persian = document.documentElement.lang.toLowerCase().startsWith('fa');
   const help = document.createElement('details');
   const label = document.createElement('summary');

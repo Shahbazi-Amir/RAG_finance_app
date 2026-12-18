@@ -344,10 +344,9 @@ async def login(browser, cb, email, password, otp=None, expect_failure=False):
     return ctx, page, tokens, claims, code, flow
 
 
-async def reset_password(browser, cb, email: str, old: str, new: str):
+async def request_password_reset(browser, email: str):
     global CURRENT
     flow, context, page = await begin(browser)
-    old_messages = mail_ids()
     CURRENT = "reset-forgot-password-link"
     await page.locator('a[href*="reset-credentials"]').first.click()
     CURRENT = "reset-request-form"
@@ -355,6 +354,18 @@ async def reset_password(browser, cb, email: str, old: str, new: str):
     await page.locator('#kc-reset-password-form input[name="username"]').fill(email)
     CURRENT = "reset-request-submit"
     await page.locator('#kc-reset-password-form #kc-form-buttons, #kc-reset-password-form button[type="submit"], #kc-reset-password-form input[type="submit"]').first.click()
+    await expect(page.get_by_text("You should receive an email shortly with further instructions.",
+                                 exact=True)).to_be_visible(timeout=10000)
+    return flow, context, page
+
+
+async def reset_password(browser, cb, email: str, old: str, new: str):
+    global CURRENT
+    old_messages = mail_ids()
+    _, unknown, _ = await request_password_reset(browser, f"unknown-{secrets.token_hex(8)}@example.test")
+    await unknown.close()
+    assert mail_ids() == old_messages, "UNKNOWN_ACCOUNT_RECEIVED_RESET_MAIL"
+    flow, context, page = await request_password_reset(browser, email)
     CURRENT = "reset-smtp-email"
     _, message = await email_after(email, old_messages)
     link = action_url(message)
