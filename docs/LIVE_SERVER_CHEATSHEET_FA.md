@@ -77,6 +77,19 @@ sudo mv -- .next.20261217T174846Z.bak .next &&
 sudo systemctl restart rag-arvan-web.service
 ```
 
+**حفظ تاریخچه هنگام قطع اتصال** — بازگشت فایل چت و بیلد قبلی وب بدون بیلد دوباره.
+
+```bash
+cd /opt/rag-finance-staging/phase3/arvan-candidate/apps/web &&
+test -r src/ui/product-chat.tsx.20261217T182647Z.bak &&
+test -f .next.20261217T182647Z.bak/BUILD_ID &&
+saved=$(sudo mktemp -d "$PWD/.next-chat-connection-rollback.XXXXXX") &&
+sudo cp -a -- src/ui/product-chat.tsx.20261217T182647Z.bak src/ui/product-chat.tsx &&
+sudo mv -- .next "$saved/" &&
+sudo mv -- .next.20261217T182647Z.bak .next &&
+sudo systemctl restart rag-arvan-web.service
+```
+
 ## ۳. سلامت سرویس‌ها و لاگ زنده
 
 ```bash

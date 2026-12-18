@@ -29,6 +29,10 @@ import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,stat
 type ListData={items:ConversationView[];next:string|null;more:boolean};
 type ThreadData={items:MessageView[];answers:AnswerView[];liveAnswers:Record<string,StagingLiveResult>;next:string|null;more:boolean};
 type FolderMenuAnchor={folder:Folder;trigger:HTMLButtonElement};
+const isChatConnectionFailure=(error:unknown)=>error instanceof HistoryFailure&&
+  (error.reason==='offline'||error.reason==='timeout'||error.reason==='unavailable'||
+    (error.reason==='unknown'&&error.status===0));
+
 
 type Attempt= {record:AttemptCheckpoint;viewId:string;question:string|null;phase:HistoryStatus|'sending'|'transport_unknown'|'invalid_answer'|'status_error';
   retry?:boolean;
@@ -215,6 +219,15 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [errorCode,setErrorCode]=useState<ChatErrorCode>();
   const [listWarning,setListWarning]=useState(false);
   const [threadWarning,setThreadWarning]=useState<string|null>(null);
+  const [connectionFailures,setConnectionFailures]=useState<ReadonlySet<string>>(new Set());
+  const setConnectionFailure=useCallback((request:string,failed:boolean)=>{
+    setConnectionFailures(current=>{
+      if(current.has(request)===failed)return current;
+      const next=new Set(current);
+      if(failed)next.add(request);else next.delete(request);
+      return next;
+    });
+  },[]);
   const composerInput=useRef<HTMLTextAreaElement>(null);
   const restoreComposer=useRef(false);
   const [quota,setQuota]=useState<DailyQuota|null>(null);
@@ -373,33 +386,53 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   useEffect(()=>{
     let active=true;
     let generation=0;
+    let retry:number|undefined;
     const load=async()=>{
+      window.clearTimeout(retry);
       const current=++generation;
       try{
         const response=await fetch('/api/product-capabilities',{
-          method:'GET',credentials:'same-origin',cache:'no-store'
+          method:'GET',credentials:'same-origin',cache:'no-store',signal:AbortSignal.timeout(8_000)
         });
-        if(!response.ok)throw new Error('CAPABILITY_UNAVAILABLE');
-        const decoded=decodeRuntimeCapability(await response.json());
-        if(!decoded)throw new Error('CAPABILITY_INVALID');
+        if(!response.ok)throw new HistoryFailure(response.status,response.status>=500?'unavailable':'invalid');
+        const decoded=decodeRuntimeCapability(await response.json().catch(error=>{
+          if(error instanceof SyntaxError)return null;
+          throw error;
+        }));
+        if(!decoded)throw new HistoryFailure(0,'invalid');
         if(!active||current!==generation)return;
+        setConnectionFailure('capability',false);
         setRuntimeCapability(decoded);setCapabilityState('ready');
-      }catch{
+      }catch(error){
         if(!active||current!==generation)return;
-        // Never reuse a previously permitted mode after capability outage.
-        setRuntimeCapability(blockedCapability());setCapabilityState('unavailable');
+        const connectionFailed=!(error instanceof HistoryFailure)||isChatConnectionFailure(error);
+        setConnectionFailure('capability',connectionFailed);
+        if(connectionFailed){
+          setCapabilityState(previous=>previous==='ready'?previous:'unavailable');
+          retry=window.setTimeout(refresh,5000);
+        }else{
+          setRuntimeCapability(blockedCapability());setCapabilityState('unavailable');
+        }
       }
     };
     const refresh=()=>{if(document.visibilityState==='visible')void load();};
+    const offline=()=>setConnectionFailure('browser',true);
+    const online=()=>{setConnectionFailure('browser',false);refresh();};
+    if(navigator.onLine===false)offline();
     void load();
     window.addEventListener('focus',refresh);
+    window.addEventListener('offline',offline);
+    window.addEventListener('online',online);
     document.addEventListener('visibilitychange',refresh);
     return ()=>{
       active=false;generation++;
+      window.clearTimeout(retry);
       window.removeEventListener('focus',refresh);
+      window.removeEventListener('offline',offline);
+      window.removeEventListener('online',online);
       document.removeEventListener('visibilitychange',refresh);
     };
-  },[]);
+  },[setConnectionFailure]);
   const invalidate=useCallback((e:unknown,confirmed=true):boolean=>{
     if(!(e instanceof HistoryFailure&&e.reason==='unauthorized'))return false;
     lost.current=true;
@@ -433,6 +466,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     setConversationSidebar({});setThreads({});setSelected('draft:new');setDrafts({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
     setQuota(null);setError('');setListWarning(false);setThreadWarning(null);
+    setConnectionFailures(new Set());
     if(recoverExpiredSession&&confirmed)window.location.replace('/login?reason=session_expired');
     return true;
   },[recoverExpiredSession,cancelLongPress]);
@@ -474,6 +508,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }));
       setListState('ready');
       setListWarning(false);
+      setConnectionFailure('list',false);
       if(!append&&initialSelection.current){
         initialSelection.current=false;
         const remembered=new URL(window.location.href).searchParams.get('chat');
@@ -488,11 +523,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(e instanceof HistoryFailure&&e.reason==='invalid'){
         invalidate(new HistoryFailure(401,'unauthorized'),false);return;
       }
-      for(const id of Object.keys(threadEpochs.current))threadEpochs.current[id]++;
-      setListWarning(true);
+      const connectionFailed=isChatConnectionFailure(e);
+      setConnectionFailure('list',connectionFailed);
+      setListWarning(!connectionFailed);
+      if(!connectionFailed)for(const id of Object.keys(threadEpochs.current))threadEpochs.current[id]++;
       setListState(current=>current==='ready'?current:'error');
     }
-  },[invalidate,matchOwner,logoutCsrf]);
+  },[invalidate,matchOwner,logoutCsrf,setConnectionFailure]);
   const refreshFolders=useCallback(async()=>{
     if(!logoutCsrf||lost.current)return;
     const epoch=privacyEpoch.current;
@@ -560,6 +597,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         ()=>!lost.current&&privacyEpoch.current===privacyAtStart&&threadEpochs.current[id]===epoch);
       if(lost.current||privacyEpoch.current!==privacyAtStart||
          threadEpochs.current[id]!==epoch||!matchOwner(page.owner))return;
+      setConnectionFailure(`thread:${id}`,false);
       setThreadWarning(current=>current===id?null:current);
       if(page.sidebar){
         const sidebar=page.sidebar;
@@ -603,7 +641,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         try{
           candidate=await messages(id,30,candidate.next);
         }catch(e){
-          if(e instanceof HistoryFailure&&['invalid','unauthorized'].includes(e.reason))throw e;
+          if(isChatConnectionFailure(e)||e instanceof HistoryFailure&&['invalid','unauthorized'].includes(e.reason))throw e;
           // The visible page loaded. A background search for a pending
           // message can be retried by polling without a pane-level warning.
           return;
@@ -618,9 +656,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(e instanceof HistoryFailure&&e.reason==='invalid'){
         invalidate(new HistoryFailure(401,'unauthorized'),false);return;
       }
-      setThreadWarning(id);
+      const connectionFailed=isChatConnectionFailure(e);
+      setConnectionFailure(`thread:${id}`,connectionFailed);
+      if(!connectionFailed)setThreadWarning(id);
     }
-  },[invalidate,matchOwner]);
+  },[invalidate,matchOwner,setConnectionFailure]);
   const probe=useCallback(async (record:AttemptCheckpoint)=>{
     if(lost.current||cancelled.current.has(record.client_message_id)||
        polling.current.has(record.client_message_id))return;
@@ -674,6 +714,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         }catch(e){
           if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
           if(invalidate(e)||lost.current)return;
+          if(isChatConnectionFailure(e))throw e;
           engineUnavailable=true;
         }
       }
@@ -688,10 +729,12 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         }catch(e){
           if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
           if(invalidate(e)||lost.current)return;
+          if(isChatConnectionFailure(e))throw e;
           sourcesUnavailable=true;
         }
       }
       if(lost.current||controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
+      setConnectionFailure(`status:${record.client_message_id}`,false);
       const receivedAt=Date.now();
       setAttempts(all=>{
         if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return all;
@@ -726,7 +769,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }
     }catch(e){
       if(controller.signal.aborted||privacyEpoch.current!==privacyAtStart)return;
-      if(!invalidate(e)&&!lost.current)
+      if(!invalidate(e)&&!lost.current){
+        const connectionFailed=isChatConnectionFailure(e);
+        setConnectionFailure(`status:${record.client_message_id}`,connectionFailed);
+        if(connectionFailed)return;
         setAttempts(all=>{
           const prev=all[record.client_message_id];
           if(!prev||isTerminal(prev.phase)||(prev.live&&prev.live.state!=='PENDING'))return all;
@@ -735,6 +781,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             :{...prev,phase:'status_error',answer:null,live:undefined,engine:null,engineUnavailable:true,
                sources:null,sourcesUnavailable:true,attemptId:null,messageId:null}};
         });
+      }
     }finally{
       try{
         if(needsHistory&&historyTarget?.messageId&&
@@ -744,7 +791,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           await loadThread(historyTarget.viewId,false,null,historyTarget.messageId);
       }finally{polling.current.delete(record.client_message_id);}
     }
-  },[invalidate,loadList,loadThread,liveMode]);
+  },[invalidate,loadList,loadThread,liveMode,setConnectionFailure]);
   useEffect(()=>{
     let active=true;
     queueMicrotask(()=>{
@@ -791,20 +838,23 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const refreshHistory=useCallback(async (forceThread=false)=>{
     if(await loadList()){
       setError('');setErrorCode(undefined);
-      if(forceThread||threadWarning===selected)await loadThread(selected);
+      if(forceThread||threadWarning===selected||connectionFailures.has(`thread:${selected}`))await loadThread(selected);
     }
-  },[loadList,loadThread,selected,threadWarning]);
+  },[loadList,loadThread,selected,threadWarning,connectionFailures]);
   useEffect(()=>{
     // A read-only identity heartbeat detects a revoked session or account
     // rotation even when no Attempt is pending. It never dispatches C018.
     const refresh=()=>{if(!lost.current&&document.visibilityState==='visible')
       void refreshHistory();};
+    const reconnect=()=>{if(!lost.current)void refreshHistory(true);};
     const timer=window.setInterval(refresh,15000);
     window.addEventListener('focus',refresh);
+    window.addEventListener('online',reconnect);
     document.addEventListener('visibilitychange',refresh);
     return ()=>{
       window.clearInterval(timer);
       window.removeEventListener('focus',refresh);
+      window.removeEventListener('online',reconnect);
       document.removeEventListener('visibilitychange',refresh);
     };
   },[refreshHistory]);
@@ -820,11 +870,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     const timer=window.setInterval(poll,liveMode?2000:4500);
     if(liveMode){
       window.addEventListener('focus',poll);
+      window.addEventListener('online',poll);
       document.addEventListener('visibilitychange',poll);
     }
     return ()=>{
       window.clearInterval(timer);
       window.removeEventListener('focus',poll);
+      window.removeEventListener('online',poll);
       document.removeEventListener('visibilitychange',poll);
     };
   },[probe,listState,liveMode]);
@@ -1062,8 +1114,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(lost.current||listState!=='ready'||!canSend)return;
     if(!question)return;
     if(navigator.onLine===false){
-      const failure=new HistoryFailure(0,'offline');
-      setErrorCode(historyErrorCode(failure));setError(failureLabel(failure));
+      setConnectionFailure('browser',true);
       return;
     }
     // A draft is a UI-only ID. The API allocates a real conversation on T1.
@@ -1135,7 +1186,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }
       setAttempts(all=>{const prev=all[record.client_message_id];return prev?
         {...all,[record.client_message_id]:{...prev,phase:'transport_unknown'}}:all;});
-      setErrorCode(historyErrorCode(e));setError(failureLabel(e));
+      if(isChatConnectionFailure(e))setConnectionFailure(`status:${record.client_message_id}`,true);
+      else {setErrorCode(historyErrorCode(e));setError(failureLabel(e));}
     }
   }
   // Cached messages and attempt observations are invisible whenever the
@@ -1207,6 +1259,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
   const answers=new Map((messagesFor?.answers??[]).map(a=>[a.messageId,a.payload]));
   const selectedAttempts=verifiedPage?Object.values(attempts).filter(a=>a.viewId===selected):[];
+  const connectionWarning=!sessionInvalidated&&(
+    ['browser','capability','list',`thread:${selected}`].some(source=>connectionFailures.has(source))||
+    selectedAttempts.some(a=>!isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')&&
+      connectionFailures.has(`status:${a.record.client_message_id}`)));
   const stoppable=selectedAttempts.find(a=>!isTerminal(a.phase)&&
     (liveMode?(!a.live||a.live.state==='PENDING'):a.phase==='sending'));
   const pendingDrafts=verifiedPage?[...new Set(Object.values(attempts).filter(a=>
@@ -1702,7 +1758,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </section>)}
       <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>
       <div className="history-feedback">
-        {!liveMode&&<p className="history-note" data-testid="educational-boundary">
+        {capabilityState==='ready'&&!liveMode&&<p className="history-note" data-testid="educational-boundary">
           شواهد بازیابی فنی به‌تنهایی پاسخ یا توصیهٔ مالی تأییدشده نیستند.
           در این نسخه تولید پاسخ و پیوند استناد از مشاهدات بازیابی فعال نیست.
         </p>}
@@ -1710,7 +1766,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           {capabilityState==='loading'
             ?'در حال بررسی قابلیت اجرای پرسش از سرور…'
             :capabilityState==='unavailable'
-            ?'قابلیت ارسال از سرور قابل تأیید نیست؛ ارسال غیرفعال است.'
+            ?connectionWarning?'':'قابلیت ارسال از سرور قابل تأیید نیست.'
             :runtimeCapability.send_mode==='DISABLED'
             ?'برنامه در حالت بدون موتور فعال است؛ تاریخچه قابل مشاهده است، اما ارسال پرسش و تولید پاسخ غیرفعال است.'
             :liveMode?'':
@@ -1720,7 +1776,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         نشست پایان یافته است. برای مشاهدهٔ گفت‌وگوها دوباره <Link href="/login">وارد حساب شوید</Link>.
       </p>}
       {error&&<p className="history-error" role="alert" data-error-code={errorCode}>{error}</p>}
-      {(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
+      {connectionWarning&&<p role="status" className="text-sm text-muted-foreground" data-testid="chat-connection-warning">
+        اتصال به سرور برقرار نیست؛ پس از وصل شدن اینترنت دوباره تلاش کنید.
+      </p>}
+      {!connectionWarning&&(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
         data-testid="history-owner-revalidation-required" className="history-note history-read-warning" data-error-code="TEMPORARY_UNAVAILABLE">
         بازخوانی گفت‌وگو موقتاً انجام نشد.{' '}
         <button type="button" onClick={()=>void refreshHistory(true)}>تلاش مجدد</button>
@@ -1777,7 +1836,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             {a.question&&<div className="message-with-copy message-with-copy--user"><article className="history-user"><p className="history-message-text"><BidiText text={a.question}/></p></article><CopyMessage text={a.question}/></div>}
             {a.question&&<LiveProgress responseDisplay={responseDisplay} attempt={a} {...cardControls}/>}
           </Fragment>)}
-        {!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
+        {capabilityState==='ready'&&!liveMode&&selectedAttempts.map(a=><article key={a.record.client_message_id}
           className="history-answer product-attempt"
           data-testid={'attempt-'+a.record.client_message_id}>
           {a.question&&(!a.messageId||!renderedIds.has(a.messageId))&&
