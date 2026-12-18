@@ -62,7 +62,19 @@ def xlsx_sheets(data):
                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" for item in types):
                 raise UploadError("فایل، کارپوشهٔ xlsx معتبر نیست.")
             book = _xml(archive, "xl/workbook.xml")
-            relations = _xml(archive, "xl/_rels/workbook.xml.rels")
+            for name in archive.namelist():
+                if not name.endswith(".rels"):
+                    continue
+                relationships = _xml(archive, name)
+                for rel in relationships:
+                    target = rel.get("Target", "")
+                    if (rel.get("TargetMode", "").casefold() == "external"
+                            or re.match(r"(?:[a-z][a-z0-9+.-]*:|//|\\)", target.strip(), re.I)):
+                        raise UploadError("ارجاع بیرونی در فایل اکسل مجاز نیست.")
+                if name == "xl/_rels/workbook.xml.rels":
+                    relations = relationships
+            if "xl/_rels/workbook.xml.rels" not in archive.namelist():
+                raise UploadError("پیوند داخلیِ برگه‌های اکسل پیدا نشد.")
             targets = {
                 rel.get("Id"): posixpath.normpath(
                     rel.get("Target", "").lstrip("/") if rel.get("Target", "").startswith("/")

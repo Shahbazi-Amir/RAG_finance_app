@@ -23,8 +23,78 @@ type Quiz={code:string;score:number|null;questions:{text:string;choices:string[]
 type Chapter={code:string;title:string;lessons:Lesson[];quiz:Quiz};
 type Course=CourseProgress&{description:string;instructor:string;minutes:number;chapters:Chapter[];pretest:Quiz;
   video_url:string|null;eligible:boolean;completed:number;total:number;assessment_completed:boolean;certificate:Certificate|null};
+const answerStyles=[['standard','معمولی'],['concise','کوتاه'],['step_by_step','گام‌به‌گام']] as const;
+type Preferences={answer_style:typeof answerStyles[number][0];profile_enabled:boolean;documents_enabled:boolean};
+type LearningPreferences={preferences:Preferences;path:{
+  course:string;chapter:string;lesson:string;title:string;reason:string;exercise:string;
+}|null};
 const fa=new Intl.NumberFormat('fa-IR');
 const date=new Intl.DateTimeFormat('fa-IR',{dateStyle:'long',timeZone:'Asia/Tehran'});
+
+function LearningPreferencesCard({csrf}:{csrf:string}){
+  const [data,setData]=useState<LearningPreferences|null>(null);
+  const [draft,setDraft]=useState<Preferences|null>(null);
+  const [error,setError]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [saved,setSaved]=useState(false);
+  const dialog=useRef<HTMLDialogElement>(null);
+  const formId=useId();
+  useEffect(()=>{
+    const controller=new AbortController();
+    void api('learning/preferences','GET',undefined,controller.signal)
+      .then(result=>{if(!controller.signal.aborted)setData(result as LearningPreferences);})
+      .catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
+    return ()=>controller.abort();
+  },[]);
+  if(!data)return error?<p role="alert">{error}</p>:null;
+  const path=data.path;
+  return <Card className="p-4">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h3 className="m-0 font-semibold">مسیر پیشنهادی یادگیری</h3>
+      <Button variant="outline" className="min-h-11" onClick={()=>{
+        setError('');setSaved(false);setDraft({...data.preferences});dialog.current?.showModal();
+      }}>ویرایش ترجیحات مربی</Button>
+    </div>
+    {path?<div className="mt-2 grid gap-2">
+      <p className="m-0">{path.title} · {path.reason}</p>
+      <p className="m-0">{path.exercise}</p>
+      <div className="flex flex-wrap gap-2">
+        <Button asChild variant="outline" className="min-h-11"><a href={academyHref(path.course,path.chapter,path.lesson)}>باز کردن درس</a></Button>
+        <Button asChild variant="ghost" className="min-h-11"><a href={academyHref(path.course,path.chapter,'quiz')}>تمرین فصل</a></Button>
+      </div>
+    </div>:<p className="m-0">درس پیشنهادی دیگری در این مسیر ندارید.</p>}
+    {saved&&<p role="status">ترجیحات ذخیره شد.</p>}
+    <UnifiedModal ref={dialog} title="ترجیحات مربی">
+      {draft&&<form id={formId} className="grid gap-3" onSubmit={async event=>{
+        event.preventDefault();if(busy)return;
+        setBusy(true);setError('');
+        try{
+          setData(await api('learning/preferences','POST',draft,undefined,csrf) as LearningPreferences);
+          setSaved(true);dialog.current?.close();
+        }catch(cause){setError(persianError(cause));}finally{setBusy(false);}
+      }}>
+        <div className="grid gap-1">
+          <span>سبک پاسخ</span>
+          <div className="flex flex-wrap gap-2" role="group" aria-label="سبک پاسخ">
+            {answerStyles.map(([style,label])=><Button key={style} type="button" className="min-h-11 min-w-11"
+              variant={draft.answer_style===style?'default':'outline'} aria-pressed={draft.answer_style===style}
+              onClick={()=>setDraft({...draft,answer_style:style})}>{label}</Button>)}
+          </div>
+        </div>
+        <Button type="button" className="min-h-11 justify-between whitespace-normal" variant="outline"
+          aria-pressed={draft.profile_enabled} onClick={()=>setDraft({...draft,profile_enabled:!draft.profile_enabled})}>
+          استفاده از پروندهٔ مالی در پاسخ <span aria-hidden="true">{draft.profile_enabled?'روشن':'خاموش'}</span>
+        </Button>
+        <Button type="button" className="min-h-11 justify-between whitespace-normal" variant="outline"
+          aria-pressed={draft.documents_enabled} onClick={()=>setDraft({...draft,documents_enabled:!draft.documents_enabled})}>
+          استفاده از سند تأییدشده برای گفتگو <span aria-hidden="true">{draft.documents_enabled?'روشن':'خاموش'}</span>
+        </Button>
+        {error&&<p role="alert">{error}</p>}
+        <ModalActions><Button form={formId} disabled={busy} type="submit" className="min-h-11">ذخیرهٔ ترجیحات</Button></ModalActions>
+      </form>}
+    </UnifiedModal>
+  </Card>;
+}
 
 function CourseVideo({source,title}:{source:string|null;title:string}){
   const frame=useRef<HTMLDivElement>(null);
@@ -338,6 +408,7 @@ export function LearningPanel({csrf,accountName}:{csrf:string;accountName?:strin
         </AccordionItem>)}
       </Accordion>
     </Card>
+    {course.code==='financial'&&!chapterCode&&<LearningPreferencesCard csrf={csrf}/>}
     <Certification key={'certificate-'+course.code} course={course} csrf={csrf} accountName={accountName} reload={reload}/>
   </div>;
 }

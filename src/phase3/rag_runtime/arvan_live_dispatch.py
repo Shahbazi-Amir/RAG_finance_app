@@ -38,6 +38,8 @@ from src.phase3.rag_runtime.product_manifesto import (
     GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY,
 )
 from src.phase4.orchestrator.answer_policy import apply_answer_link_policy, grounded_answer_prompt
+from src.phase4.assessments.personalization import style_instruction
+from src.phase4.orchestrator.router import is_hypothetical
 from src.phase4.orchestrator.retrieval_plan import (
     GENERATION_RESERVE_SECONDS, VARIANT_RETRIEVAL_TIMEOUT_SECONDS,
     compose_parts, evidence_missing, search_variants,
@@ -701,21 +703,25 @@ class ArvanLiveDispatch:
     def _orchestrate(self, key, binding, message_id, question, turns, context_loader=None,
                      presentation_loader=None):
         try:
-            summary, local_reply = "", None
+            summary, local_reply, style = "", None, ""
+            hypothetical = is_hypothetical(question)
             if presentation_loader is not None:
                 presentation = presentation_loader(binding.owner_user_id, question)
-                summary, local_reply = presentation.summary, presentation.local_reply
-                if presentation.ui_cards:
+                summary, local_reply = ("" if hypothetical else presentation.summary), presentation.local_reply
+                style = style_instruction(getattr(presentation, "answer_style", "standard"))
+                cards = ([card for card in presentation.ui_cards if card.get("origin") == "message"]
+                         if hypothetical else presentation.ui_cards)
+                if cards or not hypothetical:
                     with self.lock:
                         if key not in self.attempt_ids:
                             return
-                        self.attempt_cards[key] = presentation.ui_cards
-            elif context_loader is not None:
+                        self.attempt_cards[key] = cards
+            elif context_loader is not None and not hypothetical:
                 try:
                     summary = context_loader(binding.owner_user_id)
                 except Exception:
                     logging.getLogger(__name__).warning("PHASE4_CHAT_CONTEXT_UNAVAILABLE")
-            cache_checked = bool(self.cache) and not turns and not summary and local_reply is None
+            cache_checked = bool(self.cache) and not turns and not summary and not style and local_reply is None
             if cache_checked:
                 query = " ".join(question.split())
                 if self._complete_from_cache(key, binding, message_id, query, turns,
@@ -729,7 +735,7 @@ class ArvanLiveDispatch:
             if decision is not None and decision.action == "CALL_RAG":
                 canonical = semantic_key(
                     question, decision.standalone_query, decision.retrieval_queries, decision.intent,
-                    contextual=bool(turns or summary or decision.fallback_used),
+                    contextual=bool(turns or summary or style or decision.fallback_used),
                 )
                 if canonical and self.semantic_cache and self._complete_from_cache(
                         key, binding, message_id, canonical, (), True, cache=self.semantic_cache):
@@ -743,8 +749,13 @@ class ArvanLiveDispatch:
                         "question": "خلاصهٔ زندهٔ سلامت مالی کاربر",
                         "answer": summary,
                     })
+                if style:
+                    generation_turns = (*generation_turns, {
+                        "question": "ترجیح ذخیره‌شدهٔ کاربر برای شیوهٔ پاسخ",
+                        "answer": style,
+                    })
                 self._schedule_retrieval(key, binding, message_id, decision.standalone_query,
-                                         generation_turns, cache_checked=cache_checked or bool(summary),
+                                         generation_turns, cache_checked=cache_checked or bool(summary or style),
                                          retrieval_queries=decision.retrieval_queries, review=review)
                 return
             outcome = "CLARIFICATION" if decision is not None and decision.action == "CLARIFY" else "CONVERSATIONAL"

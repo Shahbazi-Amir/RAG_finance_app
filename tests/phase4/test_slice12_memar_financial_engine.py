@@ -63,6 +63,8 @@ def test_purchase_recommendations_and_compound_opportunity_cost(answers, expecte
 @pytest.mark.parametrize("kind", ["purchase_filter_card", "three_funds_card", "investment_charter_card"])
 @pytest.mark.parametrize("route_first", [False, True])
 def test_tool_selected_chat_cards(monkeypatch, kind, route_first):
+    from dataclasses import replace
+
     from src.phase4.assessments import context
 
     class Connection:
@@ -90,7 +92,7 @@ def test_tool_selected_chat_cards(monkeypatch, kind, route_first):
     question = "پرسش مالی دربارهٔ تصمیم من"
     if route_first:
         assert router.route(question).memar_card == kind
-    presentation = attach_memar_card(build_presentation(), open_conn, "reader", question)
+    presentation = attach_memar_card(replace(build_presentation(), profile_enabled=True), open_conn, "reader", question)
     if not route_first:
         assert router.route(question).memar_card == kind
     [card] = project_ui_cards(presentation.ui_cards)

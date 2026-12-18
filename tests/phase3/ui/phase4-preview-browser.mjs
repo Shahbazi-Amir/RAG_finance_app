@@ -635,6 +635,20 @@ try{
       await click('.rail-nav button','دوره‌های آموزشی');
     }
     await expectText('.academy-course h2','سواد مالی');
+    await expectText('.academy-course','مسیر پیشنهادی یادگیری');
+    await click('.academy-course button','ویرایش ترجیحات مربی');
+    await until('preferences dialog',()=>read('Boolean(document.querySelector("dialog[open] [aria-label=\'سبک پاسخ\']"))'));
+    assert.ok(await read('document.querySelector("dialog[open]").getBoundingClientRect().right<=innerWidth+1'));
+    await click('dialog[open] button','کوتاه');
+    await click('dialog[open] button','ذخیرهٔ ترجیحات');
+    await expectText('.academy-course [role=status]','ترجیحات ذخیره شد.');
+    await read('document.querySelector("#coach-panel-learning").scrollTop=0;true');
+    await click('.academy-course button','ویرایش ترجیحات مربی');
+    assert.ok(await read('[...document.querySelectorAll("dialog[open] button")].some(button=>button.textContent==="کوتاه"&&button.getAttribute("aria-pressed")==="true")'));
+    await click('dialog[open] button','معمولی');
+    await click('dialog[open] button','ذخیرهٔ ترجیحات');
+    await expectText('.academy-course [role=status]','ترجیحات ذخیره شد.');
+    await read('document.querySelector("#coach-panel-learning").scrollTop=0;true');
     await checkAcademyFrame();
     await checkRail(width,'financial');
     assert.ok(await read('!document.querySelector(".academy-chat,.academy-compose")'));

@@ -61,6 +61,9 @@ class FinancialDatabase:
             self.snapshots[owner] = record
         elif "FROM coach_l1.financial_snapshots" in query:
             record = self.snapshots.get(params[0])
+        elif "FROM coach_l1.chat_preferences" in query:
+            if params[0] == "private-user-one":
+                record = {"answer_style": "standard", "profile_enabled": True, "documents_enabled": False}
         elif query.startswith("SELECT version_code"):
             owner = params[0]
             attempt = self.attempts.get((owner, self.version["id"]))
@@ -102,7 +105,10 @@ class FinancialDatabase:
 
 @pytest.fixture
 def stack(monkeypatch, tmp_path):
+    from src.phase4.assessments import context
+
     db = FinancialDatabase()
+    monkeypatch.setattr(context, "_lesson_path", lambda *_: None)
     attempts = {}
     verifier = Mock()
     monkeypatch.setattr(api, "_config", lambda: verifier)

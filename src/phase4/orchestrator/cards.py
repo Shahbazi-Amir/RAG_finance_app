@@ -37,6 +37,8 @@ class ChatPresentation:
     summary: str
     ui_cards: list[dict]
     local_reply: str | None = None
+    answer_style: str = "standard"
+    profile_enabled: bool = False
 
 
 def message_finances(question):

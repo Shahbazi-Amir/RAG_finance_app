@@ -8,6 +8,8 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from src.phase4.assessments.courses import academy_reply, course_catalog, issue_course, record_course
+from src.phase4.assessments.context import learning_preferences
+from src.phase4.assessments.personalization import save_preferences
 from src.phase4.assessments.learning import (
     NotEligible, issue_certificate, learning_dashboard, submit_quiz, verify_certificate,
 )
@@ -53,6 +55,10 @@ def build_learning_router(signed, history_errors, history_error):
     add("", "GET", lambda conn, owner, _: learning_dashboard(conn, owner))
     add("/courses", "GET", lambda conn, owner, _: {"courses": course_catalog(conn, owner)})
     add("/activity", "POST", record_course)
+    add("/preferences", "GET", lambda conn, owner, _: learning_preferences(conn, owner))
+    add("/preferences", "POST", lambda conn, owner, body: {
+        "preferences": save_preferences(conn, owner, body), "path": learning_preferences(conn, owner)["path"],
+    })
     add("/coach", "POST", academy_reply)
     add("/quiz", "POST", submit_quiz)
     add("/certificate", "POST", lambda conn, owner, body:

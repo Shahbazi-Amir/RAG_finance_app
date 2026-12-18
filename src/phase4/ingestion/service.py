@@ -9,6 +9,7 @@ from src.phase4.calculators.memar_engine import fields, money
 from src.phase4.ingestion import storage
 from src.phase4.ingestion.tabular_parser import extract_tabular, extract_sheets
 from src.phase4.ingestion.vision_adapter import extract_media
+from src.phase4.orchestrator.answer_policy import strip_link_destinations
 from src.phase4.profile.service import _details, memar_summary, save_snapshot
 
 
@@ -46,6 +47,16 @@ def _wire_money(profile):
     return profile
 
 
+def _without_links(value):
+    if isinstance(value, str):
+        return strip_link_destinations(value)
+    if isinstance(value, list):
+        return [_without_links(entry) for entry in value]
+    if isinstance(value, dict):
+        return {key: _without_links(entry) for key, entry in value.items()}
+    return value
+
+
 def normalize_payload(payload):
     fields(payload, set(), {"profile", "transactions", "worksheet"})
     profile = payload.get("profile", {})
@@ -75,7 +86,7 @@ def normalize_payload(payload):
     if "worksheet" in payload:
         fields(payload["worksheet"], {"worksheet_type", "title", "payload_json"}, {"status"})
         entry["worksheet"] = payload["worksheet"]
-    return entry
+    return _without_links(entry)
 
 
 def _upload_options(conn):
@@ -248,7 +259,7 @@ def finalize_draft(conn, owner, ident, body, *, confirm):
         raise DraftConflict()
     _revision(row, body)
     target = row["target_type"]
-    data = row["edited_payload_json"] or row["extracted_payload_json"]
+    data = normalize_payload(row["edited_payload_json"] or row["extracted_payload_json"]) if confirm else None
     ref = {} if confirm else None
     if confirm and target == "financial_snapshot":
         ref = _apply_profile(conn, owner, data["profile"])
@@ -262,9 +273,11 @@ def finalize_draft(conn, owner, ident, body, *, confirm):
         ref = {"confirmed_draft_id": str(row["id"])}
     result = conn.execute(
         f"""UPDATE coach_l1.extraction_drafts SET status=%s,confirmed_at=CASE WHEN %s THEN clock_timestamp() END,
+             edited_payload_json=CASE WHEN %s THEN %s::jsonb ELSE edited_payload_json END,
              committed_ref_json=%s::jsonb,revision=revision+1,updated_at=clock_timestamp()
              WHERE id=%s AND user_id=%s RETURNING {_DRAFT}""",
-        (target_status, confirm, _json(ref) if confirm else None, row["id"], owner),
+        (target_status, confirm, confirm, _json(data) if confirm else None,
+         _json(ref) if confirm else None, row["id"], owner),
     ).fetchone()
     if confirm and target == "specialist_review":
         case = conn.execute("SELECT coach_l1.confirm_document_review(%s) AS case_code", (row["id"],)).fetchone()
