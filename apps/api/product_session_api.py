@@ -32,6 +32,9 @@ from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.assessments import build_assessments_router
 from apps.api.routers.reviews import build_reviews_router
 from apps.api.routers.enrichment import build_enrichment_router
+from apps.api.routers.billing import build_billing_router
+from apps.api.routers.support import build_support_router
+from src.phase4.billing import service as billing_service
 from src.phase4.enrichment.service import KnowledgeGapHook
 from apps.api.routers.memar import build_memar_router
 from apps.api.routers.documents import build_documents_router
@@ -260,6 +263,8 @@ app.include_router(build_actions_router(_signed_history, _HISTORY_ERRORS, _histo
 app.include_router(build_admin_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_reviews_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_enrichment_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_billing_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_support_router(_signed_history, _HISTORY_ERRORS, _history_error))
 _knowledge_gap_hook = KnowledgeGapHook(lambda: _conn("history"))
 app.include_router(build_memar_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_documents_router(_signed_history, _HISTORY_ERRORS, _history_error))
@@ -1073,6 +1078,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
     proof = None
     admitted_owner = None
     queued = False
+    billing_enabled = False
     binding = None
     message_id = None
     turns = ()
@@ -1080,7 +1086,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
     def committed_operation():
         nonlocal proof
         def reserve(ctx):
-            nonlocal admitted_owner, binding, message_id, turns
+            nonlocal admitted_owner, binding, message_id, turns, billing_enabled
             owner = ctx["owner"]
             slot = (owner, payload["requested_conversation_id"] or payload["client_message_id"])
             if not service.reserve_slot(slot):
@@ -1118,6 +1124,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
                 "attempt_request_id": attempt["attempt_request_id"],
                 "attempt_trace_id": attempt["attempt_trace_id"],
             })
+            billing_enabled = billing_service.reserve_chat_question(conn, message_id)
             if service.quota is not None:
                 service.quota.reserve(owner, ctx["account_keys"], payload)
             return receipt, permit
@@ -1126,6 +1133,10 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
 
     def record_result(result, reason):
         _knowledge_gap_hook.capture(result, payload["question"])
+        if billing_enabled:
+            billing_service.record_chat_completion(
+                _conn, auth_session.admit_session_fenced, proof, getattr(service, "store", None), binding, message_id,
+            )
         if result["state"] == "READY":
             # Staging text has no verified Product provenance. Preserve the
             # current staging SQLite projection rather than creating a T3.
@@ -1260,6 +1271,9 @@ async def session_send_message(request: Request, background_tasks: BackgroundTas
         else:
             response = await run_in_threadpool(
                 _run_fixture_send, request, raw_body, payload)
+    except billing_service.PlanQuotaExceeded as exc:
+        response = JSONResponse({"code": exc.code, "usage": exc.details}, status_code=429,
+                                headers={"X-Chat-Error-Code": "QUOTA_OR_SESSION_EXPIRED"})
     except QuotaExceeded as exc:
         response = JSONResponse({"code": "DAILY_QUOTA_EXCEEDED", "daily_quota": exc.quota},
                                 status_code=429,
