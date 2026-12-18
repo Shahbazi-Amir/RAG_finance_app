@@ -6,12 +6,12 @@
 import { boundedJsonBody,boundedMultipartBody,hasEmptyBody,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON } from './bounded-body.ts';
 import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
-import {productRequest,validLedgerQuery,type CoachOperation} from '../auth/server/product-session.ts';
+import {productRequest,validLedgerQuery,validQaBankQuery,type CoachOperation} from '../auth/server/product-session.ts';
 import {conformsToProductV1} from './product-validation.ts';
 import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server/private-staging.ts';
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
-function coachOperation(parts:string[],method:string):CoachOperation|undefined{
+export function coachOperation(parts:string[],method:string):CoachOperation|undefined{
   if(method==='GET'&&parts.length===3&&parts[0]==='coach'&&parts[1]==='turns'){
     if(parts[2]==='status')return 'coach-turn-status';
     if(parts[2]==='history')return 'coach-turn-history';
@@ -63,6 +63,26 @@ function coachOperation(parts:string[],method:string):CoachOperation|undefined{
     if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(parts[1]??''))return;
     if(parts.length===2&&method==='PUT')return 'worksheet-update';
     if(parts.length===3&&parts[2]==='to-actions'&&method==='POST')return 'worksheet-actions';
+    return;
+  }
+  if(parts.length===1&&parts[0]==='qa-bank'&&method==='GET')return 'qa-bank';
+  if(parts[0]==='enrichment'){
+    const uuid=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+    if(parts.length===2){
+      if(parts[1]==='queue'&&method==='GET')return 'enrichment-queue';
+      if(parts[1]==='drafts')return method==='GET'?'enrichment-list':method==='POST'?'enrichment-create':undefined;
+      if(parts[1]==='generate'&&method==='POST')return 'enrichment-generate';
+    }
+    if(!uuid.test(parts[2]??''))return;
+    if(parts.length===3&&method==='PATCH'){
+      if(parts[1]==='queue')return 'enrichment-queue-status';
+      if(parts[1]==='drafts')return 'enrichment-edit';
+    }
+    if(parts.length===4&&parts[1]==='drafts'){
+      if(method==='GET'&&parts[3]==='export')return 'enrichment-export';
+      if(method==='POST'&&['review','approve','publish','rollback'].includes(parts[3]))
+        return 'enrichment-'+parts[3] as CoachOperation;
+    }
     return;
   }
   if(parts[0]==='reviews'){
@@ -197,6 +217,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       }else if(coach.startsWith('ledger-')){
         if(!validLedgerQuery(coach,query))return new Response(null,{status:422,headers:noStore});
         if(query.size)signedQuery='?'+query.toString();
+      }else if(coach==='qa-bank'){
+        if(!validQaBankQuery(query))return new Response(null,{status:422,headers:noStore});
+        if(query.size)signedQuery='?'+query.toString();
       }else if(coach==='worksheet-list'){
         const kind=query.get('worksheet_type');
         if(query.size!==Number(kind!==null)||kind!==null&&
@@ -231,7 +254,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         }else if(request.method==='DELETE'){
           if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
         }else{
-          const limit=coach.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:coach==='document-edit'?350_000:
+          const limit=coach.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:coach==='document-edit'?350_000:coach.startsWith('enrichment-')?256_000:
             coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:
             coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096;
           const bounded=await boundedJsonBody(request,limit);
@@ -305,6 +328,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const actual=await productRequest(
         operation,active,signedQuery,coach==='document-detail'||coach==='document-delete'||coach==='ledger-update'||coach==='ledger-delete'?path[1]:
           coach&&/^document-(edit|confirm|discard)$/.test(coach)?path[2]:coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'?path[1]:
+          coach&&/^enrichment-(queue-status|edit|review|approve|publish|rollback|export)$/.test(coach)?path[2]:
           coach&&/^review-(detail|claim|decision)$/.test(coach)?path[2]:coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
           thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody,multipart);
       if(actual.status===401&&stagingRequested()&&!actual.sessionInvalid)

@@ -12,7 +12,7 @@ import {api,decodeChatUiCards,failureLabel,HistoryFailure,type ChatUiCard} from 
 
 const actor='member-1' as const;
 type Actor=typeof actor;
-const tabs:CoachTab[]=['chat','profile','assessment','actions','learning'];
+const tabs:CoachTab[]=['chat','profile','assessment','actions','learning','qa-bank'];
 type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];widgets?:Widget[];tool?:CoachTool;lesson?:string[];quick?:string;history?:string[];connected?:boolean;
   error?:string;destination?:'assessment'|'actions';proposal?:Proposal};
 type Thread={id:string;turns:Turn[];folder?:string;title?:string;pinned?:boolean;archived?:boolean;deleted?:boolean};
@@ -80,7 +80,7 @@ function threadTitle(thread:Thread){
 }
 
 export default function Preview(){
-  const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'|'learning'>('chat');
+  const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'|'learning'|'qa-bank'>('chat');
   const [coachTarget,setCoachTarget]=useState<string>();
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [access,setAccess]=useState(false);
@@ -195,7 +195,7 @@ export default function Preview(){
   },[]);
 
   function navigate(value:CoachTab,prepare?:()=>void,academyRoute=academyHref('financial')){
-    if(value==='admin'||value==='hr'||value==='specialist')return;
+    if(value==='admin'||value==='hr'||value==='specialist'||value==='enrichment')return;
     const leave=()=>{
       if(value==='learning')location.hash=academyRoute;
       else if(location.hash.startsWith('#academy')||location.hash.startsWith('#coach'))history.replaceState(history.state,'',location.pathname+location.search);

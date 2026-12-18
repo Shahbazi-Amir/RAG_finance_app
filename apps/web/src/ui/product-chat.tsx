@@ -1310,7 +1310,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       window.removeEventListener('focus',refreshAccess);
     };
   },[canLoadAccess,logoutCsrf]);
-  const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length||coachTab==='specialist'&&!canReview)?'chat':coachTab;
+  const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length||coachTab==='specialist'&&!canReview||coachTab==='enrichment'&&!canAdmin&&!canReview||coachTab==='qa-bank'&&!canLoadAccess)?'chat':coachTab;
 
   const onboarding=useRef<HTMLDialogElement>(null);
   const [lesson,setLesson]=useState<string[]>();
@@ -1430,7 +1430,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[coachTurns,currentCoachTab]);
   const context=useCoachContext(canLoadAccess?logoutCsrf:undefined,currentCoachTab,actionsRevision);
   const coachNavTabs=(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
-    (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview));
+    (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview)&&(tab!=='enrichment'||canAdmin||canReview)&&(tab!=='qa-bank'||canLoadAccess));
 
   const messagesFor=verifiedPage?threads[selected]:undefined;
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
@@ -1930,8 +1930,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </h1>
         <CoachContextStrip context={context} onNavigate={openCoachTab} onOnboarding={canUseCoach?openOnboarding:undefined}/>
       </header>
-      {(['profile','assessment','actions','learning'] as const).map(section=>
-        visitedTabs.has(section)&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
+      {(['profile','assessment','actions','learning','qa-bank','enrichment'] as const).map(section=>
+        (section!=='enrichment'||canAdmin||canReview)&&
+        (section==='enrichment'||section==='qa-bank'?currentCoachTab===section:visitedTabs.has(section))&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
           <div className="coach-panel"><CoachPanel key={section+':'+(section===currentCoachTab?coachTarget??'':'')+':'+(section==='actions'?actionsRevision:'')}
             section={section} exitGuard={assessmentExit} hasAssessment={context?.hasAssessment} accountName={accountName}

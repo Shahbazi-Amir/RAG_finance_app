@@ -11,6 +11,7 @@ const config: NextConfig = {
     const port = Number(process.env.P4_LOCAL_PREVIEW_API_PORT ?? '8080');
     return localPreview && Number.isInteger(port) && port > 0 && port <= 65535
       ? { beforeFiles: [
+        { source: '/api/history/enrichment/:path*', destination: `http://127.0.0.1:${port}/v1/admin/enrichment/:path*` },
         { source: '/api/history/:path*', destination: `http://127.0.0.1:${port}/v1/:path*` },
         { source: '/api/coach/plan/tasks/:id', destination: `http://127.0.0.1:${port}/v1/actions/:id` },
         { source: '/api/coach/:path*', destination: `http://127.0.0.1:${port}/v1/coach/:path*` },

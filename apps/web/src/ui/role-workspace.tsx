@@ -4,6 +4,9 @@ import {useEffect,useState} from 'react';
 import {api} from '../history/client';
 import {AdminPanel,HrPanel,type CoachAccess} from './admin-panels';
 import {SpecialistPanel} from './review-panels';
+import {EnrichmentPanel} from './enrichment-panel';
+import {QaBankPanel} from './qa-bank-panel';
+import {Tabs,TabsContent,TabsList,TabsTrigger} from '../components/ui/tabs';
 
 import {workspaceTitles,type WorkspaceRole} from './workspace-roles';
 
@@ -29,8 +32,17 @@ export function RoleWorkspace({role,csrf,initialAccess}:{
     <div className="coach-panel">
       {failed||access&&!permitted?<p role="alert">دسترسی به این پنل تأیید نشد.</p>:
         !access?<p role="status">در حال بررسی دسترسی…</p>:
-        role==='admin'?<AdminPanel csrf={csrf}/>:
-        role==='specialist'?<SpecialistPanel csrf={csrf}/>:<HrPanel organizations={access.organizations}/>}
+        <Tabs defaultValue="workspace" dir="rtl">
+          <TabsList className="flex flex-wrap">
+            <TabsTrigger value="workspace">{workspaceTitles[role]}</TabsTrigger>
+            {(access.admin||access.specialist)&&<TabsTrigger value="enrichment">غنی‌سازی دانش</TabsTrigger>}
+            <TabsTrigger value="qa-bank">بانک سؤالات</TabsTrigger>
+          </TabsList>
+          <TabsContent value="workspace">{role==='admin'?<AdminPanel csrf={csrf}/>:
+            role==='specialist'?<SpecialistPanel csrf={csrf}/>:<HrPanel organizations={access.organizations}/>}</TabsContent>
+          {(access.admin||access.specialist)&&<TabsContent value="enrichment"><EnrichmentPanel csrf={csrf}/></TabsContent>}
+          <TabsContent value="qa-bank"><QaBankPanel/></TabsContent>
+        </Tabs>}
     </div>
   </main>;
 }

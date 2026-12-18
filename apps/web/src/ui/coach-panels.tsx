@@ -10,6 +10,8 @@ import {SectionGuideCard} from './section-guide-card';
 import {persianError as requestError} from './persian-errors';
 import {DocumentPanel} from './document-panel';
 import {LedgerPanel} from './ledger-panel';
+import {EnrichmentPanel} from './enrichment-panel';
+import {QaBankPanel} from './qa-bank-panel';
 import {EditSection,MemarChatCard,MemarProfile,WorksheetPanel} from './memar-panels';
 import {CourseAssessmentCatalog,LearningPanel,type LearningLink,type CourseProgress} from './learning-panel';
 import {Button} from '../components/ui/button';
@@ -33,6 +35,8 @@ export const coachTabs={
   admin:'مدیریت و گزارش HR',
   hr:'گزارش سازمانی HR',
   specialist:'کارتابل متخصص',
+  enrichment:'غنی‌سازی دانش',
+  'qa-bank':'بانک سؤالات',
 } as const;
 export type CoachTab=keyof typeof coachTabs;
 const financialTabs=['profile','assessment','actions','learning'] as const;
@@ -57,14 +61,14 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
       {['مربی','داشبورد','آزمون','اقدام‌ها','دوره‌ها'][index]}
     </button>)}
   </nav>;
-  const railTabs=([...financialTabs,'specialist','admin','hr'] as const).filter(tab=>
+  const railTabs=([...financialTabs,'qa-bank','enrichment','specialist','admin','hr'] as const).filter(tab=>
     tabs.includes(tab)&&(tab!=='hr'||!tabs.includes('admin')));
   return <nav className="rail-nav" aria-label="ناوبری مالی">
     {railTabs.map(tab=><div key={tab} className="rail-destination">
       <Button variant="ghost" className={'min-h-11 w-full justify-start gap-2 px-2.5 '+activeStyle}
         aria-current={active===tab&&(tab!=='learning'||!activeCourse)?'page':undefined} aria-label={tab==='hr'?coachTabs.admin:coachTabs[tab]}
         title={tab==='hr'?coachTabs.admin:coachTabs[tab]} onClick={()=>onNavigate(tab)}>
-        <span className="text-primary"><Icon name={tab==='specialist'||tab==='admin'||tab==='hr'?'account':tab}/></span>
+        <span className="text-primary"><Icon name={tab==='specialist'||tab==='admin'||tab==='hr'||tab==='enrichment'?'account':tab==='qa-bank'?'learning':tab}/></span>
         <span className="rail-label min-w-0 flex-1 leading-snug">{tab==='hr'?coachTabs.admin:coachTabs[tab]}</span>
         {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0" aria-label="امتیاز سلامت">
           <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
@@ -1065,6 +1069,8 @@ export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountN
   accountName?:string;onLessonLink:(link:LearningLink)=>void;
 }){
   if(!csrf)return <p>برای استفاده از این بخش <a href="/login">وارد حساب شوید</a>.</p>;
+  if(section==='qa-bank')return <QaBankPanel/>;
+  if(section==='enrichment')return <EnrichmentPanel csrf={csrf}/>;
   if(section==='profile')return <ProfilePanel csrf={csrf} hasAssessment={hasAssessment}/>;
   if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target}/>;
   if(section==='learning')return <LearningPanel csrf={csrf} accountName={accountName} onLink={onLessonLink}/>;

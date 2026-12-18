@@ -759,3 +759,52 @@ export const ledgerApi={
     return ledgerRequest<LedgerConfirmation>('/'+input.kind+'/confirm','POST',csrf,ledgerImportBody(input,selection));
   },
 };
+
+export type EnrichmentKind='approved_answer'|'new_source';
+export type EnrichmentCredit='direct_author'|'editorial_supervision';
+export type EnrichmentStatus='draft'|'reviewed'|'approved'|'published';
+export type EnrichmentQueueStatus='pending'|'handled'|'dismissed';
+export type EnrichmentQueueItem={id:string;question:string;occurrences:number;status:EnrichmentQueueStatus};
+export type EnrichmentFields={question:string;content:string;source_title:string;credit_role:EnrichmentCredit};
+export type EnrichmentDraft=EnrichmentFields&{id:string;kind:EnrichmentKind;queue_id:string|null;status:EnrichmentStatus;revision:number};
+export type EnrichmentGate='review'|'approve'|'publish'|'rollback';
+export type QaBankEntry={id:string;question:string;answer:string;source_title:string;credit_role:EnrichmentCredit;revision:number};
+export type QaBankPage={items:QaBankEntry[];limit:number;offset:number};
+
+export const enrichmentCreditLabels:Record<EnrichmentCredit,string>={
+  direct_author:'نویسندهٔ مستقیم',editorial_supervision:'سرپرستی ویراستاری',
+};
+export const enrichmentGateByStatus:Record<EnrichmentStatus,EnrichmentGate>={
+  draft:'review',reviewed:'approve',approved:'publish',published:'rollback',
+};
+const enrichmentPath='enrichment';
+export const enrichmentApi={
+  async queue(signal?:AbortSignal){
+    return await api(enrichmentPath+'/queue','GET',undefined,signal) as EnrichmentQueueItem[];
+  },
+  async drafts(signal?:AbortSignal){
+    return await api(enrichmentPath+'/drafts','GET',undefined,signal) as EnrichmentDraft[];
+  },
+  async setQueueStatus(csrf:string,id:string,status:EnrichmentQueueStatus){
+    return await api(enrichmentPath+'/queue/'+encodeURIComponent(id),'PATCH',{status},undefined,csrf) as EnrichmentQueueItem;
+  },
+  async create(csrf:string,fields:EnrichmentFields&{kind:EnrichmentKind;queue_id?:string}){
+    return await api(enrichmentPath+'/drafts','POST',fields,undefined,csrf) as EnrichmentDraft;
+  },
+  async edit(csrf:string,id:string,fields:EnrichmentFields){
+    return await api(enrichmentPath+'/drafts/'+encodeURIComponent(id),'PATCH',fields,undefined,csrf) as EnrichmentDraft;
+  },
+  async generate(csrf:string,question:string){
+    return await api(enrichmentPath+'/generate','POST',{question},undefined,csrf) as {status:'draft';mode:'offline'|'generated';content:string};
+  },
+  async gate(csrf:string,id:string,operation:EnrichmentGate){
+    return await api(enrichmentPath+'/drafts/'+encodeURIComponent(id)+'/'+operation,'POST',{},undefined,csrf) as EnrichmentDraft;
+  },
+  async exportPackage(id:string){
+    return await api(enrichmentPath+'/drafts/'+encodeURIComponent(id)+'/export','GET') as EnrichmentDraft&{reindex:{document_id:string;revision:number;operation:'upsert'|'delete';document:unknown}};
+  },
+  async bank(q:string,limit:number,offset:number,signal?:AbortSignal){
+    const query=new URLSearchParams({q,limit:String(limit),offset:String(offset)});
+    return await api('qa-bank?'+query,'GET',undefined,signal) as QaBankPage;
+  },
+};
