@@ -9,7 +9,7 @@ from time import monotonic
 from urllib import request
 from unicodedata import normalize
 
-from .prompts import SYSTEM_PROMPT
+from .prompts import IDENTITY_REPLY, OUT_OF_SCOPE_REPLY, SYSTEM_PROMPT
 from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
 
 TIMEOUT_SECONDS = 9
@@ -110,6 +110,12 @@ def _parse(content, turns, extra_tools=()):
         )
         if not accepted:
             raise ValueError("ROUTER_INVALID_MEMAR_CARD")
+    # These replies express the product's identity and scope rather than
+    # a factual answer supplied by the routing model.
+    if intent == "IDENTITY_CAPABILITIES":
+        reply = IDENTITY_REPLY
+    elif intent == "OUT_OF_SCOPE":
+        reply = OUT_OF_SCOPE_REPLY
     return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
                                 memar_card=card)
 
@@ -164,7 +170,7 @@ class Orchestrator:
                 decision = _parse(content, turns, self.extra_tools)
             except Exception:
                 decision = self._fallback(question, turns, trace_id)
-        if decision.action == "CALL_RAG" and decision.intent == "FINANCIAL_KB" and not turns:
+        if decision.action == "CALL_RAG" and decision.intent == "FINANCIAL_KB":
             original_query = " ".join(question.split())
             if 4 <= len(original_query) <= 500:
                 decision = replace(decision, standalone_query=original_query)

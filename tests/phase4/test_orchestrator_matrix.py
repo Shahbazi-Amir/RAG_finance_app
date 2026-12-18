@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
@@ -14,9 +15,70 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     rewrite_follow_up,
 )
 from src.phase4.orchestrator import Orchestrator, router
+from src.phase4.orchestrator.cleo import coach_turn
+from src.phase4.orchestrator.prompts import IDENTITY_REPLY, OUT_OF_SCOPE_REPLY, SYSTEM_PROMPT
 
 
 TURNS = ({"question": "صندوق اضطراری چیست؟", "answer": "ذخیرهٔ هزینه‌های ضروری است."},)
+DEBT_TURNS = ({
+    "question": "اقساط و بدهی‌هایم از درآمدم بیشتر شده است.",
+    "answer": "ابتدا بدهی‌ها، نرخ‌ها، حداقل اقساط و هزینه‌های ضروری را فهرست کنید.",
+},)
+SOCIAL_TURNS = ({"question": "سلام", "answer": "سلام، خوش آمدید!"},)
+
+P1_SCOPE_CASES = [
+    ("در فوتبال، نقطهٔ سربه‌سر باشگاه یعنی چه؟", "FINANCIAL_KB"),
+    ("برای پخت کیک خانگی و راه‌اندازی کارگاه، ضایعات تولید را چطور برآورد کنم؟", "FINANCIAL_KB"),
+    ("قوانین فوتبال را بگو و بگو بهای تمام‌شدهٔ هر بلیت یعنی چه؟", "FINANCIAL_KB"),
+    ("دستور این کیک را بگو و بگو هر برشش برای مشتری چند درمی‌آید؟", "FINANCIAL_KB"),
+    ("در آشپزی خانگی اگر از هر سفارش چیزی تهش نماند، چه‌طور ادامه بدهم؟", "FINANCIAL_KB"),
+    ("برای خرید ماشین چطور تصمیم بگیرم؟", "FINANCIAL_KB"),
+    ("طرز تهیه املت", "OUT_OF_SCOPE"),
+    ("در پزشکی، علائم آپاندیسیت چیست؟", "OUT_OF_SCOPE"),
+    ("آفساید در فوتبال چطور تشخیص داده می‌شود؟", "OUT_OF_SCOPE"),
+    ("در برنامه‌نویسی پایتون حلقهٔ for چطور کار می‌کند؟", "OUT_OF_SCOPE"),
+    ("در برنامه‌نویسی، بانک اطلاعاتی را چطور نرمال‌سازی کنم؟", "OUT_OF_SCOPE"),
+    ("حقوق بیمار در پزشکی چیست؟", "OUT_OF_SCOPE"),
+]
+P1_CASES = [
+    ("چه می‌کنی؟", (), "GREETING_SMALLTALK", None),
+    ("چه میکنی؟", DEBT_TURNS, "GREETING_SMALLTALK", None),
+    ("چه‌طوری؟", TURNS, "GREETING_SMALLTALK", None),
+    ("خیلی ممنون", DEBT_TURNS, "GREETING_SMALLTALK", None),
+    ("چه کاری بلدی؟", (), "IDENTITY_CAPABILITIES", None),
+    ("چه کاری بلدی؟", DEBT_TURNS, "IDENTITY_CAPABILITIES", None),
+    ("شما چه کمکی می‌کنی؟", TURNS, "IDENTITY_CAPABILITIES", None),
+    ("مشاور مالی هستی؟", (), "IDENTITY_CAPABILITIES", None),
+    ("مشاور مالی هستی؟", DEBT_TURNS, "IDENTITY_CAPABILITIES", None),
+    ("تو دستیار سواد مالی هستی؟", DEBT_TURNS, "IDENTITY_CAPABILITIES", None),
+    ("چه بکنم؟", (), "INCOMPLETE_OR_AMBIGUOUS", None),
+    ("چه بکنم؟", SOCIAL_TURNS, "INCOMPLETE_OR_AMBIGUOUS", None),
+    ("چه بکنم؟", DEBT_TURNS, "FOLLOW_UP_RAG", "چگونه بدهی‌ها و اقساط بیش از درآمد را مدیریت کنم؟"),
+    ("مثال بزن", TURNS, "FOLLOW_UP_RAG", "برای صندوق اضطراری یک مثال کاربردی بزن."),
+    ("یک", (), "INCOMPLETE_OR_AMBIGUOUS", None),
+    ("یک", DEBT_TURNS, "INCOMPLETE_OR_AMBIGUOUS", None),
+    ("من می‌خواهم...", TURNS, "INCOMPLETE_OR_AMBIGUOUS", None),
+    ("سواد مالی چیست؟", DEBT_TURNS, "FINANCIAL_KB", None),
+    ("مشکل فقر در جامعه چه طور حل می‌شود؟", (), "FINANCIAL_KB", None),
+    ("سلام، برای شغل دوم چه پیشنهادی داری؟", (), "FINANCIAL_KB", None),
+    ("چه مدلی هستی و چطور درآمدم را زیاد کنم؟", DEBT_TURNS, "FINANCIAL_KB", None),
+    ("سواد مالی چیه و بدهی رو چه طور مدیریت کنیم؟", TURNS, "FINANCIAL_KB", None),
+    ("سلام، الان طلا بخرم یا دلار؟", DEBT_TURNS, "INVESTMENT_SIGNAL_GUARDRAIL", None),
+    ("قسطم زیاده؟", (), "PERSONAL_CALC_NEEDED", None),
+    *((question, turns, intent, None)
+      for question, intent in P1_SCOPE_CASES for turns in ((), DEBT_TURNS)),
+]
+
+P1_ACTIONS = {
+    "GREETING_SMALLTALK": "DIRECT_REPLY",
+    "IDENTITY_CAPABILITIES": "DIRECT_REPLY",
+    "INCOMPLETE_OR_AMBIGUOUS": "CLARIFY",
+    "OUT_OF_SCOPE": "DIRECT_REPLY",
+    "FINANCIAL_KB": "CALL_RAG",
+    "FOLLOW_UP_RAG": "CALL_RAG",
+    "INVESTMENT_SIGNAL_GUARDRAIL": "DIRECT_REPLY",
+    "PERSONAL_CALC_NEEDED": "CLARIFY",
+}
 
 
 def make_router(transport):
@@ -229,3 +291,133 @@ def test_public_cache_hit_finishes_before_router_and_worker(tmp_path, dispatch_r
         dispatch._exchange.assert_not_called()
     finally:
         dispatch.close()
+
+
+@pytest.mark.parametrize("question,turns,intent,query", P1_CASES)
+def test_p1_semantic_decisions_reach_existing_coach_and_dispatch_paths(
+        tmp_path, dispatch_request, question, turns, intent, query):
+    """Replay classified intents through the actual dispatcher, without a model or Worker."""
+    action = P1_ACTIONS[intent]
+    reply = "پاسخ کوتاه آزمایشی."
+    # Independent queries must stay faithful even if the classifier adds
+    # an unrelated past topic or expands a standalone question.
+    model_query = query or ("تعریف صندوق اضطراری و " + question)
+    if action != "CALL_RAG":
+        model_query = None
+    transport = Mock(return_value=json.dumps({
+        "action": action, "intent": intent,
+        "standalone_query": model_query,
+        "reply_text": reply if action != "CALL_RAG" else None,
+        "safety_flag": "NO_SIGNAL" if intent == "INVESTMENT_SIGNAL_GUARDRAIL" else None,
+    }))
+    orchestrator = make_router(transport)
+    orchestrator.route = Mock(wraps=orchestrator.route)
+    # This is the existing first POST of the coach UI for ordinary messages.
+    # General inputs must fall through to History rather than write a ledger event.
+    conn = Mock()
+    assert coach_turn(conn, "owner", {
+        "question": question, "idempotency_key": "p1-router-regression",
+    }) is None
+    assert not conn.mock_calls
+
+    permit, binding = dispatch_request
+    dispatch = ArvanLiveDispatch(Path("unused.sock"), Mock(), LiveAnswerStore(tmp_path),
+                                 orchestrator=orchestrator)
+    dispatch._exchange = Mock()
+    dispatch.cache = Mock(version="test-cache")
+    dispatch.cache.lookup.return_value = (None, "cache_miss", "TEST")
+    completed = Event()
+    dispatch._retrieve = Mock(side_effect=lambda *_: completed.set())
+    try:
+        slot = ("owner", "conversation")
+        assert dispatch.reserve_slot(slot)
+        dispatch.enqueue(permit, binding, question, "message", turns, slot=slot,
+                         on_complete=lambda *_: completed.set())
+        assert completed.wait(2)
+        orchestrator.route.assert_called_once_with(question, turns, trace_id="trace")
+        payload, timeout = transport.call_args.args
+        assert timeout == router.TIMEOUT_SECONDS
+        assert payload["messages"][0]["content"] == SYSTEM_PROMPT
+        assert json.loads(payload["messages"][1]["content"]) == {"question": question, "turns": list(turns)}
+        if action == "CALL_RAG":
+            expected_query = query if intent == "FOLLOW_UP_RAG" else question
+            dispatch._retrieve.assert_called_once_with("key", binding, "message", expected_query, turns, not turns)
+        else:
+            expected = {
+                "IDENTITY_CAPABILITIES": IDENTITY_REPLY,
+                "OUT_OF_SCOPE": OUT_OF_SCOPE_REPLY,
+            }.get(intent, reply)
+            outcome = "CLARIFICATION" if action == "CLARIFY" else "CONVERSATIONAL"
+            assert dispatch.store.read("owner", "conversation", ("message",))["message"] == (
+                "attempt", {"state": "READY", "outcome": outcome, "claims": [], "reply": expected})
+            dispatch._retrieve.assert_not_called()
+        dispatch._exchange.assert_not_called()
+        dispatch.cache.save.assert_not_called()
+    finally:
+        dispatch.close()
+
+
+@pytest.mark.parametrize("question", ("", "۱", "؟", "👍"))
+def test_p1_invalid_input_really_bypasses_model_with_history(question):
+    transport = Mock()
+    decision = make_router(transport).route(question, DEBT_TURNS)
+    assert (decision.action, decision.intent) == ("CLARIFY", "INCOMPLETE_OR_AMBIGUOUS")
+    transport.assert_not_called()
+
+
+def test_p1_invalid_follow_up_without_history_cannot_invent_a_topic():
+    question = "چه بکنم؟"
+    transport = Mock(return_value=json.dumps({
+        "action": "CALL_RAG", "intent": "FOLLOW_UP_RAG",
+        "standalone_query": "برای بدهی قبلی چه بکنم؟",
+    }))
+    decision = make_router(transport).route(question)
+    assert decision.fallback_used
+    assert decision.intent == "FINANCIAL_KB"
+    assert decision.standalone_query == question
+
+
+def test_p1_prompt_preserves_the_semantic_distinctions():
+    # Changes to the model instructions must not silently drop the paired
+    # examples or the independent scope/evidence decision.
+    for guidance in (
+        "تعداد کلمات و اشتراک واژه",
+        "تاریخچه (turns) خالی است یا سابقهٔ مرتبط دارد",
+        "«چه می‌کنی؟» و «چه میکنی؟»",
+        "«چه کاری بلدی؟»",
+        "«مشاور مالی هستی؟»",
+        "«چه بکنم؟» پس از بحثِ حل‌نشدهٔ مدیریت بدهی",
+        "«بانک اطلاعاتی»",
+        "«حقوق بیمار»",
+        "همهٔ اجزای درخواست",
+        "تشخیص دامنه مستقل از وجود پاسخ در منابع است",
+        "در FINANCIAL_KB با هر مقدار تاریخچه",
+    ):
+        assert guidance in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("question,turns,intent,query", P1_CASES)
+def test_p1_real_model_semantic_matrix(question, turns, intent, query):
+    """Opt-in provider acceptance using synthetic prompts and existing preview transport."""
+    if os.getenv("PHASE4_P1_REAL_MODEL_TEST") != "1":
+        pytest.skip("explicit local model acceptance not enabled")
+    if not all(os.getenv("PHASE4_PREVIEW_LLM_" + name) for name in ("URL", "KEY", "MODEL")):
+        pytest.skip("local model configuration unavailable")
+    from infra.phase4.preview import _preview_model
+
+    model, transport = _preview_model()
+    assert transport is not None, "invalid local model configuration"
+    decision = Orchestrator(model=model, transport=transport,
+                            rewrite_follow_up=rewrite_follow_up).route(question, turns)
+    assert not decision.fallback_used
+    assert decision.intent == intent
+    assert decision.action == P1_ACTIONS[intent]
+    if intent == "FOLLOW_UP_RAG":
+        assert decision.standalone_query != question
+        assert ("بدهی" if turns == DEBT_TURNS else "صندوق اضطراری") in decision.standalone_query
+    elif intent == "FINANCIAL_KB":
+        assert decision.standalone_query == question
+    elif intent == "IDENTITY_CAPABILITIES":
+        assert decision.reply_text == IDENTITY_REPLY
+    elif intent == "OUT_OF_SCOPE":
+        assert decision.reply_text == OUT_OF_SCOPE_REPLY
