@@ -129,9 +129,10 @@ def test_integrated_migrations_are_idempotent_and_verify_real_postgres(postgres,
     again = run_migrations(postgres)
     assert again.applied == () and again.already_applied == MIGRATIONS
     expected_tail = ("030_phase4_coach_turn_receipts.sql", "031_phase4_coach_history.sql",
-                     "032_phase4_coach_cancellations.sql", "033_phase4_chat_preferences.sql")
+                     "032_phase4_coach_cancellations.sql", "033_phase4_chat_preferences.sql",
+                     "034_phase4_transaction_ledger.sql")
     assert tuple(name for name, in postgres.execute(
-        "SELECT name FROM coach_release.migrations ORDER BY name DESC LIMIT 4"
+        "SELECT name FROM coach_release.migrations ORDER BY name DESC LIMIT 5"
     ).fetchall())[::-1] == expected_tail
     assert postgres.execute("SELECT COUNT(*) FROM coach_l1.financial_snapshots").fetchone() == (1,)
     for name in MIGRATIONS:

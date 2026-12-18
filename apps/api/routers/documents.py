@@ -33,7 +33,7 @@ def signed_payload(request, raw, operation):
     return f"phase4-document-body-v1\n{len(raw)}\n{sha256(raw).hexdigest()}\n{media}".encode("ascii")
 
 
-def multipart(content_type, raw):
+def multipart(content_type, raw, *, ledger_confirmation=False):
     if not _CONTENT_TYPE.fullmatch(content_type):
         raise UploadError("فرمت بارگذاری باید multipart/form-data باشد.", 415)
     msg = BytesParser(policy=policy.default).parsebytes(
@@ -42,11 +42,12 @@ def multipart(content_type, raw):
     if not msg.is_multipart() or msg.defects:
         raise ValueError("ساختار بارگذاری معتبر نیست.")
     data = {}
+    allowed = ("file", "selection") if ledger_confirmation else ("file", "target_type")
     for part in msg.iter_parts():
         name = part.get_param("name", header="content-disposition")
         if (part.is_multipart() or part.defects or part.get_content_disposition() != "form-data"
                 or part.get("Content-Transfer-Encoding") is not None
-                or name not in ("file", "target_type") or name in data):
+                or name not in allowed or name in data):
             raise ValueError("فیلدهای بارگذاری معتبر نیستند.")
         value = part.get_payload(decode=True)
         if name == "file":
@@ -55,11 +56,15 @@ def multipart(content_type, raw):
                 raise ValueError("نام فایل معتبر نیست.")
             data[name] = (filename, value)
         else:
-            if len(value) > 40 or part.get_filename() is not None:
+            if len(value) > (32_000 if name == "selection" else 40) or part.get_filename() is not None:
                 raise ValueError("هدف ثبت سند معتبر نیست.")
             data[name] = value.decode("ascii")
     if "file" not in data:
         raise ValueError("فایل را انتخاب کنید.")
+    if ledger_confirmation:
+        if "selection" not in data:
+            raise ValueError("Missing import selection")
+        return (*data["file"], json.loads(data["selection"]))
     return (*data["file"], data.get("target_type", "financial_snapshot"))
 
 
@@ -144,4 +149,7 @@ def build_documents_router(signed, history_errors, history_error):
         ("POST", "/drafts/{ident}/confirm", "confirm"), ("POST", "/drafts/{ident}/discard", "discard"),
     ):
         register(method, base + suffix, operation)
+    from apps.api.routers.ledger import build_ledger_router
+
+    router.include_router(build_ledger_router(signed, history_errors, history_error))
     return router
