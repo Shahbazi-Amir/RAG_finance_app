@@ -4,6 +4,7 @@ import {useCallback,useEffect,useLayoutEffect,useRef,useState,type FormEvent} fr
 import {Button} from '../../src/components/ui/button';
 import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,decodeCoachReply,requestCoachTurn,type CoachReply,type CoachTool,type Widget} from '../../src/ui/cleo';
 import {Icon,academyHref,useShellRail} from '../../src/ui/shell-icons';
+import {ChatAssessmentCard} from '../../src/ui/assessment-hub-panel';
 import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from '../../src/ui/coach-panels';
 import {tomanLabel} from '../../src/ui/money-field';
 import {ChatMenu,CopyMessage,FolderMenu,sendOnEnter} from '../../src/ui/chat-controls';
@@ -82,6 +83,7 @@ function threadTitle(thread:Thread){
 export default function Preview(){
   const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'|'learning'|'qa-bank'>('chat');
   const [coachTarget,setCoachTarget]=useState<string>();
+  const [chatAssessmentPack,setChatAssessmentPack]=useState<string>();
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [access,setAccess]=useState(false);
   const [connected,setConnected]=useState(true);
@@ -527,6 +529,8 @@ export default function Preview(){
                     <button type="button" className="secondary" onClick={event=>submit(event,turn)}>تلاش مجدد</button>
                   </p>}
               </div>)}
+              <ChatAssessmentCard key={chatAssessmentPack??'recommended'} csrf="preview" requestedPack={chatAssessmentPack}
+                onOpen={pack=>navigate('assessment',()=>setCoachTarget(pack))} onComplete={()=>setRevision(value=>value+1)}/>
             </div>
           </div>
           <form className="history-compose" onSubmit={submit}>
@@ -548,7 +552,7 @@ export default function Preview(){
           </div></form>
         </>:<div className="coach-panel"><CoachPanel section={tab} csrf="preview" exitGuard={assessmentExit}
           hasAssessment={context?.hasAssessment} target={coachTarget}
-          onLessonLink={link=>navigate(link.section,()=>setCoachTarget(link.code))}/></div>}
+          onChatAssessment={pack=>navigate('chat',()=>setChatAssessmentPack(pack))} onLessonLink={link=>navigate(link.section,()=>setCoachTarget(link.code))}/></div>}
       </section>}
       {access&&<OnboardingWizard csrf="preview" auto={tab==='chat'&&context?.hasSnapshot===false} dialogRef={onboarding} onComplete={welcome}/>}
       <CoachNavigation mobile tabs={tabs} active={tab} onNavigate={navigate}/>

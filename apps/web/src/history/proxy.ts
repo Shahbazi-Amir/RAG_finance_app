@@ -3,10 +3,10 @@
  * Node regression tests; no test-only implementation of the forwarding path.
  * The core limits application-collected bytes, not upstream Node/proxy buffers.
  */
-import { boundedJsonBody,boundedMultipartBody,hasEmptyBody,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON } from './bounded-body.ts';
+import { boundedJsonBody,boundedMultipartBody,boundedAudioBody,hasEmptyBody,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON } from './bounded-body.ts';
 import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
-import {productRequest,validLedgerQuery,validQaBankQuery,type CoachOperation} from '../auth/server/product-session.ts';
+import {productRequest,validLedgerQuery,validQaBankQuery,validAssessmentHubQuery,type CoachOperation} from '../auth/server/product-session.ts';
 import {conformsToProductV1} from './product-validation.ts';
 import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server/private-staging.ts';
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
@@ -86,6 +86,11 @@ export function coachOperation(parts:string[],method:string):CoachOperation|unde
     return;
   }
   if(parts[0]==='reviews'){
+    if(parts.length===2&&parts[1]==='consultation'&&method==='POST')return 'review-consultation';
+    if(parts.length===3&&/^CASE-[A-F0-9]{32}$/.test(parts[1])&&method==='GET'){
+      if(parts[2]==='package')return 'review-package';
+      if(parts[2]==='audio')return 'review-audio';
+    }
     if(parts.length===2&&parts[1]==='my'&&method==='GET')return 'review-my';
     if(parts.length===2&&parts[1]==='request'&&method==='POST')return 'review-request';
     if(parts.length===3&&/^CASE-[A-F0-9]{32}$/.test(parts[1])&&parts[2]==='consent'&&method==='POST')
@@ -96,6 +101,9 @@ export function coachOperation(parts:string[],method:string):CoachOperation|unde
     if(parts.length===2&&method==='GET')return 'review-queue';
     if(!/^CASE-[A-F0-9]{32}$/.test(parts[2]??''))return;
     if(parts.length===3&&method==='GET')return 'review-detail';
+    if(parts.length===4&&method==='POST'&&parts[3]==='audio-publish')return 'review-audio-publish';
+    if(parts.length===5&&method==='POST'&&parts[3]==='audio'&&['mp3','m4a','ogg','wav'].includes(parts[4]))
+      return 'review-audio-'+parts[4] as CoachOperation;
     if(parts.length===4&&method==='POST'&&parts[3]==='claim')return 'review-claim';
     if(parts.length===4&&method==='POST'&&parts[3]==='decision')return 'review-decision';
     return;
@@ -118,6 +126,8 @@ export function coachOperation(parts:string[],method:string):CoachOperation|unde
       return 'admin-pack-'+parts[3] as CoachOperation;
     return;
   }
+  if(parts.length===2&&parts[0]==='admin'&&parts[1]==='assessment-categories'&&method==='PUT')return 'assessment-categories';
+  if(parts.length===2&&parts[0]==='coach'&&parts[1]==='assessments'&&method==='POST')return 'coach-assessment';
   if(parts[0]==='admin'){
     if(parts.length===3&&parts[1]==='users'&&method==='PATCH'&&/^[A-Za-z0-9_-]{1,128}$/.test(parts[2]))
       return 'admin-user-update';
@@ -132,6 +142,8 @@ export function coachOperation(parts:string[],method:string):CoachOperation|unde
     if(parts.length===3&&/^[a-z0-9][a-z0-9_-]{0,47}$/.test(parts[2]))return 'assessment-pack';
   }
   if(parts.length!==2||parts[0]!=='assessments')return;
+  if(parts[1]==='hub'&&method==='GET')return 'assessment-hub';
+  if(parts[1]==='chat'&&method==='POST')return 'assessment-chat';
   if(parts[1]==='active'&&method==='GET')return 'assessment-active';
   if(parts[1]==='draft')return method==='GET'?'assessment-draft':method==='PUT'?'assessment-save':undefined;
   if(parts[1]==='submit'&&method==='POST')return 'assessment-submit';
@@ -217,6 +229,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       }else if(coach.startsWith('ledger-')){
         if(!validLedgerQuery(coach,query))return new Response(null,{status:422,headers:noStore});
         if(query.size)signedQuery='?'+query.toString();
+      }else if(coach==='assessment-hub'){
+        if(!validAssessmentHubQuery(query))return new Response(null,{status:422,headers:noStore});
+        if(query.size)signedQuery='?'+query.toString();
       }else if(coach==='qa-bank'){
         if(!validQaBankQuery(query))return new Response(null,{status:422,headers:noStore});
         if(query.size)signedQuery='?'+query.toString();
@@ -247,7 +262,11 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
-        if(coach==='document-upload'||coach.startsWith('ledger-tabular-')){
+        if(/^review-audio-(mp3|m4a|ogg|wav)$/.test(coach)){
+          const bounded=await boundedAudioBody(request,path[4] as 'mp3'|'m4a'|'ogg'|'wav');
+          if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
+          multipart={bytes:bounded.bytes,contentType:request.headers.get('content-type')??''};
+        }else if(coach==='document-upload'||coach.startsWith('ledger-tabular-')){
           const bounded=await boundedMultipartBody(request,coach==='document-upload'?undefined:LEDGER_MAX_MULTIPART);
           if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
           multipart={bytes:bounded.bytes,contentType:request.headers.get('content-type')??''};
@@ -256,7 +275,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         }else{
           const limit=coach.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:coach==='document-edit'?350_000:coach.startsWith('enrichment-')?256_000:
             coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:
-            coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096;
+            coach==='review-decision'||coach==='review-consultation'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096;
           const bounded=await boundedJsonBody(request,limit);
           if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
           try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
@@ -327,7 +346,8 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
         operation,active,signedQuery,coach==='document-detail'||coach==='document-delete'||coach==='ledger-update'||coach==='ledger-delete'?path[1]:
-          coach&&/^document-(edit|confirm|discard)$/.test(coach)?path[2]:coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'?path[1]:
+          coach&&/^document-(edit|confirm|discard)$/.test(coach)?path[2]:coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'||coach==='review-package'||coach==='review-audio'?path[1]:
+          coach&&/^review-audio-(publish|mp3|m4a|ogg|wav)$/.test(coach)?path[2]:
           coach&&/^enrichment-(queue-status|edit|review|approve|publish|rollback|export)$/.test(coach)?path[2]:
           coach&&/^review-(detail|claim|decision)$/.test(coach)?path[2]:coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
           thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody,multipart);
@@ -335,7 +355,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         return Response.json({error:'SIGNED_PRODUCT_API_UNAVAILABLE'},{status:503,headers:{...noStore,'X-Chat-Error-Code':'TEMPORARY_UNAVAILABLE'}});
       const response=new Response(actual.stream??actual.body,{
         status:actual.status,
-        headers:{...noStore,'Content-Type':'application/json; charset=utf-8',...actual.correlation,...(actual.errorCode?{'X-Chat-Error-Code':actual.errorCode}:{}),...(actual.retryAfter?{'Retry-After':actual.retryAfter}:{})},
+        headers:{...noStore,'Content-Type':actual.contentType??'application/json; charset=utf-8',...(actual.contentType?{'X-Content-Type-Options':'nosniff'}:{}),...actual.correlation,...(actual.errorCode?{'X-Chat-Error-Code':actual.errorCode}:{}),...(actual.retryAfter?{'Retry-After':actual.retryAfter}:{})},
       });
       if(handle&&actual.status===401){
         await revokeAlias(handle);

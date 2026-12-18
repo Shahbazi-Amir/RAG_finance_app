@@ -808,3 +808,90 @@ export const enrichmentApi={
     return await api('qa-bank?'+query,'GET',undefined,signal) as QaBankPage;
   },
 };
+
+export const consultationFields={
+  monthly_income_toman:'درآمد ماهانه',
+  monthly_expenses_toman:'هزینهٔ ماهانه',
+  monthly_installments_toman:'اقساط ماهانه',
+  emergency_fund_toman:'صندوق اضطراری',
+} as const;
+export type ConsultationField=keyof typeof consultationFields;
+export type ConsultationPackage={case_code:string;audio_available:boolean;audio_uploaded?:boolean;package:{
+  question:string;concern:string;financial_status:Partial<Record<ConsultationField|'debt_to_income',number|null>>;
+  assessments:{pack_code:string;version_code:string;result:Record<string,unknown>;submitted_at:string}[];
+}};
+export type ConsultationRequestResult={case_code:string}|{error:'profile_incomplete';missing_fields:ConsultationField[]};
+
+import {consultationAudioTypes,CONSULTATION_MAX_AUDIO,type ConsultationAudioFormat} from './bounded-body.ts';
+
+export function consultationAudioFormat(file:Pick<File,'name'|'size'>):ConsultationAudioFormat|null{
+  const extension=file.name.split('.').at(-1)?.toLowerCase();
+  return file.size>0&&file.size<=CONSULTATION_MAX_AUDIO&&extension&&Object.hasOwn(consultationAudioTypes,extension)
+    ?extension as ConsultationAudioFormat:null;
+}
+export const consultationApi={
+  async missingProfile(signal?:AbortSignal):Promise<ConsultationField[]>{
+    const profile=await api('profile','GET',undefined,signal) as {snapshot:object|null};
+    return profile.snapshot?[]:Object.keys(consultationFields) as ConsultationField[];
+  },
+  async create(csrf:string,payload:{key:string;question:string;concern:string}):Promise<ConsultationRequestResult>{
+    const reply=await fetch('/api/history/reviews/consultation',{method:'POST',cache:'no-store',credentials:'same-origin',signal:AbortSignal.timeout(30_000),
+      headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(payload)});
+    const result=await reply.json().catch(()=>null);
+    if(reply.status===409&&result?.error==='profile_incomplete'&&Array.isArray(result.missing_fields))
+      return {error:'profile_incomplete',missing_fields:result.missing_fields.filter((field:unknown)=>typeof field==='string'&&Object.hasOwn(consultationFields,field))};
+    if(!reply.ok)throw new HistoryFailure(reply.status,reply.status===409?'conflict':'invalid');
+    return result;
+  },
+  async package(code:string,signal?:AbortSignal){
+    return await api('reviews/'+encodeURIComponent(code)+'/package','GET',undefined,signal) as ConsultationPackage;
+  },
+  async upload(csrf:string,code:string,file:File){
+    const kind=consultationAudioFormat(file);
+    if(!kind)throw new HistoryFailure(422,'invalid');
+    return await requestChatJson('/api/history/specialist/reviews/'+encodeURIComponent(code)+'/audio/'+kind,{
+      method:'POST',cache:'no-store',credentials:'same-origin',
+      headers:{'Content-Type':consultationAudioTypes[kind],'X-CSRF-Token':csrf},body:file,
+    },60_000);
+  },
+  async publish(csrf:string,code:string){
+    return await api('specialist/reviews/'+encodeURIComponent(code)+'/audio-publish','POST',{},undefined,csrf);
+  },
+  async audio(code:string,signal?:AbortSignal){
+    const response=await fetch('/api/history/reviews/'+encodeURIComponent(code)+'/audio',{
+      cache:'no-store',credentials:'same-origin',signal,
+    });
+    if(!response.ok)throw new HistoryFailure(response.status,'invalid');
+    const blob=await response.blob();
+    if(blob.size>CONSULTATION_MAX_AUDIO||!Object.values(consultationAudioTypes).some(type=>type===blob.type))
+      throw new HistoryFailure(422,'invalid');
+    return blob;
+  },
+};
+
+export type HubStatus='draft'|'submitted'|'not_started';
+export type HubPack={pack_code:string;title:string;description:string;category:string;level:number;
+  estimated_minutes:number;priority:number;chat_key:string;completion_status:HubStatus;question_count:number};
+export type AssessmentHubPage={items:HubPack[];categories:string[];recommended_pack:string|null;limit:number;offset:number;total:number};
+export type ChatAssessmentState={pack_code:string;assessment_url:string;version_code:string;status:'draft'|'submitted';revision:number;
+  next_question:{id:string;text:string;choices:Record<string,string>}|null;result:Record<string,unknown>|null};
+export const assessmentHubApi={
+  async list(filters:{category?:string;status?:HubStatus;limit?:number;offset?:number}={},signal?:AbortSignal){
+    const query=new URLSearchParams(Object.entries(filters).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]));
+    return await api('assessments/hub'+(query.size?'?'+query:''),'GET',undefined,signal) as AssessmentHubPage;
+  },
+  async start(csrf:string,pack_code:string,fromChat=true){
+    return await api(fromChat?'coach/assessments':'assessments/chat','POST',{pack_code,operation:'start'},undefined,csrf) as ChatAssessmentState;
+  },
+  async answer(csrf:string,state:ChatAssessmentState,answer:string){
+    if(!state.next_question)throw new HistoryFailure(409,'conflict');
+    return await api('coach/assessments','POST',{pack_code:state.pack_code,operation:'answer',version_code:state.version_code,
+      revision:state.revision,question_id:state.next_question.id,answer},undefined,csrf) as ChatAssessmentState;
+  },
+  async link(csrf:string,pack_code:string){
+    return await api('assessments/chat','POST',{pack_code,operation:'link'},undefined,csrf) as {pack_code:string;assessment_url:string};
+  },
+  async setCategory(csrf:string,metadata:Pick<HubPack,'pack_code'|'category'|'level'|'estimated_minutes'|'priority'|'chat_key'>){
+    return await api('admin/assessment-categories','PUT',metadata,undefined,csrf);
+  },
+};

@@ -1,6 +1,7 @@
 """Signed owner and specialist routes for the review queue."""
 
 import json
+from hashlib import sha256
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
@@ -91,9 +92,25 @@ def build_reviews_router(signed, history_errors, history_error):
                 if raw and json.loads(raw) != {}:
                     raise ValueError()
                 result = consultation_case(conn, operation, review_id)
+                if operation == "package":
+                    try:
+                        consultation_case(conn, "download", review_id)
+                        result["audio_uploaded"] = True
+                    except ReviewError as exc:
+                        if exc.status != 404:
+                            raise
+                        result["audio_uploaded"] = False
                 return {key: value for key, value in result.items() if key != "storage_key"}
 
-            _, result = await run_in_threadpool(signed, request, bytes(raw), path.encode(), action)
+            signed_body = bytes(raw)
+            marker = request.headers.get("x-document-body")
+            if marker is not None:
+                media = request.headers.get("content-type", "")
+                expected_media = audio.AUDIO_TYPES.get(kind) if operation == "upload" else "application/json" if operation == "request" else None
+                if marker != "sha256-v1" or not expected_media or media != expected_media:
+                    raise ValueError()
+                signed_body = f"phase4-document-body-v1\n{len(raw)}\n{sha256(raw).hexdigest()}\n{media}".encode("ascii")
+            _, result = await run_in_threadpool(signed, request, signed_body, path.encode(), action)
             if operation == "download":
                 data, media_type = result
                 return Response(data, media_type=media_type, headers={**headers, "X-Content-Type-Options": "nosniff"})

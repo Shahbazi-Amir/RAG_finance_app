@@ -11,6 +11,13 @@ export type BoundedBody =
 export const DOCUMENT_MAX_MULTIPART=10*1024*1024+32*1024;
 export const LEDGER_MAX_MULTIPART=DOCUMENT_MAX_MULTIPART+32_000;
 export const LEDGER_MAX_SMS_JSON=450_000;
+export const CONSULTATION_MAX_AUDIO=10*1024*1024;
+export const consultationAudioTypes={mp3:'audio/mpeg',m4a:'audio/mp4',ogg:'audio/ogg',wav:'audio/wav'} as const;
+export type ConsultationAudioFormat=keyof typeof consultationAudioTypes;
+export async function boundedAudioBody(request:Request,kind:ConsultationAudioFormat):Promise<BoundedBody>{
+  const bounded=await boundedBody(request,CONSULTATION_MAX_AUDIO,value=>value===consultationAudioTypes[kind]);
+  return bounded.ok&&!bounded.bytes.length?{ok:false,status:422}:bounded;
+}
 export const validMultipart=(value:string)=>/^multipart\/form-data\s*;\s*boundary=(?:"[A-Za-z0-9._+-]{1,70}"|[A-Za-z0-9._+-]{1,70})$/i.test(value);
 
 export function boundedJsonBody(request:Request,maxBytes=HISTORY_MAX_JSON_BYTES):Promise<BoundedBody>{

@@ -5,6 +5,7 @@ import {api,type CoachCard,type ChatUiCard} from '../history/client';
 import {tomanLabel} from './money-field';
 import {BidiText} from './answer-markdown';
 import {MyReviews} from './review-panels';
+import {AssessmentHubPanel} from './assessment-hub-panel';
 import {UnifiedModal,ModalActions} from './unified-modal';
 import {SectionGuideCard} from './section-guide-card';
 import {persianError as requestError} from './persian-errors';
@@ -409,7 +410,7 @@ function ProfilePanel({csrf,hasAssessment}:{csrf:string;hasAssessment?:boolean})
     {loaded&&<ProfileAnalysis csrf={csrf} profile={profile} metrics={displayMetrics}/>}
     {loaded&&<Card asChild className="rounded-2xl px-4 py-2"><details>
       <summary className="min-h-11 cursor-pointer content-center font-semibold">پرونده‌های بررسی متخصص</summary>
-      <MyReviews key={reviewRefresh} csrf={csrf} sourceType="profile_risk" canRequest={false}/>
+      <MyReviews key={reviewRefresh} csrf={csrf} sourceType="profile_risk" canRequest={false} consultation/>
     </details></Card>}
   </>;
 }
@@ -658,7 +659,7 @@ function ProfileAnalysis({csrf,profile,metrics}:{csrf:string;profile?:ProfileDat
           <li>موجودی صندوق‌ها و سررسید قسط بعدی را مرور کنید.</li>
           <li>هفتهٔ بعد جریان نقد را دوباره بررسی و یک اقدام تازه انتخاب کنید.</li>
         </ol>
-        {metrics&&<MyReviews csrf={csrf} sourceType="profile_risk" requestLabel="ارسال گزارش برای مشاور" compact/>}
+        {metrics&&<MyReviews csrf={csrf} sourceType="profile_risk" requestLabel="ارسال گزارش برای بررسی تخصصی" compact/>}
       </div>
     </UnifiedModal>
   </Card>;
@@ -666,7 +667,7 @@ function ProfileAnalysis({csrf,profile,metrics}:{csrf:string;profile?:ProfileDat
 
 export type AssessmentExitGuard={current:((leave:()=>void)=>void)|null};
 
-function AssessmentPanel({csrf,exitGuard,initialPack}:{csrf:string;exitGuard?:AssessmentExitGuard;initialPack?:string}){
+function AssessmentPanel({csrf,exitGuard,initialPack,onChatAssessment}:{csrf:string;exitGuard?:AssessmentExitGuard;initialPack?:string;onChatAssessment?:(pack:string)=>void}){
   const [packs,setPacks]=useState<PackCard[]>([]);
   const [analytics,setAnalytics]=useState<ProfileData['analytics']>();
   const report=useRef<HTMLDialogElement>(null);
@@ -692,8 +693,7 @@ function AssessmentPanel({csrf,exitGuard,initialPack}:{csrf:string;exitGuard?:As
     const panel=pageStart.current?.closest('.coach-scroll');
     if(panel)panel.scrollTop=0;
   },[selection]);
-  const selected=packs.find(pack=>pack.pack_code===selection);
-  if(selected)return <section className="assessment-wizard" ref={pageStart}>
+  if(selection)return <section className="assessment-wizard" ref={pageStart}>
     <Button variant="outline" onClick={()=>{const leave=()=>setSelection('');if(guard.current)guard.current(leave);else leave();}}>بازگشت به آزمون‌ها</Button>
     <PackAttempt key={selection} csrf={csrf} pack={selection} exitGuard={guard} onLeave={()=>setSelection('')}
       onStatus={(status,score,submittedAt,version)=>setPacks(current=>current.map(item=>item.pack_code===selection?
@@ -728,27 +728,7 @@ function AssessmentPanel({csrf,exitGuard,initialPack}:{csrf:string;exitGuard?:As
         <TabsTrigger className="border-0 bg-transparent" value="courses">آزمون‌های دوره‌ها</TabsTrigger>
       </TabsList>
       <TabsContent value="financial">
-        {!loading&&!error&&!packs.length&&<p>آزمون فعالی در دسترس نیست.</p>}
-        <div className="assessment-catalog grid gap-3 sm:grid-cols-2 xl:grid-cols-3" aria-label="بسته‌های آزمون">
-          {packs.map(pack=><Card asChild className="flex flex-col gap-3 rounded-2xl p-4" key={pack.pack_code}>
-            <article>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="grid size-9 place-items-center rounded-xl bg-blue-50 text-primary"><ClipboardList size={18} aria-hidden="true" strokeWidth={1.85}/></span>
-                <Badge variant={pack.completion_status==='submitted'?'success':'outline'} className="rounded-full">
-                  {pack.completion_status==='submitted'?'تکمیل‌شده':pack.completion_status==='draft'?'در حال تکمیل':'شروع نشده'}
-                </Badge>
-              </div>
-              <div className="grid flex-1 gap-1">
-                <CardTitle>{packTitle(pack.pack_code,pack.title)}</CardTitle>
-                <p className="m-0 text-sm text-muted">{financialDisplayLabel(pack.description)||'ارزیابی توانمندی و اولویت‌های مالی'}</p>
-                <span className="text-xs text-muted"><bdi dir="ltr">{number.format(pack.question_count)}</bdi> سؤال</span>
-              </div>
-              <Button variant="outline" onClick={()=>setSelection(pack.pack_code)}>
-                {pack.completion_status==='submitted'?'مشاهدهٔ نتیجه':pack.completion_status==='draft'?'ادامهٔ آزمون':'شروع آزمون'}
-              </Button>
-            </article>
-          </Card>)}
-        </div>
+        <AssessmentHubPanel onOpen={setSelection} onChat={onChatAssessment}/>
       </TabsContent>
       <TabsContent value="courses"><CourseAssessmentCatalog/></TabsContent>
     </Tabs>
@@ -1064,15 +1044,15 @@ function ActionsPanel({csrf,initialWorksheet}:{csrf:string;initialWorksheet?:str
   </>;
 }
 
-export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountName,onLessonLink}:{
+export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountName,onLessonLink,onChatAssessment}:{
   section:CoachSection;csrf?:string;exitGuard?:AssessmentExitGuard;hasAssessment?:boolean;target?:string;
-  accountName?:string;onLessonLink:(link:LearningLink)=>void;
+  accountName?:string;onLessonLink:(link:LearningLink)=>void;onChatAssessment?:(pack:string)=>void;
 }){
   if(!csrf)return <p>برای استفاده از این بخش <a href="/login">وارد حساب شوید</a>.</p>;
   if(section==='qa-bank')return <QaBankPanel/>;
   if(section==='enrichment')return <EnrichmentPanel csrf={csrf}/>;
   if(section==='profile')return <ProfilePanel csrf={csrf} hasAssessment={hasAssessment}/>;
-  if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target}/>;
+  if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target} onChatAssessment={onChatAssessment}/>;
   if(section==='learning')return <LearningPanel csrf={csrf} accountName={accountName} onLink={onLessonLink}/>;
   return <ActionsPanel csrf={csrf} initialWorksheet={target}/>;
 }

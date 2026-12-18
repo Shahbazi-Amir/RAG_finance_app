@@ -12,7 +12,7 @@ import {stagingRequested,stagingProfile,stagingSecret,stagingSendEnabled} from '
 
 export type TrustedActive=Readonly<{ownerId:string;epoch:number;generation:number;
   sessionVerifier:string;accountKeys?:string[]}>;
-export type ProductReply=Readonly<{status:number;body:string;errorCode?:string;stream?:ReadableStream<Uint8Array>;sessionInvalid?:true;retryAfter?:string;correlation?:Readonly<Record<string,string>>}>;
+export type ProductReply=Readonly<{status:number;body:string;errorCode?:string;stream?:ReadableStream<Uint8Array>;contentType?:string;sessionInvalid?:true;retryAfter?:string;correlation?:Readonly<Record<string,string>>}>;
 // Only an exact pair from the verified private peer, never browser input.
 export function historyCorrelation(requestId:unknown,traceId:unknown):Readonly<Record<string,string>>|undefined{
   const valid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{32}$/.test(v);
@@ -27,6 +27,9 @@ export function streamProductHistory(source:Readable):ReadableStream<Uint8Array>
   }}) as ReadableStream<Uint8Array>;
 }
 const sha=(data:Buffer|string)=>createHash('sha256').update(data).digest('hex');
+export function signedDocumentBody(body:Buffer,contentType:string):Buffer{
+  return Buffer.from('phase4-document-body-v1\n'+body.length+'\n'+sha(body)+'\n'+contentType,'ascii');
+}
 const b64=(x:unknown)=>Buffer.from(JSON.stringify(x),'utf8').toString('base64url');
 function deny():never{throw new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE');}
 async function privateConfig(){
@@ -60,7 +63,7 @@ async function privateConfig(){
   return {endpoint,signKey:contents[0],ca:contents[1],cert:contents[2],
     key:contents[3],issuer,audience,kid};
 }
-import {DOCUMENT_MAX_MULTIPART,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON,validMultipart} from '../../history/bounded-body.ts';
+import {DOCUMENT_MAX_MULTIPART,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON,CONSULTATION_MAX_AUDIO,consultationAudioTypes,validMultipart} from '../../history/bounded-body.ts';
 
 const coachRoutes={
   'learning-preferences-read':['GET','/v1/learning/preferences'],
@@ -131,6 +134,18 @@ const coachRoutes={
   'enrichment-rollback':['POST','/v1/admin/enrichment/drafts/'],
   'enrichment-export':['GET','/v1/admin/enrichment/drafts/'],
   'qa-bank':['GET','/v1/qa-bank'],
+  'review-consultation':['POST','/v1/reviews/consultation'],
+  'review-package':['GET','/v1/reviews/'],
+  'review-audio':['GET','/v1/reviews/'],
+  'review-audio-publish':['POST','/v1/specialist/reviews/'],
+  'review-audio-mp3':['POST','/v1/specialist/reviews/'],
+  'review-audio-m4a':['POST','/v1/specialist/reviews/'],
+  'review-audio-ogg':['POST','/v1/specialist/reviews/'],
+  'review-audio-wav':['POST','/v1/specialist/reviews/'],
+  'assessment-hub':['GET','/v1/assessments/hub'],
+  'assessment-chat':['POST','/v1/assessments/chat'],
+  'coach-assessment':['POST','/v1/coach/assessments'],
+  'assessment-categories':['PUT','/v1/admin/assessment-categories'],
   'review-request':['POST','/v1/reviews/request'],
   'review-my':['GET','/v1/reviews/my'],
   'review-consent':['POST','/v1/reviews/'],
@@ -146,6 +161,15 @@ const coachRoutes={
   'hr-report':['GET','/v1/hr/report'],
 } as const;
 export type CoachOperation=keyof typeof coachRoutes;
+
+export function validAssessmentHubQuery(query:URLSearchParams):boolean{
+  return [...query].every(([key,value])=>query.getAll(key).length===1&&(
+    key==='category'?Array.from(value).length<=100&&!value.includes('\0'):
+    key==='status'?['draft','submitted','not_started'].includes(value):
+    key==='limit'?/^\d{1,3}$/.test(value)&&Number(value)>=1&&Number(value)<=100:
+    key==='offset'?/^\d{1,6}$/.test(value)&&Number(value)<=100000:false
+  ));
+}
 
 export function validQaBankQuery(query:URLSearchParams):boolean{
   return [...query].every(([key,value])=>query.getAll(key).length===1&&(
@@ -179,15 +203,19 @@ export async function productRequest(
   const coachWrite=coach&&coach[0]!=='GET'&&coach[0]!=='DELETE';
   const isLedgerFile=operation.startsWith('ledger-tabular-');
   const isDocumentUpload=operation==='document-upload'||isLedgerFile;
+  const audioFormat=/^review-audio-(mp3|m4a|ogg|wav)$/.exec(operation)?.[1] as keyof typeof consultationAudioTypes|undefined;
+  const isAudioUpload=Boolean(audioFormat);
+  if(isAudioUpload&&(!multipart||multipart.contentType!==consultationAudioTypes[audioFormat!]||
+    !multipart.bytes.length||multipart.bytes.length>CONSULTATION_MAX_AUDIO||rawBody))deny();
   if(isDocumentUpload?(!multipart||!validMultipart(multipart.contentType)||!multipart.bytes.length||
-    multipart.bytes.length>(isLedgerFile?LEDGER_MAX_MULTIPART:DOCUMENT_MAX_MULTIPART)||Boolean(rawBody)):Boolean(multipart))deny();
+    multipart.bytes.length>(isLedgerFile?LEDGER_MAX_MULTIPART:DOCUMENT_MAX_MULTIPART)||Boolean(rawBody)):Boolean(multipart)&&!isAudioUpload)deny();
   const packVersionAction=/^admin-pack-(update|validate|publish|archive|export)$/.exec(operation)?.[1];
-  const reviewAction=/^review-(consent|detail|claim|decision)$/.exec(operation)?.[1];
+  const reviewAction=/^review-(consent|detail|claim|decision|package|audio|audio-publish)$/.exec(operation)?.[1];
   const enrichmentAction=/^enrichment-(review|approve|publish|rollback|export)$/.exec(operation)?.[1];
   const enrichmentItem=Boolean(enrichmentAction)||operation==='enrichment-edit'||operation==='enrichment-queue-status';
   const worksheetItem=operation==='worksheet-update'||operation==='worksheet-actions';
   const documentItem=/^document-(detail|delete|edit|confirm|discard)$/.test(operation);
-  const coachId=enrichmentItem||worksheetItem||documentItem||operation==='ledger-update'||operation==='ledger-delete'?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
+  const coachId=enrichmentItem||worksheetItem||documentItem||operation==='ledger-update'||operation==='ledger-delete'?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction||isAudioUpload?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
   const coachQuery=operation==='coach-turn-history'?/^\?conversation_id=[A-Za-z0-9_-]{1,64}&message_ids=[A-Za-z0-9_-]{1,64}(?:%2C[A-Za-z0-9_-]{1,64}){0,99}$/:
     operation==='coach-turn-status'?/^\?idempotency_key=[A-Za-z0-9_-]{1,128}$/:
@@ -198,9 +226,9 @@ export async function productRequest(
     /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
   const queryAllowed=operation.startsWith('ledger-')
     ?validLedgerQuery(operation as CoachOperation,new URLSearchParams(query))
-    :operation==='qa-bank'?validQaBankQuery(new URLSearchParams(query)):coachQuery.test(query);
+    :operation==='qa-bank'?validQaBankQuery(new URLSearchParams(query)):operation==='assessment-hub'?validAssessmentHubQuery(new URLSearchParams(query)):coachQuery.test(query);
   if(coach&&(!queryAllowed||!coachId.test(operationId)||
-    (coachWrite&&!isDocumentUpload?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:operation==='document-edit'?350_000:operation.startsWith('enrichment-')?256_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
+    (coachWrite&&!isDocumentUpload&&!isAudioUpload?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:operation==='document-edit'?350_000:operation.startsWith('enrichment-')?256_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'||operation==='review-consultation'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -237,7 +265,7 @@ export async function productRequest(
   const c=await privateConfig();
   const packActionSuffix=packVersionAction&&packVersionAction!=='update'?'/'+packVersionAction:'';
   const reviewSuffix=reviewAction&&reviewAction!=='detail'?'/'+reviewAction:'';
-  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(enrichmentAction?'/'+enrichmentAction:'')+(operation==='document-confirm'?'/confirm':operation==='document-discard'?'/discard':'')+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(audioFormat?'/audio/'+audioFormat:'')+(enrichmentAction?'/'+enrichmentAction:'')+(operation==='document-confirm'?'/confirm':operation==='document-discard'?'/discard':'')+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -250,10 +278,10 @@ export async function productRequest(
   const method=coach?.[0]??((isCreate||isFolderMutation||isRevoke||isSend||isDeviceAction||isDelete||isSidebar||isCancel)?'POST':'GET');
   const body=multipart?Buffer.from(multipart.bytes):isRevoke?Buffer.from(JSON.stringify({operation_id:operationId})):
     coachWrite||isCreate||isFolderMutation||isSend||isDeviceAction||isSidebar?Buffer.from(rawBody,'utf8'):Buffer.alloc(0);
-  const documentDigest=isDocumentUpload||operation==='document-edit';
+  const documentDigest=isDocumentUpload||operation==='document-edit'||isAudioUpload||operation==='review-consultation';
   const contentType=multipart?.contentType??'application/json';
   const signedBody=documentDigest?
-    Buffer.from('phase4-document-body-v1\n'+body.length+'\n'+sha(body)+'\n'+contentType,'ascii'):body;
+    signedDocumentBody(body,contentType):body;
   const now=Math.floor(Date.now()/1000);
   const claims={
     iss:c.issuer,aud:c.audience,iat:now,nbf:now,exp:now+25,
@@ -279,7 +307,7 @@ export async function productRequest(
       if(!value?.stream){req?.destroy();res?.destroy();}
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
-    const timer=setTimeout(()=>settle(),isDocumentUpload?35_000:operation==='enrichment-generate'?25_000:coach||isDevices||isDeviceAction?8_000:240_000);
+    const timer=setTimeout(()=>settle(),isDocumentUpload||isAudioUpload?35_000:operation==='enrichment-generate'?25_000:coach||isDevices||isDeviceAction?8_000:240_000);
     try{
       req=httpsRequest({hostname:c.endpoint.hostname,port:c.endpoint.port,
         method,path:rawPath+query,ca:c.ca,cert:c.cert,key:c.key,
@@ -305,8 +333,17 @@ export async function productRequest(
             Number(response.headers['retry-after'])<=3600?{retryAfter:response.headers['retry-after']}:{}),
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         };
+        if(metadata.status===200&&operation==='review-audio'){
+          const contentType=response.headers['content-type'];
+          if(typeof contentType!=='string'||!Object.values(consultationAudioTypes).some(type=>type===contentType)){
+            settle();return;
+          }
+          response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
+          settle({...metadata,body:'',contentType,stream:streamProductHistory(response)});
+          return;
+        }
         if((metadata.status===200||(metadata.status===201&&operation==='enrichment-create'))&&(operation.startsWith('enrichment-')||operation==='qa-bank'||isList||isMessages||operation.startsWith('document-')||operation.startsWith('ledger-')||operation==='admin-pack-list'||
-          operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
+          operation==='assessment-hub'||operation==='review-package'||operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});
           return;

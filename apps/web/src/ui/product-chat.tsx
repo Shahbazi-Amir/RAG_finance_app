@@ -18,6 +18,7 @@ import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
 import {AnswerMarkdown} from './answer-markdown';
 import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from './coach-panels';
 import type {CoachAccess} from './admin-panels';
+import {ChatAssessmentCard} from './assessment-hub-panel';
 import {readResponseDisplaySettings,responseSeconds,responseWaitingLabel,trackResponseWaiting,
   type ResponseDisplaySettings,type WaitingStageSeconds} from './response-display';
 import {OwnerFence} from './owner-fence';
@@ -210,6 +211,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [actionsRevision,setActionsRevision]=useState(0);
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [coachTarget,setCoachTarget]=useState<string>();
+  const [chatAssessmentPack,setChatAssessmentPack]=useState<string>();
+  const [assessmentRevision,setAssessmentRevision]=useState(0);
   const [coachTab,setCoachTab]=useState<CoachTab>('chat');
   const [coachAccess,setCoachAccess]=useState<{session:string;access:CoachAccess}|null>(null);
   const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
@@ -1934,9 +1937,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         (section!=='enrichment'||canAdmin||canReview)&&
         (section==='enrichment'||section==='qa-bank'?currentCoachTab===section:visitedTabs.has(section))&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
-          <div className="coach-panel"><CoachPanel key={section+':'+(section===currentCoachTab?coachTarget??'':'')+':'+(section==='actions'?actionsRevision:'')}
+          <div className="coach-panel"><CoachPanel key={section+':'+(section===currentCoachTab?coachTarget??'':'')+':'+(section==='actions'?actionsRevision:section==='assessment'?assessmentRevision:'')}
             section={section} exitGuard={assessmentExit} hasAssessment={context?.hasAssessment} accountName={accountName}
-            target={section===currentCoachTab?coachTarget:undefined} onLessonLink={link=>openCoachTab(link.section,()=>setCoachTarget(link.code))}
+            target={section===currentCoachTab?coachTarget:undefined} onChatAssessment={pack=>openCoachTab('chat',()=>setChatAssessmentPack(pack))} onLessonLink={link=>openCoachTab(link.section,()=>setCoachTarget(link.code))}
             csrf={verifiedPage&&!sessionInvalidated?logoutCsrf:undefined}/></div>
         </section>)}
       <div id="coach-panel-chat" className="coach-chat-panel" hidden={currentCoachTab!=='chat'}>
@@ -2068,6 +2071,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           </article><CopyMessage text={activeCoachPending.question}/></div>}
           {activeCoachPending.stopping?<p role="status" className="history-note">در حال تأیید توقف…</p>:<ResponseWaiting started={activeCoachPending.started} stageSeconds={responseDisplay.stageSeconds}/>}
         </div>}
+        {currentCoachTab==='chat'&&canUseCoach&&logoutCsrf&&<ChatAssessmentCard key={chatAssessmentPack??'recommended'}
+          csrf={logoutCsrf} requestedPack={chatAssessmentPack} onOpen={pack=>openCoachTab('assessment',()=>setCoachTarget(pack))}
+          onComplete={()=>{setAssessmentRevision(value=>value+1);setActionsRevision(value=>value+1);}}/>}
         {messagesFor?.more&&<button type="button" className="secondary"
           data-testid="more-messages"
           onClick={()=>void loadThread(selected,true,messagesFor.next)}>

@@ -2,7 +2,13 @@
 
 import {FormError,persianError} from './persian-errors';
 
-import {useEffect,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import {Button} from '../components/ui/button';
+import {Input} from '../components/ui/input';
+import {Textarea} from '../components/ui/textarea';
+import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
+import {Headphones,Upload} from 'lucide-react';
+import {consultationApi,consultationFields,consultationAudioFormat,type ConsultationField,type ConsultationPackage} from '../history/client';
 
 const statuses={pending:'در صف',in_review:'در حال بررسی',approved:'تأییدشده',
   needs_clarification:'نیاز به اطلاعات تکمیلی',closed:'بسته‌شده'} as const;
@@ -34,11 +40,11 @@ async function request<T>(csrf:string,path:string,body?:unknown,signal?:AbortSig
 
 function ContactFields({contact,setContact}:{contact:Contact;setContact:(contact:Contact)=>void}){
   return <div className="coach-fields">
-    <label>نام<input value={contact.name??''} maxLength={160}
+    <label>نام<Input value={contact.name??''} maxLength={160}
       onChange={event=>setContact({...contact,name:event.target.value})}/></label>
-    <label>ایمیل<input type="email" dir="ltr" value={contact.email??''} maxLength={160}
+    <label>ایمیل<Input type="email" dir="ltr" value={contact.email??''} maxLength={160}
       onChange={event=>setContact({...contact,email:event.target.value})}/></label>
-    <label>شمارهٔ تماس<input type="tel" dir="ltr" value={contact.phone??''} maxLength={40}
+    <label>شمارهٔ تماس<Input type="tel" dir="ltr" value={contact.phone??''} maxLength={40}
       onChange={event=>setContact({...contact,phone:event.target.value})}/></label>
   </div>;
 }
@@ -48,8 +54,191 @@ function consentPayload(granted:boolean,contact:Contact){
   return {granted,...(granted&&Object.keys(values).length?{contact_identity:values}:{})};
 }
 
-export function MyReviews({csrf,sourceType,sourceId,canRequest=true,requestLabel="ارسال برای بررسی متخصص",compact=false}:{
-  csrf:string;sourceType:'profile_risk'|'assessment';sourceId?:string;canRequest?:boolean;requestLabel?:string;compact?:boolean;
+export function ConsultationRequest({csrf,onCreated}:{csrf:string;onCreated:()=>void}){
+  const [missing,setMissing]=useState<ConsultationField[]|null>(null);
+  const [question,setQuestion]=useState('');
+  const [concern,setConcern]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const retry=useRef<{input:string;key:string}|null>(null);
+  async function check(signal?:AbortSignal){
+    try{
+      const fields=await consultationApi.missingProfile(signal);
+      if(!signal?.aborted){setMissing(fields);setError('');}
+      return fields;
+    }catch(cause){if(!signal?.aborted){setMissing(null);setError(persianError(cause));}return null;}
+  }
+  useEffect(()=>{
+    const controller=new AbortController();
+    void check(controller.signal);
+    return ()=>controller.abort();
+  },[csrf]);
+  async function submit(){
+    setBusy(true);setError('');setNotice('');
+    try{
+      const fields=await check();
+      if(fields===null||fields.length)return;
+      const input=JSON.stringify([question.trim(),concern.trim()]);
+      if(retry.current?.input!==input)retry.current={input,key:crypto.randomUUID()};
+      const result=await consultationApi.create(csrf,{key:retry.current.key,question:question.trim(),concern:concern.trim()});
+      if('error' in result){setMissing(result.missing_fields);return;}
+      retry.current=null;setNotice('درخواست مشاوره ثبت شد.');setQuestion('');setConcern('');onCreated();
+    }catch(cause){setError(persianError(cause));}
+    finally{setBusy(false);}
+  }
+  return <Card className="my-3" dir="rtl">
+    <CardHeader><CardTitle>درخواست مشاورهٔ تخصصی</CardTitle></CardHeader>
+    <CardContent className="grid gap-3">
+      {missing===null?<p role="status">ابتدا وضعیت پروندهٔ مالی بررسی می‌شود.</p>:
+        missing.length>0?<div role="alert" className="grid gap-2 rounded-lg border border-reference/30 bg-reference-soft p-3">
+          <p>پیش از ارسال درخواست، این اطلاعات را در داشبورد مالی تکمیل کنید.</p>
+          <ul className="list-disc ps-5">{missing.map(field=><li key={field}>{consultationFields[field]}</li>)}</ul>
+        </div>:<p className="text-sm text-muted">پرسش، دغدغه، خلاصهٔ مالی و آخرین نتایج آزمون برای بررسی پرونده ثبت می‌شوند.</p>}
+      <Button variant="outline" disabled={busy} onClick={()=>void check()}>بررسی دوبارهٔ پرونده</Button>
+      <form className="grid gap-3" onSubmit={event=>{event.preventDefault();void submit();}}>
+        <label className="grid gap-1">پرسش شما<Textarea required maxLength={2000} value={question} disabled={busy} onChange={event=>setQuestion(event.target.value)}/></label>
+        <label className="grid gap-1">دغدغهٔ اصلی<Input required maxLength={500} value={concern} disabled={busy} onChange={event=>setConcern(event.target.value)}/></label>
+        <Button type="submit" disabled={busy||missing===null||missing.length>0||!question.trim()||!concern.trim()}>ارسال درخواست مشاوره</Button>
+      </form>
+      {notice&&<p role="status">{notice}</p>}
+      {error&&<p role="alert">{error}</p>}
+    </CardContent>
+  </Card>;
+}
+
+export function ConsultationAudioPlayer({code}:{code:string}){
+  const [url,setUrl]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const active=useRef<AbortController|null>(null);
+  useEffect(()=>()=>{active.current?.abort();},[]);
+  useEffect(()=>()=>{if(url)URL.revokeObjectURL(url);},[url]);
+  async function load(){
+    active.current?.abort();
+    const controller=new AbortController();active.current=controller;
+    setBusy(true);setError('');
+    try{
+      const blob=await consultationApi.audio(code,controller.signal);
+      if(!controller.signal.aborted)setUrl(URL.createObjectURL(blob));
+    }catch(cause){
+      if(!controller.signal.aborted)setError((cause as {status?:number})?.status===404?'هنوز فایل صوتی قابل دریافت نیست.':persianError(cause));
+    }finally{if(!controller.signal.aborted)setBusy(false);}
+  }
+  return <div className="grid gap-2">
+    {url?<audio className="w-full max-w-full" controls preload="metadata" src={url} aria-label="پاسخ صوتی مشاور"/>:
+      <Button variant="outline" disabled={busy} onClick={()=>void load()}><Headphones/>دریافت و پخش پاسخ صوتی</Button>}
+    {error&&<p role="alert">{error}</p>}
+  </div>;
+}
+
+const resultLabels:Record<string,string>={
+  score:'امتیاز',total:'مجموع',status:'وضعیت',selected_title:'گزینهٔ منتخب',system_title:'نتیجهٔ محاسبه‌شده',
+  dimension_scores:'نمرهٔ محورها',allocation:'ترکیب سرمایه‌گذاری',equity:'سهام',fixed_income:'درآمد ثابت',
+  budgeting:'بودجه‌بندی',debt:'مدیریت بدهی',emergency:'صندوق اضطراری',inflation:'تورم',goal_saving:'پس‌انداز هدفمند',
+  axes:'محورها',stage_difference:'اختلاف پلکان',label:'عنوان',value:'مقدار',title:'عنوان',name:'نام',
+};
+const assessmentNames:Record<string,string>={
+  quick_15:'ارزیابی سریع توانمندی مالی',memar_wheel_24:'چرخ زندگی مالی ۲۴سؤالی',
+  memar_ladder_5:'پلکان توانمندی مالی',memar_job_satisfaction_6:'رضایت شغلی',memar_risk_allocation:'ریسک‌پذیری و ترکیب سرمایه‌گذاری',
+};
+function ResultValue({value}:{value:unknown}){
+  if(value===null||value===undefined)return <span>—</span>;
+  if(typeof value==='number')return <span>{number.format(value)}</span>;
+  if(typeof value==='string')return <span className="break-words">{value}</span>;
+  if(typeof value==='boolean')return <span>{value?'بله':'خیر'}</span>;
+  if(Array.isArray(value))return <ul className="grid gap-1 ps-3">{value.map((item,index)=><li key={index}><ResultValue value={item}/></li>)}</ul>;
+  if(typeof value==='object')return <dl className="grid gap-1 ps-2">{Object.entries(value).map(([key,item])=>
+    <div key={key} className="grid gap-1"><dt className="text-sm text-muted break-words">{resultLabels[key]??key}</dt><dd className="min-w-0"><ResultValue value={item}/></dd></div>)}</dl>;
+  return null;
+}
+
+function PublishedConsultationAudio({code}:{code:string}){
+  const [available,setAvailable]=useState(false);
+  useEffect(()=>{
+    const controller=new AbortController();
+    void consultationApi.package(code,controller.signal).then(result=>{
+      if(!controller.signal.aborted)setAvailable(result.audio_available);
+    }).catch(()=>{/* Legacy review cases have no consultation package. */});
+    return ()=>controller.abort();
+  },[code]);
+  return available?<ConsultationAudioPlayer code={code}/>:null;
+}
+
+export function ConsultationPackageCard({data}:{data:ConsultationPackage}){
+  const {package:packet}=data;
+  return <Card>
+    <CardHeader><CardTitle>پکیج وضعیت کاربر</CardTitle></CardHeader>
+    <CardContent className="grid gap-3">
+      <div><h4 className="font-semibold">پرسش</h4><p className="whitespace-pre-wrap break-words">{packet.question}</p></div>
+      <div><h4 className="font-semibold">دغدغهٔ اصلی</h4><p className="whitespace-pre-wrap break-words">{packet.concern}</p></div>
+      <dl className="grid gap-2 sm:grid-cols-2">{Object.entries(consultationFields).map(([field,label])=>{
+        const value=packet.financial_status[field as ConsultationField];
+        return <div key={field}><dt className="text-sm text-muted">{label}</dt><dd>{typeof value==='number'?number.format(value)+' تومان':'—'}</dd></div>;
+      })}</dl>
+      <h4 className="font-semibold">آخرین نتایج ارزیابی</h4>
+      {!packet.assessments.length&&<p>آزمون تکمیل‌شده‌ای ثبت نشده است.</p>}
+      {packet.assessments.map(item=><div key={item.pack_code} className="rounded-lg border border-border p-3">
+        <p className="font-medium break-words">{assessmentNames[item.pack_code]??item.pack_code}</p>
+        <p className="text-sm text-muted">{new Date(item.submitted_at).toLocaleDateString('fa-IR')}</p>
+        <ResultValue value={item.result}/>
+      </div>)}
+    </CardContent>
+  </Card>;
+}
+
+function SpecialistConsultation({csrf,detail,isAdmin}:{csrf:string;detail:Detail;isAdmin:boolean}){
+  const [packet,setPacket]=useState<ConsultationPackage|null>(null);
+  const [file,setFile]=useState<File|null>(null);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [notice,setNotice]=useState('');
+  const [uploaded,setUploaded]=useState(false);
+  const [published,setPublished]=useState(false);
+  const permitted=isAdmin||detail.claimed_by_me;
+  useEffect(()=>{
+    if(!permitted||detail.source_type!=='manual_request')return;
+    const controller=new AbortController();
+    void consultationApi.package(detail.case_code,controller.signal).then(result=>{
+      if(!controller.signal.aborted){setPacket(result);setPublished(result.audio_available);setUploaded(Boolean(result.audio_uploaded||result.audio_available));}
+    }).catch(cause=>{
+      if(!controller.signal.aborted&&(cause as {status?:number})?.status!==404)setError(persianError(cause));
+    });
+    return ()=>controller.abort();
+  },[detail.case_code,detail.status,permitted,detail.source_type]);
+  async function run(publish:boolean){
+    setBusy(true);setError('');setNotice('');
+    try{
+      if(publish){await consultationApi.publish(csrf,detail.case_code);setPublished(true);setNotice('پاسخ صوتی برای مالک منتشر شد.');}
+      else if(file){await consultationApi.upload(csrf,detail.case_code,file);setFile(null);setUploaded(true);setNotice('فایل صوتی ثبت شد. پس از تأیید پرونده آن را منتشر کنید.');}
+    }catch(cause){setError(persianError(cause));}
+    finally{setBusy(false);}
+  }
+  if(!packet||!permitted)return error?<p role="alert">{error}</p>:null;
+  return <div className="grid gap-3">
+    <ConsultationPackageCard data={packet}/>
+    {(detail.status==='in_review'||detail.status==='approved')&&<Card>
+      <CardHeader><CardTitle>پاسخ صوتی مشاور</CardTitle></CardHeader>
+      <CardContent className="grid gap-3">
+        {!published&&!uploaded&&<><label className="grid gap-1">فایل صوتی (MP3، M4A، OGG، WAV، حداکثر ۱۰ مگابایت)
+          <Input type="file" accept=".mp3,.m4a,.ogg,.wav" disabled={busy} onChange={event=>{
+            const selected=event.target.files?.[0]??null;
+            setFile(selected&&consultationAudioFormat(selected)?selected:null);
+            setError(selected&&!consultationAudioFormat(selected)?'نوع یا حجم فایل صوتی معتبر نیست.':'');
+          }}/></label>
+          <Button disabled={busy||!file} onClick={()=>void run(false)}><Upload/>بارگذاری صوت</Button></>}
+        <ConsultationAudioPlayer key={detail.case_code} code={detail.case_code}/>
+        {published?<p role="status">پاسخ صوتی منتشر شده است.</p>:
+          <Button disabled={busy||!uploaded||detail.status!=='approved'} onClick={()=>void run(true)}>انتشار پاسخ صوتی</Button>}
+        {notice&&<p role="status">{notice}</p>}
+        {error&&<p role="alert">{error}</p>}
+      </CardContent>
+    </Card>}
+  </div>;
+}
+
+export function MyReviews({csrf,sourceType,sourceId,canRequest=true,requestLabel="ارسال برای بررسی متخصص",compact=false,consultation=false}:{
+  csrf:string;sourceType:'profile_risk'|'assessment';sourceId?:string;canRequest?:boolean;requestLabel?:string;compact?:boolean;consultation?:boolean;
 }){
   const [items,setItems]=useState<Case[]>([]);
   const [granted,setGranted]=useState(false);
@@ -79,6 +268,8 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true,requestLabel
   }
 
   return <section aria-label="بررسی متخصص">
+    {consultation&&<ConsultationRequest csrf={csrf} onCreated={()=>void request<{items:Case[]}>(csrf,'reviews/my')
+      .then(data=>setItems(data.items)).catch(cause=>setError(persianError(cause)))}/>}
     {canRequest&&<form className="coach-form" onSubmit={event=>{
       event.preventDefault();
       void change('reviews/request',{source_type:sourceType,...(sourceId?{source_id:sourceId}:{}),
@@ -87,7 +278,7 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true,requestLabel
       <label className="coach-choice"><input type="checkbox" checked={granted}
         onChange={event=>setGranted(event.target.checked)}/>اجازهٔ نمایش نام و اطلاعات تماس برای مشاورهٔ مستقیم</label>
       {granted&&<ContactFields contact={contact} setContact={setContact}/>}
-      <button type="submit" disabled={busy}>{requestLabel}</button>
+      <Button type="submit" disabled={busy}>{requestLabel}</Button>
     </form>}
     {!compact&&<>
     <h3>پاسخ‌های بررسی‌شده</h3>
@@ -96,18 +287,19 @@ export function MyReviews({csrf,sourceType,sourceId,canRequest=true,requestLabel
       <strong>پرونده <bdi>{item.case_code}</bdi></strong>
       <span>{statuses[item.status]}</span>
       {item.verified_by_specialist&&<strong>تأییدشده توسط متخصص</strong>}
+      {item.status==='approved'&&item.source_type==='manual_request'&&<PublishedConsultationAudio code={item.case_code}/>}
       {item.final_specialist_response&&<p style={{whiteSpace:'pre-wrap'}}>{item.final_specialist_response}</p>}
       {item.clarification&&<p style={{whiteSpace:'pre-wrap'}}>{item.clarification}</p>}
-      <button type="button" className="secondary" disabled={busy} onClick={()=>{
+      <Button variant="outline" type="button" disabled={busy} onClick={()=>{
         if(item.identity_consent_granted)void change('reviews/'+item.case_code+'/consent',{granted:false});
         else {setConsentCase(item.case_code);setEditContact({});}
-      }}>{item.identity_consent_granted?'لغو اجازهٔ نمایش اطلاعات تماس':'اجازهٔ نمایش اطلاعات تماس'}</button>
+      }}>{item.identity_consent_granted?'لغو اجازهٔ نمایش اطلاعات تماس':'اجازهٔ نمایش اطلاعات تماس'}</Button>
       {consentCase===item.case_code&&<form className="coach-form" onSubmit={event=>{
         event.preventDefault();void change('reviews/'+item.case_code+'/consent',consentPayload(true,editContact));
       }}>
         <ContactFields contact={editContact} setContact={setEditContact}/>
-        <button type="submit" disabled={busy}>ثبت رضایت این پرونده</button>
-        <button type="button" className="secondary" onClick={()=>setConsentCase('')}>انصراف</button>
+        <Button type="submit" disabled={busy}>ثبت رضایت این پرونده</Button>
+        <Button variant="outline" type="button" onClick={()=>setConsentCase('')}>انصراف</Button>
       </form>}
     </article>)}
     </>}
@@ -145,7 +337,7 @@ function WorksheetEvidence({evidence}:{evidence:Evidence}){
   </section>;
 }
 
-export function SpecialistPanel({csrf}:{csrf:string}){
+export function SpecialistPanel({csrf,isAdmin=false}:{csrf:string;isAdmin?:boolean}){
   const [items,setItems]=useState<Case[]>([]);
   const [status,setStatus]=useState('');
   const [priority,setPriority]=useState('');
@@ -185,11 +377,11 @@ export function SpecialistPanel({csrf}:{csrf:string}){
   return <div dir="rtl">
     <h2>کارتابل متخصص</h2>
     <div className="coach-fields">
-      <label>وضعیت<select value={status} disabled={busy} onChange={event=>{setLoading(true);setStatus(event.target.value);}}>
+      <label>وضعیت<select className="min-h-11 w-full rounded-lg border border-border bg-surface px-3" value={status} disabled={busy} onChange={event=>{setLoading(true);setStatus(event.target.value);}}>
         <option value="">همهٔ وضعیت‌ها</option>
         {Object.entries(statuses).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label>
-      <label>اولویت<select value={priority} disabled={busy} onChange={event=>{setLoading(true);setPriority(event.target.value);}}>
+      <label>اولویت<select className="min-h-11 w-full rounded-lg border border-border bg-surface px-3" value={priority} disabled={busy} onChange={event=>{setLoading(true);setPriority(event.target.value);}}>
         <option value="">همهٔ اولویت‌ها</option>
         {Object.entries(priorities).map(([key,label])=><option key={key} value={key}>{label}</option>)}
       </select></label>
@@ -200,10 +392,10 @@ export function SpecialistPanel({csrf}:{csrf:string}){
         {loading?<p role="status">در حال بارگیری پرونده‌ها…</p>:
           items.length===0?<p>پرونده‌ای در این صف نیست.</p>:
           <ul className="coach-actions">{items.map(item=><li key={item.case_code}>
-            <button type="button" className="secondary" aria-pressed={detail?.case_code===item.case_code}
+            <Button variant="outline" type="button" aria-pressed={detail?.case_code===item.case_code}
               disabled={busy} onClick={()=>void execute(item.case_code)}>
               پرونده <bdi>{item.case_code}</bdi>
-            </button>
+            </Button>
             <p>{priorities[item.priority]} · {reasons[item.trigger_reason]} · {statuses[item.status]}</p>
           </li>)}</ul>}
       </section>
@@ -217,6 +409,7 @@ export function SpecialistPanel({csrf}:{csrf:string}){
               key==='score'?'':' تومان'}</bdi></dd></div>;
         })}</dl>
         <WorksheetEvidence evidence={detail.anonymized_payload_json}/>
+        <SpecialistConsultation key={detail.case_code} csrf={csrf} detail={detail} isAdmin={isAdmin}/>
         {detail.anonymized_payload_json.narrative_present&&<p>کاربر یادداشت تشریحی ثبت کرده است.</p>}
         {Boolean(detail.anonymized_payload_json.answers?.length)&&<details><summary>پاسخ‌های ساخت‌یافته</summary>
           <ul>{detail.anonymized_payload_json.answers?.map(answer=><li key={answer.question}>
@@ -228,22 +421,22 @@ export function SpecialistPanel({csrf}:{csrf:string}){
             <dt>{['نام','ایمیل','تلفن'][i]}</dt><dd><bdi>{detail.contact_identity[key]}</bdi></dd>
           </div>)}
         </dl>}
-        {(detail.status==='pending'||detail.status==='needs_clarification')&&<button type="button" disabled={busy}
-          onClick={()=>void execute(detail.case_code,'claim',{})}>برعهده گرفتن پرونده</button>}
+        {(detail.status==='pending'||detail.status==='needs_clarification')&&<Button type="button" disabled={busy}
+          onClick={()=>void execute(detail.case_code,'claim',{})}>برعهده گرفتن پرونده</Button>}
         <div className="coach-form">
-          <label>پیش‌نویس تحلیل هوش مصنوعی<textarea rows={7} maxLength={2000}
+          <label>پیش‌نویس تحلیل هوش مصنوعی<Textarea rows={7} maxLength={2000}
             value={response} readOnly={!detail.can_decide} disabled={busy}
             onChange={event=>setResponse(event.target.value)}/></label>
           {detail.can_decide&&<>
             <label>یادداشت داخلی<textarea maxLength={2000} value={note} disabled={busy}
               onChange={event=>setNote(event.target.value)}/></label>
             <div className="coach-form-footer">
-              <button type="button" disabled={busy||!response.trim()} onClick={()=>void execute(
+              <Button type="button" disabled={busy||!response.trim()} onClick={()=>void execute(
                 detail.case_code,'decision',{decision:'approved',response,internal_note:note}
-              )}>تأیید و ارسال پاسخ مهرخورده</button>
-              <button type="button" className="secondary" disabled={busy||!response.trim()} onClick={()=>void execute(
+              )}>تأیید و ارسال پاسخ مهرخورده</Button>
+              <Button variant="outline" type="button" disabled={busy||!response.trim()} onClick={()=>void execute(
                 detail.case_code,'decision',{decision:'needs_clarification',response,internal_note:note}
-              )}>درخواست تکمیل اطلاعات</button>
+              )}>درخواست تکمیل اطلاعات</Button>
             </div>
           </>}
         </div>
