@@ -37,6 +37,7 @@ from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_q
 from src.phase3.rag_runtime.product_manifesto import (
     GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY,
 )
+from src.phase4.orchestrator.answer_policy import apply_answer_link_policy, grounded_answer_prompt
 from src.phase4.orchestrator.retrieval_plan import (
     GENERATION_RESERVE_SECONDS, VARIANT_RETRIEVAL_TIMEOUT_SECONDS,
     compose_parts, evidence_missing, search_variants,
@@ -466,7 +467,8 @@ class ArvanLiveDispatch:
         if hashlib.sha256(source).hexdigest() != ENGINE_SHA:
             raise DispatchClaimDenied()
         def answer_system_prompt(*, reasoning_retry=False):
-            return ANSWER_SYSTEM_PROMPT + (CITATION_REPAIR_GUIDANCE if reasoning_retry else "")
+            return grounded_answer_prompt(
+                ANSWER_SYSTEM_PROMPT, CITATION_REPAIR_GUIDANCE if reasoning_retry else "")
 
         def answer_metadata_issues(doc, message, usage, profile):
             return [issue for issue in metadata_issues(doc, message, usage, profile)
@@ -494,9 +496,11 @@ class ArvanLiveDispatch:
                     producer_issue_category)
 
             if review is None:
-                return retry(call)
-            return generate_with_relevance(call, retry, review=review, source=source,
-                                           transport=transport, model=ARVAN_ANSWER_MODEL)
+                producer = retry(call)
+            else:
+                producer = generate_with_relevance(call, retry, review=review, source=source,
+                                                   transport=transport, model=ARVAN_ANSWER_MODEL)
+            return apply_answer_link_policy(producer)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -522,7 +526,8 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         service.retrieval_fingerprint = worker_version
         version = _response_cache_version(worker_version, (infra / "arvan_gateway.py").read_bytes())
-        version = f"{version}:{POLICY_VERSION}"
+        prompt_version = hashlib.sha256(answer_system_prompt(reasoning_retry=True).encode()).hexdigest()
+        version = f"{version}:{POLICY_VERSION}:{prompt_version}"
         service.cache = ResponseCache(state, cache_ttl, version)
         service.semantic_cache = ResponseCache(state, cache_ttl, f"{version}:{SEMANTIC_VERSION}")
         service.telemetry = AttemptTelemetry(state)
