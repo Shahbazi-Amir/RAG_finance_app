@@ -29,3 +29,4 @@ class OrchestratorDecision:
     latency_ms: int = 0
 
     memar_card: str | None = None
+    retrieval_queries: tuple[str, ...] = ()

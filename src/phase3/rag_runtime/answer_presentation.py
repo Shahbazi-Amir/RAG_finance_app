@@ -95,6 +95,13 @@ def _body_witnesses(prose):
         refs = _references(line)
         line = _STEP.sub("", _MARKER.sub("", line)).lstrip(" >-*+").replace("**", "")
         for cell in _table_cells(line):
+            if refs:
+                # The answer can carry an exact quote inside a cited paraphrase
+                # even when its separate SOURCES block was unusable.
+                for match in re.finditer(r'«([^«»\n]+)»|“([^“”\n]+)”|"([^"\n]+)"', cell):
+                    quote = next(group for group in match.groups() if group is not None).strip()
+                    if 5 <= len(quote.split()) <= 60:
+                        yield refs, quote
             for sentence in re.split(r"(?<=[.!؟؛؟])\s+", cell):
                 if not 4 <= len(sentence.split()) <= 60:
                     continue

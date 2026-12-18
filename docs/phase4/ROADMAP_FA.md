@@ -47,10 +47,10 @@
 
 ## بک‌لاگ کیفیت بازیابی و پاسخ فاز ۴
 
-- [ ] ثبت امتیاز بازیابی قطعه‌ها در لاگ (Retrieval Telemetry) به‌همراه شناسهٔ رهگیری و بدون متن خصوصی کاربر.
-- [ ] رفع `ANSWER_BODY_MISSING_AFTER_PROJECTION` و تفکیک و ترکیب پرسش‌های چندبخشی (Query Decomposition).
-- [ ] بازنویسی سؤال (Query Rewriting) و بهبود ارزیابی استناد برای `VERIFIED_SOURCE_MISSING`.
-- [ ] کش معنایی (Semantic Cache) برای پرسش‌های عمومی پس از تثبیت بازنویسی سؤال.
+- [x] ثبت امتیازهای موجود بازیابی قطعه‌ها در لاگ (Retrieval Telemetry) به‌همراه شناسهٔ رهگیری و بدون متن خصوصی کاربر.
+- [x] رفع `ANSWER_BODY_MISSING_AFTER_PROJECTION` و آزمون محلی تفکیک و ترکیب پرسش‌های چندبخشی (Query Decomposition).
+- [~] بازنویسی سؤال (Query Rewriting) و بهبود بازیابی و استناد برای `VERIFIED_SOURCE_MISSING` در fixture محلی تأیید شد. آزمون مدل و پیکرهٔ پین‌شده باز است.
+- [ ] کش معنایی (Semantic Cache) برای پرسش‌های عمومی پس از تثبیت بازنویسی و گیت ارتباط.
 
 ## ممیزی تطابق و کارهای سیستمی پس از فاز ۳
 
@@ -61,8 +61,8 @@
 - [~] P2، برش ۱ و ۸–۹: نشست و Keycloak/SMTP واقعی و رگرسیون ورود/خروج، Remember Me و revoke.
 - [~] P3، برش ۱/۶/۷: بازیابی، تولید، استناد و کش.
   - [x] P3.1 — رخداد نسخه‌دار Retrieval Telemetry با trace، رتبه، شناسه و امتیازهای موجود و fingerprint نسخهٔ Worker؛ وضعیت unavailable برای نبود score، آزمون آفلاین بدون تغییر Worker.
-  - [ ] P3.2 — بازآوری fixture خطاهای ANSWER_BODY_MISSING_AFTER_PROJECTION و VERIFIED_SOURCE_MISSING و اصلاح projection پاسخ مستند.
-  - [ ] P3.3 — Query Rewriting و Query Decomposition با بودجهٔ محدود، حفظ نیت و پاسخ بخش‌بخش.
+  - [x] P3.2 — fixture خطای ANSWER_BODY_MISSING_AFTER_PROJECTION و اصلاح projection پاسخ مستند.
+  - [x] P3.3 — پذیرش محلی بازنویسی و حداکثر دو جست‌وجو، ترکیب پاسخ‌های مستند و بازیابی نقل‌قول عینی برای VERIFIED_SOURCE_MISSING. پذیرش پیکره و مدل واقعی باز است.
   - [ ] P3.4 — Intent-to-Chunk Relevance Gate و گیت اعتبار استناد، تفکیک شکاف شاهد از خروج حوزه.
   - [ ] P3.5 — policy کش دقیق، تست namespace/TTL و Semantic Cache پس از تثبیت بازنویسی و relevance.
 - [x] P4، برش ۴/۷/۱۴/۱۵/۱۶: چرخهٔ مشترک چت دانش و مربی، ذخیرهٔ پاسخ ساختاریافته، توقف، retry، هم‌زمانی، focus، کپی، انتظار، مرور و بازیابی تاریخچه و آزمون مرورگر.

@@ -37,6 +37,10 @@ from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_q
 from src.phase3.rag_runtime.product_manifesto import (
     GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY,
 )
+from src.phase4.orchestrator.retrieval_plan import (
+    GENERATION_RESERVE_SECONDS, VARIANT_RETRIEVAL_TIMEOUT_SECONDS,
+    compose_parts, evidence_missing, search_variants,
+)
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
@@ -710,7 +714,8 @@ class ArvanLiveDispatch:
                         "answer": summary,
                     })
                 self._schedule_retrieval(key, binding, message_id, decision.standalone_query,
-                                         generation_turns, cache_checked=cache_checked or bool(summary))
+                                         generation_turns, cache_checked=cache_checked or bool(summary),
+                                         retrieval_queries=decision.retrieval_queries)
                 return
             outcome = "CLARIFICATION" if decision is not None and decision.action == "CLARIFY" else "CONVERSATIONAL"
             reply = decision.reply_text if decision is not None else local_reply
@@ -779,7 +784,8 @@ class ArvanLiveDispatch:
             self._finish(key, result)
         return True
 
-    def _schedule_retrieval(self, key, binding, message_id, question, turns, *, cache_checked=False):
+    def _schedule_retrieval(self, key, binding, message_id, question, turns, *, cache_checked=False,
+                            retrieval_queries=()):
         if self._is_cancelled(key):
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
@@ -790,6 +796,11 @@ class ArvanLiveDispatch:
         if (self.orchestrator is None and self.scope_router is not None and share and self.store is not None
                 and len(question) <= 400 and not _has_financial_cue(question)):
             self._submit(self.routing, self._route_and_retrieve, key, binding, message_id, question, turns, share)
+            return
+        variants = search_variants(question, retrieval_queries)
+        if variants:
+            self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share,
+                         variants, len(retrieval_queries) == 2)
             return
         self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
 
@@ -827,27 +838,53 @@ class ArvanLiveDispatch:
         except DispatchClaimDenied:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_QUEUE_ERROR")
 
-    def _retrieve(self, key, binding, message_id, question, turns, share):
+    def _retrieve_source(self, binding, question, timeout):
         attempt_id = binding.attempt_id
-        try:
-            with self._measure(binding, "retrieval_ms"):
-                remaining = self._deadline(key) - monotonic()
-                if remaining <= 0:
-                    raise TimeoutError()
-                reply = self._exchange({"attempt_id": attempt_id, "question": question},
-                                       min(remaining, WORKER_RESPONSE_TIMEOUT_SECONDS))
-            if (reply["attempt_id"] != attempt_id
-                    or reply["source"]["question"] != question.strip()):
-                raise DispatchClaimDenied()
-            if self.orchestrator is not None:
-                from src.phase4.orchestrator.retrieval_telemetry import emit_retrieval_observation
+        if timeout <= 0:
+            raise TimeoutError()
+        reply = self._exchange({"attempt_id": attempt_id, "question": question}, timeout)
+        if reply["attempt_id"] != attempt_id or reply["source"]["question"] != question.strip():
+            raise DispatchClaimDenied()
+        if self.orchestrator is not None:
+            from src.phase4.orchestrator.retrieval_telemetry import emit_retrieval_observation
 
-                try:
-                    emit_retrieval_observation(binding, reply["source"], self.retrieval_fingerprint)
-                except Exception:
-                    # Optional diagnostics must never affect retrieval/generation.
-                    logging.getLogger(__name__).warning("PHASE4_RETRIEVAL_TELEMETRY_FAILED")
-            self._submit(self.generation, self._generate, key, binding, message_id, reply["source"], turns, share)
+            try:
+                emit_retrieval_observation(binding, reply["source"], self.retrieval_fingerprint)
+            except Exception:
+                logging.getLogger(__name__).warning("PHASE4_RETRIEVAL_TELEMETRY_FAILED")
+        return reply["source"]
+
+    def _retrieve(self, key, binding, message_id, question, turns, share, variants=(), multipart=False):
+        try:
+            sources = ()
+            with self._measure(binding, "retrieval_ms"):
+                deadline = self._deadline(key)
+                extra_cutoff = deadline - GENERATION_RESERVE_SECONDS
+                if variants and extra_cutoff - monotonic() >= 2 * VARIANT_RETRIEVAL_TIMEOUT_SECONDS:
+                    first, second = variants
+                    first_timeout = (VARIANT_RETRIEVAL_TIMEOUT_SECONDS if multipart
+                                     else WORKER_RESPONSE_TIMEOUT_SECONDS)
+                    source = self._retrieve_source(binding, first, min(
+                        first_timeout, extra_cutoff - monotonic()))
+                    if self._is_cancelled(key):
+                        return
+                    try:
+                        alternate = self._retrieve_source(binding, second, min(
+                            VARIANT_RETRIEVAL_TIMEOUT_SECONDS, extra_cutoff - monotonic()))
+                    except (TimeoutError, OSError, DispatchClaimDenied, KeyError, TypeError, ValueError):
+                        if multipart:
+                            raise
+                        logging.getLogger(__name__).info("PHASE4_OPTIONAL_RETRIEVAL_UNAVAILABLE")
+                    else:
+                        sources = (source, alternate) if multipart else (alternate, source)
+                else:
+                    source = self._retrieve_source(binding, question, min(
+                        deadline - monotonic(), WORKER_RESPONSE_TIMEOUT_SECONDS))
+            if sources:
+                self._submit(self.generation, self._generate, key, binding, message_id, sources[0], turns,
+                             False, sources[1], multipart)
+            else:
+                self._submit(self.generation, self._generate, key, binding, message_id, source, turns, share)
         except TimeoutError:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
         except Exception:
@@ -874,16 +911,32 @@ class ArvanLiveDispatch:
             except (DispatchClaimDenied, KeyError, TypeError, IndexError, AttributeError):
                 return self._result("REVIEW_REQUIRED"), "INVALID_PROJECTION"
 
-    def _generate(self, key, binding, message_id, source, turns, share):
+    def _generate(self, key, binding, message_id, source, turns, share, alternate=None, multipart=False):
         review_reason = None
         try:
             deadline = self._deadline(key)
             evidence_deadline = deadline - max(0, LIVE_ATTEMPT_TIMEOUT_SECONDS - LIVE_EVIDENCE_REVIEW_SECONDS)
-            with (self._measure(binding, "generation_ms"),
-                  provider_request_context(binding.attempt_request_id, binding.attempt_trace_id,
-                                           deadline=deadline, evidence_deadline=evidence_deadline)):
-                producer = (self.generate(source, binding.attempt_id, turns) if turns
-                            else self.generate(source, binding.attempt_id))
+            def generate(part, cutoff, evidence_cutoff):
+                with provider_request_context(binding.attempt_request_id, binding.attempt_trace_id,
+                                              deadline=cutoff, evidence_deadline=evidence_cutoff):
+                    return (self.generate(part, binding.attempt_id, turns) if turns
+                            else self.generate(part, binding.attempt_id))
+
+            with self._measure(binding, "generation_ms"):
+                if alternate is None:
+                    producer = generate(source, deadline, evidence_deadline)
+                else:
+                    if self._is_cancelled(key):
+                        return
+                    # The first call cannot spend the time reserved for a second answer.
+                    midpoint = (deadline + monotonic()) / 2
+                    producer = generate(source, midpoint, midpoint)
+                    if self._is_cancelled(key):
+                        return
+                    missing = evidence_missing(producer)
+                    if missing or (multipart and not producer["issues"] and producer["outcome"] == "ANSWER"):
+                        second = generate(alternate, deadline, deadline)
+                        producer = compose_parts((producer, second)) if multipart else second
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return

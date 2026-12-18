@@ -10,6 +10,7 @@ from urllib import request
 from unicodedata import normalize
 
 from .prompts import IDENTITY_REPLY, OUT_OF_SCOPE_REPLY, SYSTEM_PROMPT
+from .retrieval_plan import parse_retrieval_queries
 from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
 
 TIMEOUT_SECONDS = 9
@@ -86,6 +87,7 @@ def _parse(content, turns, extra_tools=()):
     doc = json.loads(fenced[1] if fenced else content, object_pairs_hook=_unique_fields)
     if not isinstance(doc, dict) or doc.keys() - {
         "action", "intent", "reply_text", "standalone_query", "safety_flag", "memar_card",
+        "retrieval_queries",
     }:
         raise ValueError("ROUTER_INVALID_FIELDS")
     action, intent = doc["action"], doc["intent"]
@@ -117,7 +119,11 @@ def _parse(content, turns, extra_tools=()):
     elif intent == "OUT_OF_SCOPE":
         reply = OUT_OF_SCOPE_REPLY
     return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
-                                memar_card=card)
+                                memar_card=card, retrieval_queries=(
+                                    parse_retrieval_queries(doc.get("retrieval_queries"))
+                                    if action == "CALL_RAG" and intent in {"FINANCIAL_KB", "FOLLOW_UP_RAG"}
+                                    else ()
+                                ))
 
 
 class Orchestrator:
@@ -157,7 +163,7 @@ class Orchestrator:
         else:
             try:
                 payload = {
-                    "model": self.model, "temperature": 0, "max_tokens": 240,
+                    "model": self.model, "temperature": 0, "max_tokens": 480,
                     "messages": [
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": json.dumps(

@@ -130,7 +130,7 @@ def test_routing_matrix(question, turns, action, intent, preflight):
         transport.assert_called_once()
         payload, timeout = transport.call_args.args
         assert (payload["model"], payload["temperature"], payload["max_tokens"], timeout) == (
-            "offline-model", 0, 240, 9)
+            "offline-model", 0, 480, 9)
         assert json.loads(payload["messages"][1]["content"]) == {
             "question": question, "turns": list(turns)}
     if action == "CALL_RAG":
