@@ -88,3 +88,39 @@ def _call(conn, scope, operation, code, payload):
             raise ReviewError(409, "REVIEW_CONFLICT")
         raise ReviewError(422, "INVALID_REVIEW")
     return project_review(result)
+
+
+def _consultation_result(conn, function, params):
+    row = conn.execute(function, params).fetchone()
+    result = row["result"]
+    if result is None:
+        raise ReviewError(404, "REVIEW_NOT_FOUND")
+    if "error" in result:
+        error = result["error"]
+        if error == "profile_incomplete":
+            return result
+        raise ReviewError({"forbidden": 403, "conflict": 409}.get(error, 422), error.upper())
+    return result
+
+
+def consultation_request(conn, payload):
+    from uuid import UUID
+
+    _fields(payload, {"key", "question", "concern"})
+    if set(payload) != {"key", "question", "concern"} or not isinstance(payload["key"], str):
+        raise ValueError("درخواست مشاوره معتبر نیست.")
+    data = {"key": str(UUID(payload["key"]))}
+    for key, maximum in (("question", 2000), ("concern", 500)):
+        value = payload[key]
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= maximum or "\x00" in value:
+            raise ValueError("متن درخواست معتبر نیست.")
+        data[key] = scrub_text(value.strip())
+    return _consultation_result(conn, "SELECT coach_l1.consultation_request(%s::jsonb) AS result",
+                                (json.dumps(data, ensure_ascii=False),))
+
+
+def consultation_case(conn, operation, code, payload=None):
+    if not CASE.fullmatch(code):
+        raise ReviewError(404, "REVIEW_NOT_FOUND")
+    return _consultation_result(conn, "SELECT coach_l1.consultation_case(%s,%s,%s::jsonb) AS result",
+                                (operation, code, json.dumps(payload or {})))

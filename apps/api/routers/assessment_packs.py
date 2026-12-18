@@ -16,6 +16,7 @@ from src.phase4.assessments.service import (
     AssessmentConflict, active_assessment, latest_draft, save_draft, submit_assessment,
 )
 from src.phase4.domain.pack_validator import CODE
+from src.phase4.assessments.hub import catalog as grouped_catalog, grouping, chat_assessment
 
 
 class PackQueryRoute(APIRoute):
@@ -72,6 +73,29 @@ def build_assessment_packs_router(signed, history_errors, history_error):
     async def catalog(request: Request):
         return await dispatch(request, "/v1/assessments/packs",
                               lambda conn, owner, _: {"items": published_packs(conn, owner)})
+
+    @router.get("/v1/assessments/hub")
+    async def hub(request: Request):
+        def action(conn, owner, _):
+            if len(request.query_params.multi_items()) != len(request.query_params):
+                raise ValueError("فیلتر تکراری معتبر نیست.")
+            return grouped_catalog(conn, owner, dict(request.query_params))
+        return await dispatch(request, "/v1/assessments/hub", action)
+
+    @router.put("/v1/admin/assessment-categories")
+    async def categories(request: Request):
+        return await dispatch(request, "/v1/admin/assessment-categories",
+                              lambda conn, owner, payload: grouping(conn, payload))
+
+    @router.post("/v1/assessments/chat")
+    @router.post("/v1/coach/assessments")
+    async def chat(request: Request):
+        path = "/v1/coach/assessments" if request.url.path == "/v1/coach/assessments" else "/v1/assessments/chat"
+        def action(conn, owner, payload):
+            if request.query_params:
+                raise ValueError("پارامترهای درخواست معتبر نیستند.")
+            return chat_assessment(conn, owner, payload)
+        return await dispatch(request, path, action)
 
     @router.get("/v1/assessments/packs/{pack_code}")
     async def detail(request: Request, pack_code: str):

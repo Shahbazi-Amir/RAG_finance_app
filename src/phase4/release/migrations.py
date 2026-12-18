@@ -29,6 +29,7 @@ MIGRATIONS = (
     "033_phase4_chat_preferences.sql",
     "034_phase4_transaction_ledger.sql",
     "035_phase4_enrichment_and_qa_bank.sql",
+    "036_phase4_consultation_audio_and_assessment_hub.sql",
 )
 _POLICIES = {
     "transaction_ledger": ("owner_only", "history_app", True),
@@ -110,6 +111,11 @@ def _verify(conn, assessment):
         if (len(policies) != 1 or policies[0][1:3] != (True, True)
                 or set(policies[0][5]) != {policies[0][3]}):
             raise MigrationError(f"Invalid enrichment RLS on {table}")
+    for table in ("consultation_packages", "consultation_audio", "assessment_categories"):
+        policies = [row for row in rows if row[0] == table and row[4] == "consultation_management"]
+        if (len(policies) != 1 or policies[0][1:3] != (True, True)
+                or set(policies[0][5]) != {policies[0][3]}):
+            raise MigrationError(f"Invalid consultation RLS on {table}")
     app_role = conn.execute(
         "SELECT rolsuper, rolbypassrls FROM pg_catalog.pg_roles WHERE rolname = 'history_app'"
     ).fetchone()
@@ -149,7 +155,7 @@ def _verify(conn, assessment):
 
 
 def run_migrations(conn, directory=MIGRATION_DIR):
-    """Apply 018–035 exactly once per checksum, then verify within the same transaction."""
+    """Apply 018–036 exactly once per checksum, then verify within the same transaction."""
     patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
     _, _, assessment = load_configuration()
     applied, existing = [], []

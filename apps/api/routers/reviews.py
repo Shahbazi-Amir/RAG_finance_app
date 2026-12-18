@@ -3,9 +3,11 @@
 import json
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from starlette.concurrency import run_in_threadpool
 
-from src.phase4.reviews.service import ReviewError, specialist_review, user_review
+from src.phase4.reviews.service import ReviewError, specialist_review, user_review, consultation_request, consultation_case
+from src.phase4.reviews import audio
 
 
 def build_reviews_router(signed, history_errors, history_error):
@@ -66,4 +68,66 @@ def build_reviews_router(signed, history_errors, history_error):
         ("POST", "/{review_id}/claim", "claim"), ("POST", "/{review_id}/decision", "decision"),
     ):
         register(method, "/v1/specialist/reviews" + suffix, operation, specialist_review)
+    async def consultation_dispatch(request, path, operation, review_id=None, kind=None):
+        raw = bytearray()
+        created = []
+        headers = {"Cache-Control": "no-store"}
+        try:
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > (audio.MAX_AUDIO_BYTES if operation == "upload" else 20_000):
+                    return JSONResponse({"error": "REVIEW_BODY_TOO_LARGE"}, 413, headers)
+                raw.extend(chunk)
+
+            def action(ctx):
+                if request.query_params or (request.method == "GET" and raw):
+                    raise ValueError()
+                conn = ctx["conn"]
+                if operation == "request":
+                    return consultation_request(conn, json.loads(raw))
+                if operation == "upload":
+                    return audio.upload(conn, review_id, kind, bytes(raw), created)
+                if operation == "download":
+                    return audio.download(conn, review_id)
+                if raw and json.loads(raw) != {}:
+                    raise ValueError()
+                result = consultation_case(conn, operation, review_id)
+                return {key: value for key, value in result.items() if key != "storage_key"}
+
+            _, result = await run_in_threadpool(signed, request, bytes(raw), path.encode(), action)
+            if operation == "download":
+                data, media_type = result
+                return Response(data, media_type=media_type, headers={**headers, "X-Content-Type-Options": "nosniff"})
+            status = 409 if result.get("error") == "profile_incomplete" else 201 if operation in ("request", "upload") else 200
+            return JSONResponse(result, status, headers)
+        except ReviewError as exc:
+            audio.discard(created)
+            return JSONResponse({"error": exc.code}, exc.status, headers)
+        except (ValueError, RecursionError, UnicodeError):
+            audio.discard(created)
+            return JSONResponse({"error": "INVALID_REVIEW"}, 422, headers)
+        except history_errors as exc:
+            # Commit status can be ambiguous after a connection failure. Keep the
+            # private file so a committed metadata row remains downloadable.
+            return history_error(exc)
+
+    @router.post("/v1/reviews/consultation")
+    async def request_consultation(request: Request):
+        return await consultation_dispatch(request, "/v1/reviews/consultation", "request")
+
+    @router.get("/v1/reviews/{review_id}/package")
+    async def package(request: Request, review_id: str):
+        return await consultation_dispatch(request, f"/v1/reviews/{review_id}/package", "package", review_id)
+
+    @router.get("/v1/reviews/{review_id}/audio")
+    async def download_audio(request: Request, review_id: str):
+        return await consultation_dispatch(request, f"/v1/reviews/{review_id}/audio", "download", review_id)
+
+    @router.post("/v1/specialist/reviews/{review_id}/audio/{kind}")
+    async def upload_audio(request: Request, review_id: str, kind: str):
+        return await consultation_dispatch(request, f"/v1/specialist/reviews/{review_id}/audio/{kind}", "upload", review_id, kind)
+
+    @router.post("/v1/specialist/reviews/{review_id}/audio-publish")
+    async def publish_audio(request: Request, review_id: str):
+        return await consultation_dispatch(request, f"/v1/specialist/reviews/{review_id}/audio-publish", "publish", review_id)
+
     return router
