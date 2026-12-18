@@ -31,6 +31,8 @@ from apps.api.routers.admin import build_admin_router
 from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.assessments import build_assessments_router
 from apps.api.routers.reviews import build_reviews_router
+from apps.api.routers.enrichment import build_enrichment_router
+from src.phase4.enrichment.service import KnowledgeGapHook
 from apps.api.routers.memar import build_memar_router
 from apps.api.routers.documents import build_documents_router
 from apps.api.routers.profile import build_profile_router
@@ -257,6 +259,8 @@ app.include_router(build_assessments_router(_signed_history, _HISTORY_ERRORS, _h
 app.include_router(build_actions_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_admin_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_reviews_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_enrichment_router(_signed_history, _HISTORY_ERRORS, _history_error))
+_knowledge_gap_hook = KnowledgeGapHook(lambda: _conn("history"))
 app.include_router(build_memar_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_documents_router(_signed_history, _HISTORY_ERRORS, _history_error))
 
@@ -1121,6 +1125,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
         return value
 
     def record_result(result, reason):
+        _knowledge_gap_hook.capture(result, payload["question"])
         if result["state"] == "READY":
             # Staging text has no verified Product provenance. Preserve the
             # current staging SQLite projection rather than creating a T3.
