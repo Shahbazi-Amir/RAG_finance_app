@@ -371,22 +371,33 @@ def has_main_answer(markdown):
     lines = _without_charts(markdown).strip().splitlines()
     closing = _take_closing_question(lines)
     in_quote = False
+    heading_needs_body = False
+    body_sections = 0
     body = []
     for line in lines:
         stripped = line.lstrip()
-        if not stripped or _HEADING.match(stripped):
+        if _HEADING.match(stripped):
+            in_quote = False
+            heading_needs_body = True
+        elif not stripped:
             in_quote = False
         elif stripped.startswith(">"):
             in_quote = True
         elif (not in_quote and not stripped.startswith(("#", "```", "در منابع فعلی"))
               and re.search(r"[\u0621-\u06cc]{2}", stripped)):
+            if heading_needs_body:
+                body_sections += 1
+                heading_needs_body = False
             body.append(stripped)
     if not body:
         return False
     if not closing or any(_STEP.match(line) or _BULLET.match(line) or "|" in line or "=" in line for line in body):
         return True
-    # A single narrative lead followed by a question is a shell, even with a
-    # heading or a note. Internal decimal points are not sentence boundaries.
+    # Independent headed sections (e.g. definition and practical advice)
+    # are substantive even if the model omitted sentence-final punctuation.
+    # A single lead followed by a question is still a shell.
+    if body_sections > 1:
+        return True
     paragraphs = " ".join(_MARKER.sub("", line).strip() for line in body)
     return bool(re.search(r'[.!؟?…][»"*]*\s+[^.!؟?…\s]', paragraphs))
 
@@ -410,21 +421,38 @@ def _remove_empty_headings(lines):
 
 
 def _take_closing_question(lines):
-    """Keep the first question in a trailing run as a separate paragraph."""
+    """Detach trailing interrogative sentences without removing preceding prose."""
     questions = []
     while lines:
-        text = _clean_citation_punctuation(lines[-1]).strip()
+        raw = lines[-1].strip()
+        text = _clean_citation_punctuation(raw).strip()
         if not text:
             lines.pop()
             continue
         if text.startswith(("#", ">", "|", "```")) or not text.endswith(("؟", "?")):
             break
-        line = _STEP.sub("", text)
-        line = re.sub(r"^[-+*]\s+", "", line)
-        question = re.search(r"[^؟?]+[؟?]", line)
-        if not question or not question[0].strip("؟? ") or re.search(r"\d", question[0]):
+
+        prefix = _STEP.match(raw) or re.match(r"^[-+*]\s+", raw)
+        start = prefix.end() if prefix else 0
+        sentences = list(_paragraph_sentences([raw[start:]]))
+        removed = False
+        while sentences:
+            tail = _clean_citation_punctuation(sentences[-1]).strip()
+            if not tail.endswith(("؟", "?")):
+                break
+            question = re.search(r"[^؟?]+[؟?]", tail)
+            if not question or not question[0].strip("؟? ") or re.search(r"\d", question[0]):
+                break
+            questions.append(question[0].strip())
+            sentences.pop()
+            removed = True
+        if not removed:
             break
-        questions.append(question[0].strip())
+        if sentences:
+            # Keep original citation markers on the declarative prefix until
+            # the normal grounding/number checks have run.
+            lines[-1] = raw[:start] + " ".join(sentences)
+            break
         lines.pop()
     return questions[-1] if questions else None
 
@@ -437,6 +465,9 @@ _SINGLE_STEP_LEAD = re.compile(r"^(?:برای .{1,100}[،,]\s*)?(?:مراحل (?
 
 _SENTENCE_END = re.compile(
     rf"[.!؟?](?:[^\S\n]*(?:{_MARKER.pattern}))*\s+(?=\S)(?!{_MARKER.pattern})"
+    # A citation at the end of a line is also a complete evidence boundary.
+    # Do not let an unsupported example on the next line discard that text.
+    rf"|(?:{_MARKER.pattern})[ \t]*[.!؟?،؛:]?[ \t]*\n(?=[ \t]*\S)(?![ \t]*(?:{_MARKER.pattern}))"
 )
 
 

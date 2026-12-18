@@ -533,6 +533,86 @@ class ArvanGatewayTests(unittest.TestCase):
         self.assertEqual(resolve_text_answer(parse_answer_content(wire), {})[-1],
                          ["VERIFIED_SOURCE_MISSING"])
 
+    def test_multipart_answer_preserves_cited_sentences_before_inline_closing_question(self):
+        literacy = "سواد مالی توانایی استفاده از دانش مالی برای تصمیم‌گیری آگاهانه است."
+        debt = "برای مدیریت بدهی، بدهی‌ها و اقساط را فهرست کنید."
+        evidence = {1: ({"chunk_id": "c1"}, literacy), 2: ({"chunk_id": "c2"}, debt)}
+        question = "سواد مالی چیه و بدهی رو چه طور مدیریت کنیم؟"
+        # Synthetic model completion; the original production response body was not retained.
+        body = f"{literacy} [1] {debt} [2] آیا میزان اقساط را می‌دانید؟"
+        wire = f"<<<ANSWER>>>\n{body}\n<<<END_ANSWER>>>\n<<<SOURCES>>>\nc1 | {literacy}\nc2 | {debt}\n<<<END_SOURCES>>>"
+        parsed = parse_answer_content(wire, {"c1", "c2"})
+        outcome, claims, markdown, issues = resolve_text_answer(parsed, evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []), question)
+        self.assertEqual([claim["citation"]["quote"] for claim in claims], [literacy, debt])
+        self.assertIn(literacy, markdown)
+        self.assertIn(debt, markdown)
+        self.assertLess(markdown.index(literacy), markdown.index(debt))
+        self.assertTrue(markdown.endswith("آیا میزان اقساط را می‌دانید؟"))
+        self.assertNotIn("[1]", markdown)
+        result = public_result({"outcome": outcome, "claims": claims, "answer_markdown": markdown, "issues": issues})
+        self.assertEqual(result["state"], "READY")
+        self.assertEqual(result["answer_markdown"], markdown)
+        self.assertEqual(user_live_result(result)["answer_markdown"], markdown)
+
+    def test_inline_closing_question_does_not_bypass_numeric_or_citation_checks(self):
+        literacy = "سواد مالی پایه تصمیم‌گیری آگاهانه است."
+        debt = "بدهی‌ها را فهرست کنید."
+        evidence = {1: ({"chunk_id": "c1"}, literacy), 2: ({"chunk_id": "c2"}, debt)}
+        body = f"{literacy} [1] عدد ۹۹۹ میلیون تومان را بپردازید. [2] ادعای بدون شاهد. [3] {debt} [2] آیا بدهی دیگری دارید؟"
+        wire = f"<<<ANSWER>>>\n{body}\n<<<SOURCES>>>\nc1 | {literacy}\nc2 | {debt}"
+        outcome, _, markdown, issues = resolve_text_answer(parse_answer_content(wire), evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertIn(literacy, markdown)
+        self.assertIn(debt, markdown)
+        self.assertNotIn("۹۹۹", markdown)
+        self.assertNotIn("ادعای بدون شاهد", markdown)
+        self.assertTrue(markdown.endswith("آیا بدهی دیگری دارید؟"))
+
+    def test_multipart_independently_cited_lines_survive_rejected_example(self):
+        literacy = "سواد مالی یعنی توانایی تصمیم‌گیری آگاهانه درباره پول"
+        debt = "بدهی‌ها و اقساط را فهرست کنید"
+        evidence = {1: ({"chunk_id": "c1"}, literacy), 2: ({"chunk_id": "c2"}, debt)}
+        body = f"{literacy} [1]\n{debt} [2]\nمثلاً مبلغ ۹۹۹ میلیون تومان را بپردازید. [2]"
+        wire = f"<<<ANSWER>>>\n{body}\n<<<SOURCES>>>\nc1 | {literacy}\nc2 | {debt}"
+        outcome, claims, markdown, issues = resolve_text_answer(parse_answer_content(wire), evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertEqual([claim["citation"]["quote"] for claim in claims], [literacy, debt])
+        self.assertIn(literacy, markdown)
+        self.assertIn(debt, markdown)
+        self.assertNotIn("۹۹۹", markdown)
+        self.assertNotIn("مثلاً مبلغ", markdown)
+        self.assertEqual(public_result({"outcome": outcome, "claims": claims, "answer_markdown": markdown,
+                                        "issues": issues})["state"], "READY")
+
+    def test_multipart_separate_sections_without_terminal_periods_are_a_main_answer(self):
+        literacy = "سواد مالی یعنی توانایی تصمیم‌گیری آگاهانه درباره پول"
+        debt = "بدهی‌ها و اقساط را فهرست کنید"
+        evidence = {1: ({"chunk_id": "c1"}, literacy), 2: ({"chunk_id": "c2"}, debt)}
+        body = f"### سواد مالی چیست؟\n{literacy} [1]\n\n### مدیریت بدهی\n{debt} [2]\n\nآیا میزان اقساط را می‌دانید؟"
+        wire = f"<<<ANSWER>>>\n{body}\n<<<SOURCES>>>\nc1 | {literacy}\nc2 | {debt}"
+        outcome, claims, markdown, issues = resolve_text_answer(parse_answer_content(wire), evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertIn("### سواد مالی چیست؟", markdown)
+        self.assertIn(literacy, markdown)
+        self.assertIn("### مدیریت بدهی", markdown)
+        self.assertIn(debt, markdown)
+        self.assertEqual(public_result({"outcome": outcome, "claims": claims, "answer_markdown": markdown,
+                                        "issues": issues})["state"], "READY")
+
+    def test_multipart_projection_preserves_supported_part_and_explicit_evidence_gap(self):
+        quote = "سواد مالی یعنی توانایی تصمیم‌گیری آگاهانه درباره پول."
+        gap = "در منابع فعلی شاهد کافی برای روش مدیریت بدهی در این شرایط وجود ندارد."
+        wire = f"<<<ANSWER>>>\n### تعریف سواد مالی\n{quote} [1]\n\n### مدیریت بدهی\n{gap}\n<<<SOURCES>>>\nc1 | {quote}"
+        evidence = {1: ({"chunk_id": "c1"}, quote)}
+        outcome, claims, markdown, issues = resolve_text_answer(parse_answer_content(wire), evidence)
+        self.assertEqual((outcome, issues), ("ANSWER", []))
+        self.assertEqual(len(claims), 1)
+        self.assertIn(quote, markdown)
+        self.assertIn(gap, markdown)
+        self.assertEqual(public_result({"outcome": outcome, "claims": claims, "answer_markdown": markdown,
+                                        "issues": issues})["state"], "READY")
+
     def test_fraud_intro_and_followup_without_signs_is_held_and_not_cached(self):
         quote = "وعدهٔ سود تضمینی و فشار برای تصمیم فوری از نشانه‌های خطر است."
         citation = {"text": quote, "citation": {"quote": quote, "chunk_id": "c1"}}
