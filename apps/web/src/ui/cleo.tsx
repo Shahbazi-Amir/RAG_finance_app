@@ -84,6 +84,18 @@ export async function requestCoachTurn(command:CoachCommand,csrf:string){
   return decoded;
 }
 
+export async function recoverCoachTurn(key:string,signal?:AbortSignal):Promise<
+  {state:'UNKNOWN'}|{state:'READY';question:string;result:CoachReply|null}>{
+  const result=await requestChatJson('/api/coach/turns/status?'+new URLSearchParams({idempotency_key:key}),
+    {method:'GET',cache:'no-store',credentials:'same-origin'},8000,signal);
+  if(object(result)&&result.state==='UNKNOWN')return {state:'UNKNOWN'};
+  if(object(result)&&result.state==='READY'&&typeof result.question==='string'&&result.question.length<=2000){
+    const reply=result.result===null?null:decodeCoachReply(result.result);
+    if(result.result===null||reply)return {state:'READY',question:result.question,result:reply};
+  }
+  throw new HistoryFailure(200,'unusable');
+}
+
 export const QUICK_COACH_TOOLS=[
   {tool:'health',title:'تحلیل وضعیت مالی من',icon:Activity,tone:'text-emerald-700'},
   {tool:'actions',title:'برنامه اقدام این هفته',icon:CalendarCheck,tone:'text-blue-700'},

@@ -122,3 +122,77 @@ def test_existing_history_wire_keeps_terminal_outcomes_distinct(result, code):
     assert response["error_code"] == code
     assert response["state"] == result["state"]
     assert response["outcome"] == result["outcome"]
+
+
+def test_coach_receipt_replays_exact_reply_and_is_owner_scoped(database):
+    from src.phase4.orchestrator.cleo import coach_turn_with_receipt, coach_turn_receipt
+
+    run_migrations(database)
+    database.execute("INSERT INTO auth_l1.owners(owner_id) VALUES ('receipt-a'), ('receipt-b')")
+    with database.transaction():
+        database.execute("SET LOCAL ROLE history_app")
+        database.execute("SELECT set_config('app.owner_id','receipt-a',true)")
+        original = database.row_factory
+        database.row_factory = dict_row
+        try:
+            command = {"question": "درس کوتاه", "tool": "lesson", "idempotency_key": "receipt-1"}
+            assert coach_turn_receipt(database, "receipt-a", "receipt-1") == {"state": "UNKNOWN"}
+            reply = coach_turn_with_receipt(database, "receipt-a", command)
+            assert coach_turn_with_receipt(database, "receipt-a", command) == reply
+            assert coach_turn_receipt(database, "receipt-a", "receipt-1") == {
+                "state": "READY", "question": command["question"], "result": reply,
+            }
+            with pytest.raises(EventConflict):
+                coach_turn_with_receipt(database, "receipt-a", {**command, "question": "پرسش دیگر"})
+            generic = {"question": "بودجه چیست؟", "idempotency_key": "receipt-2"}
+            assert coach_turn_with_receipt(database, "receipt-a", generic) is None
+            assert coach_turn_receipt(database, "receipt-a", "receipt-2") == {
+                "state": "READY", "question": generic["question"], "result": None,
+            }
+            profile = {"monthly_income": "30000000", "monthly_expenses": "22000000",
+                       "monthly_installments": "5000000", "emergency_fund": "1000000",
+                       "currency_input_unit": "toman"}
+            coach_turn_with_receipt(database, "receipt-a", {
+                "question": "سنجش سریع", "idempotency_key": "receipt-onboard", "tool": "onboarding",
+                "profile": profile, "concern": "reserve",
+            })
+            event = {"question": "امروز ۳ میلیون برای صندوق اضطراری کنار گذاشتم", "idempotency_key": "receipt-event"}
+            applied = coach_turn_with_receipt(database, "receipt-a", event)
+            assert coach_turn_receipt(database, "receipt-a", "receipt-event")["result"] == applied
+            assert coach_turn_with_receipt(database, "receipt-a", event) == applied
+            assert latest_snapshot(database, "receipt-a")["emergency_fund_toman"] == 4_000_000
+            database.execute("SELECT set_config('app.owner_id','receipt-b',true)")
+            assert coach_turn_receipt(database, "receipt-a", "receipt-1") == {"state": "UNKNOWN"}
+            assert coach_turn_receipt(database, "receipt-b", "receipt-1") == {"state": "UNKNOWN"}
+        finally:
+            database.row_factory = original
+
+
+def test_coach_status_is_signed_read_only_and_rejects_ambiguous_keys(monkeypatch):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    from apps.api import product_session_api
+    from apps.api.routers import cleo
+
+    calls = []
+
+    def receipt(conn, owner, key):
+        calls.append((owner, key))
+        return {"state": "UNKNOWN"}
+
+    def signed(request, raw, path, action):
+        assert request.method == "GET"
+        assert raw == b"" and path == b"/v1/coach/turns/status"
+        return None, action({"conn": None, "owner": "signed-owner"})
+
+    monkeypatch.setattr(cleo, "coach_turn_receipt", receipt)
+    app = FastAPI()
+    app.include_router(cleo.build_cleo_router(
+        signed, product_session_api._HISTORY_ERRORS, product_session_api._history_error))
+    with TestClient(app) as client:
+        response = client.get("/v1/coach/turns/status?idempotency_key=receipt-1")
+        assert response.status_code == 200 and response.json() == {"state": "UNKNOWN"}
+        assert response.headers["Cache-Control"] == "no-store"
+        assert client.get("/v1/coach/turns/status?idempotency_key=a&idempotency_key=b").status_code == 422
+        assert client.get("/v1/coach/turns/status?idempotency_key=a&owner=b").status_code == 422
+    assert calls == [("signed-owner", "receipt-1")]

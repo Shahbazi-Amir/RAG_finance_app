@@ -23,7 +23,7 @@ for(const id of ['msg_2','msg_3'])messages.items.push({...messages.items[0],mess
 const labels=['متن پاسخ اول برای آزمون اتصال','متن پاسخ دوم برای آزمون اتصال','پاسخ تازه پس از اتصال'];
 const answer=text=>({state:'READY',outcome:'ANSWER',claims:[{text,quote:'نقل‌قول نمونه',chunk_id:'fixture'}]});
 const checkpoint={requested_conversation_id:'conv_1',resolved_conversation_id:'conv_1',
-  client_message_id:'client_msg_1',idempotency_key:'key_request_12345',created_at:Date.now()};
+  client_message_id:'client_msg_1',idempotency_key:'key_request_12345',created_at:Date.now()-151_000};
 const status={...fixture('valid_history_status_not_found'),requested_conversation_id:'conv_1',
   resolved_conversation_id:'conv_1',message_id:'msg_3',status:'attempt_pending',attempt_id:'attempt_1',
   attempt_request_id:'req_attempt_1',attempt_trace_id:'trace_attempt_1',reserved_answer_id:'ans_1'};
@@ -39,6 +39,12 @@ let ws;
 let network='healthy';
 let completed=false;
 let disabled=false;
+let coachMode=false;
+let coachStatus=200;
+const coachKeys=[];
+let recoverableCoachKey;
+const folderId="a".repeat(32);
+let folderMode=false,moved=false,created=false;
 let capabilitiesFailed=0;
 let statusFailed=0;
 const errors=[];
@@ -67,12 +73,52 @@ try{
     pending.set(++id,{resolve,reject});
     ws.send(JSON.stringify({id,method,params}));
   });
-  const fulfill=(requestId,value,responseCode=200)=>call('Fetch.fulfillRequest',{
-    requestId,responseCode,responseHeaders:[{name:'Content-Type',value:'application/json'}],
+  const fulfill=(requestId,value,responseCode=200,headers=[])=>call('Fetch.fulfillRequest',{
+    requestId,responseCode,responseHeaders:[{name:'Content-Type',value:'application/json'},...headers],
     body:Buffer.from(JSON.stringify(value)).toString('base64')
   });
   async function serve({requestId,request}){
     const path=new URL(request.url).pathname;
+    if(coachMode&&path==='/api/coach/turns/status'){
+      const key=new URL(request.url).searchParams.get('idempotency_key');
+      return fulfill(requestId,key===recoverableCoachKey?{state:'READY',question:'تحلیل وضعیت مالی من',
+        result:{reply:'پاسخ بازیابی‌شدهٔ مربی',widgets:[]}}:{state:'UNKNOWN'});
+    }
+    if(coachMode&&path==='/api/coach/turns'){
+      coachKeys.push(JSON.parse(request.postData).idempotency_key);
+      if(coachStatus===0)return call('Fetch.failRequest',{requestId,errorReason:'InternetDisconnected'});
+      if(coachStatus===429)return fulfill(requestId,{code:'DAILY_QUOTA_EXCEEDED',daily_quota:{limit:10,remaining:0}},429);
+      return fulfill(requestId,coachStatus===200?{reply:'پاسخ آزمایشی مربی',widgets:[]}:{
+        error:'FIXTURE_ERROR'
+      },coachStatus,coachStatus===502?[{name:'X-Chat-Error-Code',value:'UNUSABLE_RESPONSE'}]:[]);
+    }
+    if(folderMode&&path==='/api/history/folders')return fulfill(requestId,{owner_user_id:conversations.scope_user_id,
+      items:[{id:folderId,name:'پوشهٔ آزمایشی',active_count:Number(moved)+Number(created)}]});
+    if(folderMode&&path==='/api/history/conversations'){
+      const folder=new URL(request.url).searchParams.get('folder');
+      if(request.method==='POST'){
+        assert.equal(folder,folderId);
+        const input=JSON.parse(request.postData);
+        created=true;
+        const receipt=fixture('valid_history_create_receipt');
+        return fulfill(requestId,{...receipt,owner_user_id:conversations.scope_user_id,
+          client_conversation_id:input.client_conversation_id,idempotency_key:input.idempotency_key,
+          conversation:{...conversations.items[0],conversation_id:'conv_created',title:null}},201);
+      }
+      const items=folder===folderId?[...(moved?conversations.items:[]),
+        ...(created?[{...conversations.items[0],conversation_id:'conv_created',title:null}]:[])]:moved?[]:conversations.items;
+      return fulfill(requestId,{...conversations,items});
+    }
+    if(folderMode&&path==='/api/history/conversations/conv_1/sidebar'){
+      assert.deepEqual(JSON.parse(request.postData),{action:'move',value:folderId});
+      moved=true;return fulfill(requestId,{updated:true});
+    }
+    if(folderMode&&path==='/api/history/conversations/conv_created/messages')
+      return fulfill(requestId,{...messages,conversation_id:'conv_created',items:[],answers:[],staging_live_answers:{},
+        conversation_sidebar:{title:null,folder_id:folderId,pinned_at:null}});
+    if(coachMode&&['/api/history/folders','/api/history/coach-access','/api/history/profile',
+      '/api/history/actions','/api/history/assessments/packs','/api/history/profile/memar-summary',
+      '/api/history/learning/courses'].includes(path))return fulfill(requestId,{},503);
     if(network!=='healthy'){
       if(path.endsWith('/product-capabilities'))capabilitiesFailed++;
       if(path.endsWith('/status'))statusFailed++;
@@ -82,7 +128,8 @@ try{
     if(path.endsWith('/product-capabilities'))return fulfill(requestId,disabled?blockedCapability():capability);
     if(path==='/api/history/conversations')return fulfill(requestId,conversations);
     if(path.endsWith('/conversations/conv_1/messages'))return fulfill(requestId,{...messages,
-      staging_live_answers:{msg_1:answer(labels[0]),msg_2:answer(labels[1]),...(completed?{msg_3:answer(labels[2])}:{})}});
+      staging_live_answers:{msg_1:answer(labels[0]),msg_2:answer(labels[1]),...(completed?{msg_3:answer(labels[2])}:{})},
+      ...(folderMode?{conversation_sidebar:{title:conversations.items[0].title,folder_id:moved?folderId:null,pinned_at:null}}:{})});
     if(path.endsWith('/status'))return fulfill(requestId,status);
     if(path.endsWith('/live-result'))return fulfill(requestId,{...liveEnvelope,
       ...(completed?answer(labels[2]):{state:'PENDING',outcome:null,claims:[]})});
@@ -106,7 +153,8 @@ try{
   await call('Runtime.enable');
   await call('Page.enable');
   await call('Fetch.enable',{patterns:[
-    {urlPattern:origin.origin+'/api/history/*'},{urlPattern:origin.origin+'/api/product-capabilities'}
+    {urlPattern:origin.origin+'/api/history/*'},{urlPattern:origin.origin+'/api/product-capabilities'},
+    {urlPattern:origin.origin+'/api/coach/*'}
   ]});
   await call('Page.addScriptToEvaluateOnNewDocument',{source:
     `sessionStorage.setItem('rag-finance-attempt-correlation-v1',${JSON.stringify(JSON.stringify([checkpoint]))})`});
@@ -117,6 +165,9 @@ try{
     return labels.slice(0,2).every(label=>text.includes(label))&&
       await read("document.querySelector('[data-testid=history-stop]')!==null");
   });
+  await until('Expired browser observation must stay pending',()=>read(
+    "Boolean(document.querySelector('[data-testid=history-observation-expired]'))"));
+  assert.equal(await read("document.querySelector('[data-error-code=TIMEOUT]')"),null);
   const ordered=()=>read(`Array.from(document.querySelectorAll('[data-testid^="history-message-"]'),row=>row.dataset.testid)`);
   const before=await ordered();
   assert.equal(before.length,3);
@@ -150,6 +201,97 @@ try{
     "Boolean(document.querySelector('[data-testid=educational-boundary]'))"));
   assert.equal(await read("document.querySelector('[data-testid=history-question]').disabled"),true);
   assert.deepEqual(errors,[]);
+  if(process.env.CHAT_COACH_FIXTURE==='1'){
+    // A synthetic loopback browser proof activates the same ProductChat path
+    // without real accounts or authentication infrastructure.
+    coachMode=true;disabled=false;completed=true;
+    await call('Network.enable');
+    await call('Network.setExtraHTTPHeaders',{headers:{'x-auth-ci-proxy-proof':'p'.repeat(48)}});
+    const cookie=await call('Network.setCookie',{url:origin.origin+'/',name:'__Host-rag-session',
+      value:'s'.repeat(48),secure:true,path:'/'});
+    assert.equal(cookie.success,true);
+    await call('Emulation.setDeviceMetricsOverride',{width:1440,height:900,deviceScaleFactor:1,mobile:false});
+    await call('Page.navigate',{url:origin.origin+'/history?chat=conv_1'});
+    await until('Coach quick actions available',()=>read(
+      "[...document.querySelectorAll('button')].some(b=>b.textContent.includes('تحلیل وضعیت مالی من')&&!b.disabled)"));
+    const submit=async(status,code,title='تحلیل وضعیت مالی من')=>{
+      coachStatus=status;
+      const count=coachKeys.length;
+      await read(`[...document.querySelectorAll('button')].find(b=>b.textContent.includes(${JSON.stringify(title)})&&!b.disabled).click()`);
+      await until('Coach POST missing',()=>coachKeys.length===count+1);
+      if(code)await until('Coach error '+code,()=>read(
+        "Boolean(document.querySelector('[data-error-code="+code+"]'))"));
+      if(status!==401)await until('Coach no longer submitting',()=>read(
+        "[...document.querySelectorAll('button')].some(b=>b.textContent.includes('تحلیل وضعیت مالی من')&&!b.disabled)"));
+    };
+    await submit(504,'TIMEOUT');
+    await submit(502,'UNUSABLE_RESPONSE');
+    await submit(503,'TEMPORARY_UNAVAILABLE');
+    await submit(429,'QUOTA_OR_SESSION_EXPIRED');
+    await submit(0,'NETWORK_OFFLINE');
+    assert.equal(new Set(coachKeys).size,1,'an explicit retry keeps the original coach operation key');
+    await read("window.dispatchEvent(new Event('online'))");
+    await until('Coach reconnect clears warning',()=>read("!document.querySelector('[data-testid=chat-connection-warning]')"));
+    assert.equal(coachKeys.length,5,'reconnect must not repeat a coach POST');
+    const firstKey=coachKeys[0];
+    await submit(200,undefined,'برنامه اقدام این هفته');
+    assert.notEqual(coachKeys.at(-1),firstKey);
+    await submit(200);
+    await until('Coach retry reply',async()=>(await pane()).includes('پاسخ آزمایشی مربی'));
+    assert.equal(coachKeys.at(-1),firstKey);
+    assert.ok((await pane()).includes(labels[0]));
+    // A lost response after server commit recovers from GET, including refresh.
+    await submit(0,'NETWORK_OFFLINE');
+    const committedKey=coachKeys.at(-1);
+    const beforeRefresh=coachKeys.length;
+    await read("window.__coachReloadMarker=true");
+    await call('Page.reload');
+    await until('New document for receipt recovery',()=>read("document.readyState==='complete'&&!window.__coachReloadMarker"));
+    recoverableCoachKey=committedKey;
+    await read("window.dispatchEvent(new Event('online'))");
+    await until('Coach lost response recovered from durable receipt',async()=>(await pane()).includes('پاسخ بازیابی‌شدهٔ مربی'));
+    assert.equal(coachKeys.length,beforeRefresh,'refresh only reads the receipt');
+    // When no result was committed, explicit retry after refresh still uses
+    // the original correlation and the browser never auto-posts.
+    await submit(0,'NETWORK_OFFLINE');
+    const unresolvedKey=coachKeys.at(-1),unresolvedCount=coachKeys.length;
+    await call('Page.navigate',{url:origin.origin+'/history?chat=conv_1'});
+    await until('Uncertain receipt notice',()=>read("Boolean(document.querySelector('[data-testid=coach-recovery-pending]'))"));
+    assert.equal(coachKeys.length,unresolvedCount);
+    await submit(200);
+    assert.equal(coachKeys.at(-1),unresolvedKey);
+    // P4.1: same copy control on the recovered and normal structured turns.
+    await until('Coach question and answer copy controls',()=>read(
+      "Boolean([...document.querySelectorAll('.message-set')].find(row=>row.textContent.includes('پاسخ آزمایشی مربی')&&row.querySelectorAll('button[aria-label=\"کپی پیام\"]').length===2))"));
+    folderMode=true;
+    await call('Page.reload');
+    const folderSelector=`[aria-controls="folder-${folderId}"]`;
+    await until('Folder initially closed',()=>read(`document.querySelector(${JSON.stringify(folderSelector)})?.getAttribute('aria-expanded')==='false'`));
+    await read("document.querySelector('[data-testid=conversation-conv_1]').closest('.conversation-row').querySelector('.conversation-more').click()");
+    await until('Move action',()=>read("[...document.querySelectorAll('[role=menuitem]')].some(b=>b.textContent.includes('انتقال به پوشه'))"));
+    await read("[...document.querySelectorAll('[role=menuitem]')].find(b=>b.textContent.includes('انتقال به پوشه')).click()");
+    await until('Folder move dialog',()=>read("Boolean(document.querySelector('dialog[open] select'))"));
+    await read(`(()=>{const select=document.querySelector('dialog[open] select');select.value=${JSON.stringify(folderId)};select.dispatchEvent(new Event('change',{bubbles:true}));})()`);
+    await read("document.querySelector('dialog[open] button[type=submit]').click()");
+    const folderActive=()=>read(`Boolean(document.querySelector('#folder-${folderId}:not([hidden]) [data-testid=conversation-conv_1][aria-current=page]'))`);
+    await until('Moving active chat opened the target folder',folderActive);
+    await call('Page.reload');
+    try{await until('Refresh restored active chat and open folder',folderActive);}catch(error){
+      console.log(await read(`({url:location.href,folders:[...document.querySelectorAll('.folder-row')].map(row=>row.innerText),active:[...document.querySelectorAll('[aria-current=page]')].map(row=>row.dataset.testid),text:document.querySelector('[role=log]')?.innerText,warning:document.querySelector('[data-testid=history-login-required]')?.innerText})`),errors);throw error;
+    }
+    await read("document.querySelector('button[aria-label=\"گزینه‌های پوشهٔ پوشهٔ آزمایشی\"]').click()");
+    await until('Folder new chat action',()=>read("[...document.querySelectorAll('[role=menuitem]')].some(b=>b.textContent.includes('گفت‌وگوی جدید'))"));
+    await read("[...document.querySelectorAll('[role=menuitem]')].find(b=>b.textContent.includes('گفت‌وگوی جدید')).click()");
+    await until('New chat created directly inside folder',()=>read(`Boolean(document.querySelector('#folder-${folderId}:not([hidden]) [data-testid=conversation-conv_created][aria-current=page]'))&&new URL(location.href).searchParams.get('chat')==='conv_created'`));
+    await call('Page.reload');
+    await until('New folder chat survives refresh',()=>read(`Boolean(document.querySelector('#folder-${folderId}:not([hidden]) [data-testid=conversation-conv_created][aria-current=page]'))`));
+    await call('Page.navigate',{url:origin.origin+'/history?chat=conv_1'});
+    await until('History still visible before revocation',async()=>(await pane()).includes(labels[0]));
+    console.log('P4.1 active chat, folder move, direct creation, refresh and coach copy controls passed.');
+    await submit(401,'QUOTA_OR_SESSION_EXPIRED');
+    await until('Session revocation removes old text',async()=>!(await pane()).includes(labels[0]));
+    console.log('Coach timeout, unusable response, temporary outage, quota, disconnect and session revocation passed; explicit retry reused its key.');
+  }
   console.log('History kept its answers and order across disconnect and timeout at all three viewport sizes. Recovery and explicit capability disable passed.');
 }finally{
   ws?.close();

@@ -1,7 +1,7 @@
 'use client';
 import {useCallback,useEffect,useLayoutEffect,useRef,useState,Fragment,type FormEvent} from 'react';
 import {Button} from '../components/ui/button';
-import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,requestCoachTurn,type CoachReply,type CoachTool} from './cleo';
+import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,requestCoachTurn,recoverCoachTurn,type CoachReply,type CoachTool} from './cleo';
 import {Icon,ShellProgress,academyHref,useShellRail} from './shell-icons';
 import Link from 'next/link';
 import {api,decodeCoachCards,conversations,createConversation,newCreate,updateConversationSidebar,softDeleteConversation,cancelMessage,dailyQuota,messages,newSend,sendMessage,recoverStatus,recoverLiveResult,recoverEngineStatus,recoverRetrievedSources,HistoryFailure,retryHistoryRead,
@@ -24,6 +24,7 @@ import {OwnerFence} from './owner-fence';
 import {isVerifiedLiveAnswer,liveTechnicalFailureLabel,NO_ANSWER_MESSAGE,productOutcomeLabel} from './answer-visibility';
 import {blockedCapability,decodeRuntimeCapability,type RuntimeCapability} from './runtime-capability';
 import {readCheckpoints,retainCheckpoint,forgetCheckpoint,forgetCheckpoints,statusCorrelators,newAttemptCheckpoint,
+  readCoachCheckpoints,retainCoachCheckpoint,forgetCoachCheckpoint,forgetCoachCheckpoints,
   type AttemptCheckpoint} from './attempt-checkpoints';
 
 type ListData={items:ConversationView[];next:string|null;more:boolean};
@@ -35,7 +36,7 @@ const isChatConnectionFailure=(error:unknown)=>error instanceof HistoryFailure&&
 
 
 type Attempt= {record:AttemptCheckpoint;viewId:string;question:string|null;phase:HistoryStatus|'sending'|'transport_unknown'|'invalid_answer'|'status_error';
-  retry?:boolean;
+  retry?:boolean;observationExpired?:boolean;sendFailure?:HistoryFailure;
   attemptId:string|null;messageId:string|null;answer:Answer|null;confirmed:boolean;
   engine:EngineStatus|null;engineUnavailable:boolean;
   sources:RetrievedSources|null;sourcesUnavailable:boolean;live?:StagingLiveResult;responseMs?:number};
@@ -183,7 +184,11 @@ function LiveProgress({attempt,onRetry,responseDisplay,...cardControls}:{attempt
   if(attempt.phase==='cancelled')return <p role="status" className="history-note">ارسال توسط شما متوقف شد.</p>;
   if(isTerminal(attempt.phase))
     return <LiveAnswer responseDisplay={responseDisplay} result={{state:'UNKNOWN',outcome:null,claims:[],failure:'TECHNICAL_ERROR'}} onRetry={onRetry}/>;
-  if(attempt.phase==='transport_unknown'||attempt.phase==='status_error')
+  if(attempt.sendFailure)return <p role="status" className="history-note" dir="rtl"
+    data-error-code={historyErrorCode(attempt.sendFailure)}>{failureLabel(attempt.sendFailure)} وضعیت همین پرسش پیگیری می‌شود.</p>;
+  if(attempt.observationExpired)return <p role="status" className="history-note" dir="rtl"
+    data-testid="history-observation-expired">زمان انتظار در مرورگر طولانی شده است؛ نتیجهٔ نهایی هنوز مشخص نیست. وضعیت همین پرسش پیگیری می‌شود.</p>;
+  if(attempt.phase==='status_error')
     return <p role="status" className="history-note" dir="rtl">{phaseLabel(attempt)}</p>;
   return <ResponseWaiting key={attempt.record.created_at} started={attempt.record.created_at} stageSeconds={responseDisplay.stageSeconds}/>;
 }
@@ -442,7 +447,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     scrollPositions.current.clear();
     rememberedScroll.current=null;
     try{window.sessionStorage.removeItem('coach-chat-scroll');}catch{/* Storage is optional. */}
-    const s=sessionStore();if(s)forgetCheckpoints(s);
+    const s=sessionStore();if(s){forgetCheckpoints(s);forgetCoachCheckpoints(s);}
     for(const controller of controllers.current.values())controller.abort();
     controllers.current.clear();
     cancelled.current.clear();
@@ -464,6 +469,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     logoutDialog.current?.close();
     setConversationMenu(null);cancelLongPress();
     setConversationSidebar({});setThreads({});setSelected('draft:new');setDrafts({});
+    coachRetry.current.clear();coachRecovery.current.abort();setCoachFailures({});setCoachTurns({});setRestoredCoachPending({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
     setQuota(null);setError('');setListWarning(false);setThreadWarning(null);
     setConnectionFailures(new Set());
@@ -742,7 +748,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         if(!previous||isTerminal(previous.phase)||
            (previous.live&&previous.live.state!=='PENDING'))return all;
         return {...all,[record.client_message_id]:{
-          ...previous,phase:resultPhase,attemptId:status.attemptId??previous.attemptId,
+          ...previous,phase:resultPhase,sendFailure:status.status==='not_found'?previous.sendFailure:undefined,attemptId:status.attemptId??previous.attemptId,
           messageId:status.messageId??previous.messageId,answer:status.answer,live,
           responseMs:live?.state==='READY'?Math.max(0,receivedAt-previous.record.created_at):undefined,
           engine:technical,engineUnavailable,
@@ -811,6 +817,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         return next;
       });
       restoreQueue.current=saved;
+      if(s){
+        const restored=readCoachCheckpoints(s);
+        const pending:Record<string,string[]>={};
+        for(const row of restored)(pending[row.viewId]??=[]).push(row.key);
+        setRestoredCoachPending(pending);
+        const draft=!new URL(window.location.href).searchParams.has('chat')&&restored.filter(row=>row.viewId.startsWith('draft:')).at(-1);
+        if(draft){initialSelection.current=false;setSelected(id=>id==='draft:new'?draft.viewId:id);}
+      }
       void loadList();
     });
     return ()=>{active=false;};
@@ -884,7 +898,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   useEffect(()=>{
     if(!liveMode)return;
     const pending=Object.values(attempts).filter(attempt=>
-      !isTerminal(attempt.phase)&&(!attempt.live||attempt.live.state==='PENDING'));
+      !isTerminal(attempt.phase)&&(!attempt.live||attempt.live.state==='PENDING')&&!attempt.observationExpired);
     if(!pending.length)return;
     const deadline=Math.min(...pending.map(attempt=>attempt.record.created_at))+150_000;
     const timer=window.setTimeout(()=>{
@@ -893,9 +907,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         let next=all;
         for(const [id,current] of Object.entries(all)){
           if(isTerminal(current.phase)||(current.live&&current.live.state!=='PENDING')||
-             now-current.record.created_at<150_000)continue;
-          next={...next,[id]:{...current,
-            live:{state:'UNKNOWN',outcome:null,claims:[],failure:'TIMEOUT'}}};
+             current.observationExpired||now-current.record.created_at<150_000)continue;
+          next={...next,[id]:{...current,observationExpired:true}};
         }
         return next;
       });
@@ -1094,18 +1107,27 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(!logoutCsrf||!canUseCoach||!question||coachPending.current||lost.current)return;
     if(navigator.onLine===false){setConnectionFailure('browser',true);return;}
     const threadId=selected;
-    const identity=JSON.stringify([threadId,question,tool,lesson]);
-    const key=coachRetry.current?.identity===identity?coachRetry.current.key:crypto.randomUUID();
-    coachRetry.current={identity,key};
+    const selectedLesson=tool==='lesson'?lesson:undefined;
+    const identity=JSON.stringify([threadId,question,tool,selectedLesson]);
+    const key=restoredCoachPending[threadId]?.[0]??coachRetry.current.get(identity)??crypto.randomUUID();
+    const store=sessionStore();
+    if(!store||!retainCoachCheckpoint(store,{key,viewId:threadId,after:lastUser?.id??null,created_at:Date.now()})){
+      setCoachFailures(current=>({...current,[threadId]:{code:'TEMPORARY_UNAVAILABLE',
+        label:'امکان ذخیرهٔ شناسهٔ پیگیری وجود ندارد؛ پرسش ارسال نشد.'}}));return;
+    }
+    coachRetry.current.set(identity,key);
     coachPending.current=true;setCoachBusy(true);setError('');setErrorCode(undefined);
+    setCoachFailures(current=>({...current,[threadId]:undefined}));
     try{
-      const result=await requestCoachTurn({question,idempotency_key:key,tool,lesson:tool==='lesson'?lesson:undefined},logoutCsrf);
+      const result=await requestCoachTurn({question,idempotency_key:key,tool,lesson:selectedLesson},logoutCsrf);
       if(lost.current)return;
       setConnectionFailure('coach',false);
-      coachRetry.current=null;
+      coachRetry.current.delete(identity);
+      forgetCoachCheckpoint(store,key);
+      clearRestoredCoachPending(threadId,key);
       if(result===null){void submitQuestion(question);return;}
-      setCoachTurns(current=>({...current,[threadId]:[...(current[threadId]??[]),
-        {id:key,after:lastUser?.id??null,question,result}]}));
+      setCoachTurns(current=>{const turns=current[threadId]??[];return turns.some(turn=>turn.id===key)?current:{...current,[threadId]:[...turns,
+        {id:key,after:lastUser?.id??null,question,result}]};});
       setDrafts(current=>({...current,[threadId]:''}));setLesson(undefined);
       if(result.needs_snapshot)openOnboarding();
       if(result.widgets.some(widget=>widget.kind==='snapshot_delta'))window.dispatchEvent(new Event('coach-context-updated'));
@@ -1114,8 +1136,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       if(cause instanceof HistoryFailure&&cause.reason==='offline'){
         setConnectionFailure('coach',true);
       }else{
-        if(cause instanceof HistoryFailure&&cause.reason==='quota'&&cause.dailyQuota)setQuota(cause.dailyQuota);
-        setErrorCode(historyErrorCode(cause));setError(failureLabel(cause));
+        if(cause instanceof HistoryFailure&&cause.reason==='quota'&&cause.dailyQuota){setQuota(cause.dailyQuota);forgetCoachCheckpoint(store,key);clearRestoredCoachPending(threadId,key);}
+        setCoachFailures(current=>({...current,[threadId]:{code:historyErrorCode(cause),label:failureLabel(cause)}}));
       }
     }finally{coachPending.current=false;setCoachBusy(false);}
   }
@@ -1163,7 +1185,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           ...prev,
           // A status GET may finish before the delayed POST receipt.
           // The receipt cannot downgrade completed/unknown/failed outcome.
-          phase:prev.phase==='sending'?'persisted':prev.phase,
+          phase:prev.phase==='sending'?'persisted':prev.phase,sendFailure:undefined,
           record:{...prev.record,resolved_conversation_id:receipt.id},
           viewId:receipt.id,messageId:receipt.messageId,confirmed:true}}:all;});
       retainCheckpoint(s,{...record,resolved_conversation_id:receipt.id});
@@ -1193,10 +1215,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         setErrorCode(historyErrorCode(e));setError(failureLabel(e));
         return;
       }
-      setAttempts(all=>{const prev=all[record.client_message_id];return prev?
-        {...all,[record.client_message_id]:{...prev,phase:'transport_unknown'}}:all;});
-      if(isChatConnectionFailure(e))setConnectionFailure(`status:${record.client_message_id}`,true);
-      else {setErrorCode(historyErrorCode(e));setError(failureLabel(e));}
+      setAttempts(all=>{const prev=all[record.client_message_id];return prev&&!isTerminal(prev.phase)&&(!prev.live||prev.live.state==='PENDING')?
+        {...all,[record.client_message_id]:{...prev,phase:'transport_unknown',
+          sendFailure:e instanceof HistoryFailure&&['timeout','unavailable','unusable','invalid'].includes(e.reason)?e:undefined}}:all;});
+      if(e instanceof HistoryFailure&&(e.reason==='offline'||e.reason==='unknown'))setConnectionFailure(`status:${record.client_message_id}`,true);
+      else if(!liveMode){setErrorCode(historyErrorCode(e));setError(failureLabel(e));}
     }
   }
   // Cached messages and attempt observations are invisible whenever the
@@ -1234,10 +1257,62 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [lesson,setLesson]=useState<string[]>();
   const [coachBusy,setCoachBusy]=useState(false);
   const coachPending=useRef(false);
-  const coachRetry=useRef<{identity:string;key:string}|null>(null);
+  const coachRetry=useRef(new Map<string,string>());
+  const coachRecovery=useRef(new AbortController());
+  const coachRecoveryPending=useRef(false);
+  const [restoredCoachPending,setRestoredCoachPending]=useState<Record<string,string[]>>({});
+  function clearRestoredCoachPending(viewId:string,key:string){
+    setRestoredCoachPending(current=>({...current,[viewId]:(current[viewId]??[]).filter(value=>value!==key)}));
+  }
+  const [coachFailures,setCoachFailures]=useState<Record<string,{code:ChatErrorCode;label:string}|undefined>>({});
   const [coachTurns,setCoachTurns]=useState<Record<string,{id:string;after:string|null;question:string;result:CoachReply}[]>>({});
   const canUseCoach=Boolean(verifiedPage&&canLoadAccess&&logoutCsrf&&listState==='ready'&&!sessionInvalidated);
   const localTurns=canUseCoach?coachTurns[selected]??[]:[];
+  useEffect(()=>{
+    if(!canUseCoach||lost.current)return;
+    const controller=coachRecovery.current;
+    let active=true;
+    async function recover(){
+      const store=sessionStore();
+      if(!store||!active||lost.current||coachPending.current||coachRecoveryPending.current||
+         document.visibilityState==='hidden')return;
+      coachRecoveryPending.current=true;
+      try{
+        for(const checkpoint of readCoachCheckpoints(store)){
+          if(!active||lost.current||coachPending.current)return;
+          try{
+            const receipt=await recoverCoachTurn(checkpoint.key,controller.signal);
+            if(!active||lost.current||coachPending.current)return;
+            if(receipt.state==='UNKNOWN')continue;
+            // Another explicit retry may already have completed this receipt.
+            if(!readCoachCheckpoints(store).some(row=>row.key===checkpoint.key))continue;
+            forgetCoachCheckpoint(store,checkpoint.key);
+            clearRestoredCoachPending(checkpoint.viewId,checkpoint.key);
+            for(const [identity,key] of coachRetry.current)if(key===checkpoint.key)coachRetry.current.delete(identity);
+            setCoachFailures(current=>({...current,[checkpoint.viewId]:undefined}));
+            if(receipt.result===null){
+              setDrafts(current=>({...current,[checkpoint.viewId]:current[checkpoint.viewId]||receipt.question}));
+              continue; // Fallback to History requires an explicit user submission.
+            }
+            const result=receipt.result;
+            setCoachTurns(current=>{
+              const turns=current[checkpoint.viewId]??[];
+              return turns.some(turn=>turn.id===checkpoint.key)?current:{...current,[checkpoint.viewId]:[...turns,
+                {id:checkpoint.key,after:checkpoint.after,question:receipt.question,result}]};
+            });
+            setDrafts(current=>({...current,[checkpoint.viewId]:current[checkpoint.viewId]===receipt.question?'':current[checkpoint.viewId]??''}));
+            if(result.widgets.some(widget=>widget.kind==='snapshot_delta'))window.dispatchEvent(new Event('coach-context-updated'));
+          }catch(error){if(!active||lost.current)return;if(invalidate(error))return;}
+        }
+      }finally{coachRecoveryPending.current=false;}
+    }
+    void recover();
+    const timer=window.setInterval(recover,4500);
+    window.addEventListener('online',recover);
+    window.addEventListener('focus',recover);
+    return ()=>{active=false;window.clearInterval(timer);window.removeEventListener('online',recover);window.removeEventListener('focus',recover);};
+  },[canUseCoach,invalidate]);
+
   const openOnboarding=()=>onboarding.current?.showModal();
   function welcome(result:CoachReply){
     const id=selected;
@@ -1248,11 +1323,17 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   function showCoachTurns(after:string|null){
     return localTurns.filter(turn=>turn.after===after||after===null&&!renderedIds.has(turn.after??'')).map(turn=>
       <div className="message-set" key={turn.id}>
-        {turn.question&&<article className="history-user"><p><BidiText text={turn.question}/></p></article>}
-        <article className="history-answer">
-          <p><BidiText text={turn.result.reply}/></p>
-          <CoachWidgets widgets={turn.result.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}/>
-        </article>
+        {turn.question&&<div className="message-with-copy message-with-copy--user">
+          <article className="history-user"><p><BidiText text={turn.question}/></p></article>
+          <CopyMessage text={turn.question}/>
+        </div>}
+        <div className="message-with-copy message-with-copy--assistant">
+          <article className="history-answer">
+            <p><BidiText text={turn.result.reply}/></p>
+            <CoachWidgets widgets={turn.result.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}/>
+          </article>
+          <CopyMessage text={turn.result.reply}/>
+        </div>
       </div>);
   }
   useEffect(()=>{
@@ -1286,11 +1367,13 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const activeSidebarRow=useRef<HTMLButtonElement>(null);
   useEffect(()=>{
     if(!activeFolder)return;
-    const frame=requestAnimationFrame(()=>{
+    let active=true;
+    queueMicrotask(()=>{
+      if(!active)return;
       setOpenFolders(old=>old[activeFolder]?old:{...old,[activeFolder]:true});
       void loadFolder(activeFolder);
     });
-    return ()=>cancelAnimationFrame(frame);
+    return ()=>{active=false;};
   },[selected,activeFolder,loadFolder]);
   useEffect(()=>{
     if(!verifiedPage)return;
@@ -1543,7 +1626,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             <span className="account-identity rail-label">حساب کاربری</span></button>
           <ModalShell ref={logoutDialog} aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
-            <form action="/api/auth/logout" method="post">
+            <form action="/api/auth/logout" method="post" onSubmit={()=>{
+              const store=sessionStore();if(store){forgetCheckpoints(store);forgetCoachCheckpoints(store);}
+            }}>
               <input type="hidden" name="csrf" value={logoutCsrf}/>
               <footer className="modal-actions">
                 <button type="submit">بله، خروج</button>
@@ -1785,7 +1870,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         نشست پایان یافته است. برای مشاهدهٔ گفت‌وگوها دوباره <Link href="/login">وارد حساب شوید</Link>.
       </p>}
       {error&&<p className="history-error" role="alert" data-error-code={errorCode}>{error}</p>}
-      {connectionWarning&&<p role="status" className="text-sm text-muted-foreground" data-testid="chat-connection-warning">
+      {canUseCoach&&Boolean(restoredCoachPending[selected]?.length)&&<p role="status" className="text-sm text-muted-foreground"
+        data-testid="coach-recovery-pending">نتیجهٔ پرسش قبلی هنوز مشخص نیست. برای تلاش مجدد، همان پرسش یا همان ابزار را انتخاب کنید. وضعیت درخواست قبلی نیز پیگیری می‌شود.</p>}
+      {canUseCoach&&coachFailures[selected]&&<p className="text-sm text-destructive" role="alert"
+        data-testid="coach-turn-error" data-error-code={coachFailures[selected].code}>{coachFailures[selected].label}</p>}
+      {connectionWarning&&<p role="status" className="text-sm text-muted-foreground" data-testid="chat-connection-warning" data-error-code="NETWORK_OFFLINE">
         {CHAT_CONNECTION_MESSAGE}
       </p>}
       {!connectionWarning&&(listWarning||threadWarning===selected||listState==='error')&&<p role="status"
@@ -1910,7 +1999,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           <button type="submit" className="primary" data-testid="history-send"
             aria-describedby="product-runtime-capability"
             disabled={!verifiedPage||!canSend||busy||coachBusy||(liveMode&&selectedAttempts.some(a=>
-              !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>ارسال پرسش</button>}
+              !isTerminal(a.phase)&&(!a.live||a.live.state==='PENDING')))||!(drafts[selected]??'').trim()}>{restoredCoachPending[selected]?.length?'تلاش مجدد پرسش قبلی':'ارسال پرسش'}</button>}
         </div>
       </form>}
       </div>

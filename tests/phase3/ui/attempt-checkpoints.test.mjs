@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {CHECKPOINT_KEY,readCheckpoints,retainCheckpoint,
-  forgetCheckpoints,statusCorrelators} from '../../../apps/web/src/ui/attempt-checkpoints.ts';
+  forgetCheckpoints,statusCorrelators,readCoachCheckpoints,retainCoachCheckpoint,forgetCoachCheckpoint,forgetCoachCheckpoints} from '../../../apps/web/src/ui/attempt-checkpoints.ts';
 
 function memory(){
   const data=new Map();
@@ -51,4 +51,17 @@ test('no question, secret or user identity enters the checkpoint even after a st
   assert.deepEqual(Object.keys(readCheckpoints(st)[0]).sort(),
     ['client_message_id','created_at','idempotency_key',
      'requested_conversation_id','resolved_conversation_id'].sort());
+});
+
+
+test('coach recovery persists opaque correlation and removes it on completion or logout',()=>{
+  const storage=memory(),record={key:'coach-key-123456',viewId:'draft:abc',after:null,created_at:Date.now()};
+  assert.equal(retainCoachCheckpoint(storage,record),true);
+  assert.deepEqual(readCoachCheckpoints(storage),[record]);
+  assert.equal(retainCoachCheckpoint(storage,{...record,viewId:'conv_other'}),false);
+  assert.equal(retainCoachCheckpoint(storage,{...record,key:'second-key-123'}),true);
+  forgetCoachCheckpoint(storage,record.key);
+  assert.equal(readCoachCheckpoints(storage).length,1);
+  forgetCoachCheckpoints(storage);
+  assert.deepEqual(readCoachCheckpoints(storage),[]);
 });

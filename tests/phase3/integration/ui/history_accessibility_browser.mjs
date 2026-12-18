@@ -161,17 +161,17 @@ try {
 
   availability = 'offline';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByTestId('history-owner-revalidation-required').waitFor();
+  await page.getByTestId('chat-connection-warning').waitFor();
   await log.getByText(/پیام گفت‌وگوی دوم/).waitFor({state:'visible'});
   availability = 'ready';
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
-  await page.getByTestId('history-owner-revalidation-required').waitFor({state:'hidden'});
+  await page.getByTestId('chat-connection-warning').waitFor({state:'hidden'});
   await log.getByText(/پیام گفت‌وگوی دوم/).waitFor();
   assert.equal(await second.getAttribute('aria-current'), 'page');
   assert.equal(await page.locator('.history-error[role=alert]').count(), 0, 'clear the failed History refresh alert after recovery');
   console.log(engine + ' History: outage keeps messages and GET-only recovery clears the warning');
 
-  const warning=page.getByTestId('history-owner-revalidation-required');
+  const warning=page.getByTestId('chat-connection-warning');
   threadOffline=true;
   await first.click();
   await second.click();
@@ -199,9 +199,11 @@ try {
   await page.keyboard.press('Escape');
   assert.equal(await drawer.isVisible(), true);
   await drawer.getByTestId('conversation-'+ids[1]).click();
-  assert.equal(await drawer.isVisible(), true);
+  await drawer.waitFor({state:'hidden'});
   assert.equal(await page.locator('.history-main').evaluate(el => el.inert), false);
-  await page.getByRole('button', {name:'بستن فهرست گفت‌وگوها'}).click();
+  await trigger.click();
+  await drawer.waitFor({state:'visible'});
+  await drawer.getByRole('button', {name:'بستن فهرست',exact:true}).click();
   await drawer.waitFor({state:'hidden'});
   assert.equal(await trigger.getAttribute('aria-expanded'), 'false');
   assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 2));
@@ -285,7 +287,7 @@ try {
   }), 'the asset operand precedes subtraction and liabilities in RTL reading order');
   assert.deepEqual(await rich.locator('.answer-markdown-flow-chip').allTextContents(),
     ['درآمد ناخالص','کسر بیمه و مالیات','درآمد خالص']);
-  assert.equal(await rich.locator('figcaption').textContent(),'سهم مسکن');
+  assert.equal(await rich.locator('.answer-markdown-chart > summary').textContent(),'سهم مسکن');
   const values=await rich.locator('.answer-chart-value').allTextContents();
   assert.deepEqual(values.map(value=>value.match(/[۰-۹]+/u)?.[0]),['۴۰','۳۰','۲۰','۱۰']);
   assert.equal(await rich.getByText(/RAW_INVALID_CHART_JSON/).count(),0);
@@ -333,7 +335,7 @@ try {
   await send.click();
   const offline=page.locator('[data-error-code="NETWORK_OFFLINE"]');
   await offline.waitFor();
-  assert.match(await offline.textContent(),/اتصال اینترنت قطع است/);
+  assert.match(await offline.textContent(),/اتصال به سرور برقرار نیست/);
   assert.equal(writes,3,'A known offline send must avoid posting');
   await context.setOffline(false);
   engineBusy=true;

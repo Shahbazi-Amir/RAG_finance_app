@@ -207,3 +207,42 @@ def coach_turn(conn, owner, payload):
     if snapshot:
         return {"reply": "این آخرین تصویر ثبت‌شده از وضعیت مالی شماست.", "widgets": [health_widget(snapshot)]}
     return {"reply": "با سنجش سریع، نخستین تصویر مالی‌تان را بسازید.", "widgets": [], "needs_snapshot": True}
+
+
+def coach_turn_with_receipt(conn, owner, payload):
+    """Commit a structured reply and its receipt in the same owner transaction."""
+    if not isinstance(payload, dict):
+        raise ValueError("invalid coach turn")
+    key, question = payload.get("idempotency_key"), payload.get("question")
+    if not isinstance(key, str) or not _KEY.fullmatch(key) or not isinstance(question, str):
+        raise ValueError("invalid coach identity")
+    digest = sha256(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode()).hexdigest()
+    owner_lock(conn, owner)
+    previous = conn.execute(
+        """SELECT request_digest, result FROM coach_l1.coach_turn_receipts
+           WHERE owner_id=%s AND idempotency_key=%s""", (owner, key),
+    ).fetchone()
+    if previous:
+        if previous["request_digest"] != digest:
+            raise EventConflict()
+        return previous["result"]
+
+    result = coach_turn(conn, owner, payload)
+    conn.execute(
+        """INSERT INTO coach_l1.coach_turn_receipts
+           (owner_id,idempotency_key,request_digest,question,result)
+           VALUES (%s,%s,%s,%s,%s::jsonb)""",
+        (owner, key, digest, question.strip(), json.dumps(result, ensure_ascii=False)),
+    )
+    return result
+
+
+def coach_turn_receipt(conn, owner, key):
+    """A missing receipt is an uncertain outcome; the read never executes a turn."""
+    if not isinstance(key, str) or not _KEY.fullmatch(key):
+        raise ValueError("invalid coach identity")
+    row = conn.execute(
+        """SELECT question, result FROM coach_l1.coach_turn_receipts
+           WHERE owner_id=%s AND idempotency_key=%s""", (owner, key),
+    ).fetchone()
+    return {"state": "READY", "question": row["question"], "result": row["result"]} if row else {"state": "UNKNOWN"}

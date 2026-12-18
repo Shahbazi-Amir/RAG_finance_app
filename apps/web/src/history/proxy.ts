@@ -12,6 +12,7 @@ import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
 
 function coachOperation(parts:string[],method:string):CoachOperation|undefined{
+  if(method==='GET'&&parts.length===3&&parts[0]==='coach'&&parts[1]==='turns'&&parts[2]==='status')return 'coach-turn-status';
   if(parts[0]==='coach'&&method==='POST'){
     if(parts.length===2&&parts[1]==='turns')return 'coach-turn';
     if(parts.length===3&&parts[1]==='events'&&parts[2]==='ingest')return 'coach-event';
@@ -171,6 +172,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
     let signedQuery='',rawBody='';
     let multipart:{bytes:Uint8Array;contentType:string}|undefined;
     if(coach){
+      if(coach==='coach-turn-status'&&query.size!==1)return new Response(null,{status:422,headers:noStore});
       if(coach==='worksheet-list'){
         const kind=query.get('worksheet_type');
         if(query.size!==Number(kind!==null)||kind!==null&&
@@ -186,7 +188,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         const fields=[status===null?'':'status='+status,priority===null?'':'priority='+priority].filter(Boolean);
         if(fields.length)signedQuery='?'+fields.join('&');
       }else if(query.size){
-        const field=coach==='hr-report'?'org':coach==='admin-users'?'cursor':
+        const field=coach==='coach-turn-status'?'idempotency_key':coach==='hr-report'?'org':coach==='admin-users'?'cursor':
           /^assessment-(active|draft|save|submit)$/.test(coach)?'pack_code':null;
         const value=field?query.get(field):null;
         if(query.size!==1||!value||

@@ -185,8 +185,8 @@ export async function requestChatJson(url:string, options:RequestInit, timeoutMs
   }
   try{return await response.json();}
   catch(error){
-    const offline=typeof navigator!=='undefined'&&navigator.onLine===false;
-    throw new HistoryFailure(0,offline?'offline':timeout.aborted?'timeout':error instanceof SyntaxError?'invalid':'unknown');
+    const offline=typeof navigator!=='undefined'&&(navigator.onLine===false||(error instanceof TypeError&&!signal?.aborted));
+    throw new HistoryFailure(0,timeout.aborted?'timeout':offline?'offline':error instanceof SyntaxError?'invalid':'unknown');
   }
 }
 export async function retryHistoryRead<T>(

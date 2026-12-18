@@ -72,3 +72,41 @@ export function statusCorrelators(record:AttemptCheckpoint):Pick<SendRequest,
   return {requested_conversation_id:record.requested_conversation_id,
     client_message_id:record.client_message_id,idempotency_key:record.idempotency_key};
 }
+
+// Coach requests carry only opaque correlation in session storage. The
+// question and result are recovered from the signed, owner-scoped receipt.
+const COACH_CHECKPOINT_KEY='rag-finance-coach-correlation-v1';
+export type CoachCheckpoint={key:string;viewId:string;after:string|null;created_at:number};
+
+function validCoachCheckpoint(value:unknown):value is CoachCheckpoint{
+  if(!value||typeof value!=='object'||Array.isArray(value))return false;
+  const item=value as Record<string,unknown>;
+  return key(item.key)&&typeof item.viewId==='string'&&
+    (/^draft:[A-Za-z0-9_-]{1,64}$/.test(item.viewId)||id(item.viewId))&&
+    (item.after===null||id(item.after))&&Number.isSafeInteger(item.created_at)&&Number(item.created_at)>0;
+}
+export function readCoachCheckpoints(storage:StoragePort):CoachCheckpoint[]{
+  try{
+    const rows:unknown=JSON.parse(storage.getItem(COACH_CHECKPOINT_KEY)??'[]');
+    return Array.isArray(rows)&&rows.length<=48&&rows.every(validCoachCheckpoint)&&
+      new Set(rows.map(row=>row.key)).size===rows.length?rows:[];
+  }catch{return [];}
+}
+export function retainCoachCheckpoint(storage:StoragePort,record:CoachCheckpoint):boolean{
+  if(!validCoachCheckpoint(record))return false;
+  try{
+    const rows=readCoachCheckpoints(storage);
+    const previous=rows.find(row=>row.key===record.key);
+    if(previous)return previous.viewId===record.viewId;
+    if(rows.length>=48)return false;
+    storage.setItem(COACH_CHECKPOINT_KEY,JSON.stringify([...rows,record]));
+    return readCoachCheckpoints(storage).some(row=>row.key===record.key);
+  }catch{return false;}
+}
+export function forgetCoachCheckpoint(storage:StoragePort,key:string):void{
+  try{storage.setItem(COACH_CHECKPOINT_KEY,JSON.stringify(readCoachCheckpoints(storage).filter(row=>row.key!==key)));}
+  catch{/* Storage may have been cleared. */}
+}
+export function forgetCoachCheckpoints(storage:StoragePort):void{
+  try{storage.removeItem(COACH_CHECKPOINT_KEY);}catch{/* Storage optional. */}
+}

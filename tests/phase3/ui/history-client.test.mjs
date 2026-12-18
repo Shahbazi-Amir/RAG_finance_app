@@ -414,3 +414,21 @@ test('coach and history share distinct HTTP errors without treating unusable rep
   assert.equal(await requestChatJson('/api/coach/turns',{method:'POST'},1000),null);
  });
 });
+
+test('a disconnected response body is a transport failure, not an invalid owner document',async()=>{
+ const response=new Response(new ReadableStream({
+  start(controller){controller.error(new TypeError('connection lost while reading'));}
+ }));
+ await withFetch(async()=>response,()=>assert.rejects(
+  ()=>requestChatJson('/api/history/conversations',{method:'GET'},1000),
+  error=>error.reason==='offline'&&historyErrorCode(error)==='NETWORK_OFFLINE'));
+});
+
+test('a client-side deadline does not become an offline result',async()=>{
+ await withFetch(async(_url,{signal})=>{
+  await new Promise(resolve=>setTimeout(resolve,20));
+  assert.equal(signal.aborted,true);
+  throw signal.reason;
+ },()=>assert.rejects(()=>requestChatJson('/api/coach/turns',{method:'POST'},1),
+  error=>error.status===0&&error.reason==='timeout'&&historyErrorCode(error)==='TIMEOUT'));
+});
