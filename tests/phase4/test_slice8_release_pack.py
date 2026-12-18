@@ -10,6 +10,7 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlsplit
+from xml.etree import ElementTree
 
 import jwt
 import psycopg
@@ -19,6 +20,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 from scripts.phase4.smoke_test import Identity, SignedClient, SmokeError, run_smoke
 from src.phase4.domain.validator import load_configuration
 from src.phase4.orchestrator.cards import build_presentation, message_finances
+from src.phase4.release import acceptance
 from src.phase4.release.migrations import MIGRATION_DIR, MIGRATIONS, MigrationError, run_migrations
 from src.phase4.release.preflight import check_avx2, run_preflight
 
@@ -126,6 +128,11 @@ def test_integrated_migrations_are_idempotent_and_verify_real_postgres(postgres,
     )
     again = run_migrations(postgres)
     assert again.applied == () and again.already_applied == MIGRATIONS
+    expected_tail = ("030_phase4_coach_turn_receipts.sql", "031_phase4_coach_history.sql",
+                     "032_phase4_coach_cancellations.sql", "033_phase4_chat_preferences.sql")
+    assert tuple(name for name, in postgres.execute(
+        "SELECT name FROM coach_release.migrations ORDER BY name DESC LIMIT 4"
+    ).fetchall())[::-1] == expected_tail
     assert postgres.execute("SELECT COUNT(*) FROM coach_l1.financial_snapshots").fetchone() == (1,)
     for name in MIGRATIONS:
         shutil.copyfile(MIGRATION_DIR / name, tmp_path / name)
@@ -177,6 +184,61 @@ def test_preflight_hardware_config_and_secrets(tmp_path):
                            avx2_check=lambda: check_avx2("Linux", cpuinfo))
     assert {check.name for check in checks if not check.passed} == {"avx2", "ARVAN_GATEWAY_URL"}
     assert "Unknown" in check_avx2("Linux", tmp_path / "absent").detail
+
+    cpuinfo.write_text("flags : avx2\n")
+    vision = {**environ, "PHASE4_VISION_ENABLED": "true", "PHASE4_VISION_MODEL": "staging-model",
+              "PHASE4_VISION_API_URL": "https://vision.invalid", "PHASE4_VISION_API_KEY": "fixture-only"}
+    checks = run_preflight(vision, avx2_check=lambda: check_avx2("Linux", cpuinfo))
+    assert all(check.passed for check in checks) and "fixture-only" not in repr(checks)
+    checks = run_preflight({**vision, "PHASE4_VISION_API_KEY": ""},
+                           avx2_check=lambda: check_avx2("Linux", cpuinfo))
+    assert {check.name for check in checks if not check.passed} == {"vision_configuration"}
+
+
+@pytest.mark.parametrize("negative", [None, "skipped", "missing", "duplicate"])
+def test_staging_acceptance_requires_same_candidate_and_all_cases(tmp_path, monkeypatch, negative):
+    sha, target = "a" * 40, "https://staging.example.test"
+    engine = tmp_path / "artifacts/nb23-v4-bundle/engine.py"
+    engine.parent.mkdir(parents=True)
+    engine.touch()
+    monkeypatch.setattr(acceptance, "verify_pack", lambda path, tree: sha)
+    monkeypatch.setattr(acceptance, "verify_test_checkout", lambda tree, candidate: None)
+    evidence = tmp_path / "manual.json"
+    manual = {"candidate": sha, "target": target,
+              "smtp": {"keycloak_reset_delivered": True, "evidence_id": "smtp-1"},
+              "tone": {"reviewer": "reviewer", "evidence_id": "review-1",
+                       "clarity": True, "empathy": True, "source_fidelity": True}}
+    evidence.write_text(json.dumps(manual))
+
+    def run(command, **kwargs):
+        assert command[-2:] == list(acceptance._TESTS)
+        assert "--junitxml" in command
+        suite = ElementTree.Element("testsuite")
+        for test, count in acceptance._CASES.items():
+            for index in range(count):
+                ElementTree.SubElement(suite, "testcase", name=f"{test}[{index}]")
+        if negative == "skipped":
+            ElementTree.SubElement(suite[0], "skipped")
+        elif negative == "missing":
+            suite.remove(suite[0])
+        elif negative == "duplicate":
+            suite[1].set("name", suite[0].get("name"))
+        ElementTree.ElementTree(suite).write(command[command.index("--junitxml") + 1])
+        return SimpleNamespace(returncode=0)
+
+    if negative:
+        with pytest.raises(acceptance.AcceptanceError):
+            acceptance.run_acceptance("pack", target, evidence, tmp_path, tmp_path, runner=run)
+    else:
+        assert acceptance.run_acceptance("pack", target, evidence, tmp_path, tmp_path, runner=run)["automated_tests"] == 50
+        with pytest.raises(acceptance.AcceptanceError, match="same candidate"):
+            acceptance.validate_evidence(manual, "b" * 40, target)
+        with pytest.raises(acceptance.AcceptanceError, match="email delivery"):
+            acceptance.validate_evidence({**manual, "smtp": {}}, sha, target)
+        with pytest.raises(acceptance.AcceptanceError, match="reviewer approval"):
+            acceptance.validate_evidence({**manual, "tone": {}}, sha, target)
+        with pytest.raises(acceptance.AcceptanceError, match="staging origin"):
+            acceptance.run_acceptance("pack", "https://ragfinance.ir", evidence, tmp_path, tmp_path, runner=run)
 
 
 @pytest.mark.parametrize(("reported", "expected"), [("1\n", True), ("0\n", False)])

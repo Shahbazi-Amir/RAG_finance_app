@@ -1,0 +1,59 @@
+Phase 4 release and staging contract
+
+Database
+- Apply the release runner's contiguous 018–033 ledger. 030 is coach receipts,
+  031 links History, 032 records cancellation and 033 stores owner preferences.
+- PHASE4_MIGRATION_DSN is migrator-only. DB_APP_DSN and AUTH_REVOKER_DSN use
+  their distinct runtime roles. Do not copy credential-bearing files into a pack.
+
+Keycloak and SMTP
+- The API uses PHASE4_OIDC_ISSUER and PHASE4_OIDC_CLIENT_ID plus the existing
+  API_PRODUCT_PROOF_* inputs. Keycloak client, redirect and trust settings must
+  be configured on the candidate realm.
+- On the recovery configuration host, pass PHASE4_SMTP_HOST and
+  PHASE4_SMTP_FROM; PHASE4_SMTP_SECURITY is starttls or implicit_tls and
+  PHASE4_SMTP_PORT is optional. PHASE4_SMTP_USERNAME and PHASE4_SMTP_PASSWORD
+  are an optional pair. Render with infra/phase4/keycloak_recovery.py.
+- Keep the rendered private JSON outside the release. The TLS renderer
+  configures transport only. Enable real reset only on the approved candidate
+  realm after the email eligibility and session-revocation gates. Mailpit is
+  confined to the isolated fixture.
+
+P3 and P6
+- Use the existing ARVAN_GATEWAY_URL and ARVAN_GATEWAY_API_KEY or the
+  arvan-gateway systemd credential. The Worker uses the pinned bundle and the
+  ARVAN_INPUT_REPO, ARVAN_DIAGNOSTIC_ROOT, ARVAN_ENGINE_FILE, ARVAN_API_SCRATCH
+  and ARVAN_WORKER_SOCKET paths. Relevance and cache thresholds are versioned
+  code, not environment toggles.
+- P6 answer style and the two consent flags come from migration 033.
+  PHASE4_UPLOADS_DIR is the private upload root. Vision is optional:
+  PHASE4_VISION_ENABLED, PHASE4_VISION_API_URL, PHASE4_VISION_MODEL and
+  PHASE4_VISION_API_KEY (or PHASE4_VISION_API_KEY_FILE in the process that
+  reads it). Mount the key file explicitly if choosing that variant.
+- Optional catalog inputs are PHASE4_LEARNING_INSTRUCTOR_FINANCIAL,
+  PHASE4_LEARNING_INSTRUCTOR_COACHING and PHASE4_LEARNING_VIDEO_<CODE>.
+  When using Compose, put only these inputs in an operator-owned file and
+  set PHASE4_API_CATALOG_ENV_FILE to its absolute path. Include
+  -f src/phase4/release/api-catalog.compose.yml after the base Compose file
+  whenever configuring or starting that candidate. This layer is optional;
+  the initial bootstrap and base stack do not require a catalog file.
+
+Acceptance
+- python -m src.phase4.release.acceptance --help describes plan and run modes.
+- Run from the extracted release directory with --run and --test-tree pointing
+  to a clean tracked checkout at the exact RELEASE_SHA. Tests are intentionally
+  excluded from the deployable archive.
+- Use the same extracted release and approved HTTPS staging candidate for
+  evidence. Set the real-model opt-in/provider environment used by the
+  orchestrator matrix and mount the pinned engine at
+  artifacts/nb23-v4-bundle/engine.py in the test checkout. Skips fail the gate.
+- On a disposable verified staging account, request recovery through the
+  candidate Keycloak login and verify actual receipt in the controlled SMTP
+  mailbox. Retain the delivery reference, not the address, message or token.
+- Have the content reviewer evaluate representative Persian answers for
+  clarity, empathy and source fidelity. Record the review reference and
+  approver. The release gate does not substitute an automated rating.
+- Supply JSON: {"candidate":"<RELEASE_SHA>","target":"https://staging.example.test",
+  "smtp":{"keycloak_reset_delivered":true,"evidence_id":"smtp-ticket"},
+  "tone":{"reviewer":"reviewer-name","clarity":true,"empathy":true,
+  "source_fidelity":true,"evidence_id":"quality-ticket"}}

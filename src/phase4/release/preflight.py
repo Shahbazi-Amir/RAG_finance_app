@@ -1,49 +1,16 @@
 """Check AVX2, deployment inputs and the domain bundle without exposing values."""
 
 import argparse
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 import json
 import os
 from pathlib import Path
-import platform
 import re
-import subprocess
 from shutil import disk_usage
 from urllib.parse import urlsplit
 
 from src.phase4.domain.validator import load_configuration
-
-
-@dataclass(frozen=True)
-class Check:
-    name: str
-    passed: bool
-    detail: str
-
-
-def check_avx2(system=None, cpuinfo=Path("/proc/cpuinfo"), runner=subprocess.run):
-    system = system or platform.system()
-    try:
-        if system == "Linux":
-            flags = [line.partition(":")[2].split() for line in cpuinfo.read_text(encoding="utf-8").splitlines()
-                     if line.partition(":")[0].strip().lower() in {"flags", "features"}]
-            if not flags:
-                return Check("avx2", False, "Unknown: Linux CPU flags are unavailable.")
-            supported = all("avx2" in values for values in flags)
-        elif system == "Darwin":
-            probe = runner(["/usr/sbin/sysctl", "-n", "hw.optional.avx2_0"],
-                           capture_output=True, text=True, timeout=3, check=False)
-            value = probe.stdout.strip()
-            if probe.returncode or value not in {"0", "1"}:
-                if platform.machine() == "arm64":
-                    return Check("avx2", False, "Unsupported: native Apple Silicon does not expose AVX2.")
-                return Check("avx2", False, "Unknown: macOS sysctl did not report AVX2.")
-            supported = value == "1"
-        else:
-            return Check("avx2", False, f"Unknown: AVX2 probe is unavailable on {system}.")
-    except (OSError, UnicodeError, subprocess.SubprocessError):
-        return Check("avx2", False, "Unknown: CPU feature probe could not be read.")
-    return Check("avx2", supported, "Supported." if supported else "Unsupported by at least one reported CPU.")
+from src.phase4.release.onnx_cpu import ARVAN_GUIDANCE, Check, check_avx2
 
 
 def _https(value):
@@ -98,18 +65,40 @@ def _dsn_check(environ, name, role):
     return Check(name, ok, "Configured." if ok else "Missing or invalid database name or role.")
 
 
+def _with_cpu_guidance(check):
+    return check if check.passed else Check(check.name, False, f"{check.detail} {ARVAN_GUIDANCE}")
+
+
+def _vision_check(environ):
+    enabled = environ.get("PHASE4_VISION_ENABLED", "false").strip().lower()
+    if enabled == "false":
+        return Check("vision_configuration", True, "Optional Vision disabled.")
+    if enabled != "true":
+        return Check("vision_configuration", False, "PHASE4_VISION_ENABLED must be true or false.")
+    key_path = Path(environ.get("PHASE4_VISION_API_KEY_FILE", ""))
+    try:
+        key_file = key_path.is_absolute() and key_path.is_file() and os.access(key_path, os.R_OK)
+    except (OSError, ValueError):
+        key_file = False
+    valid = (_https(environ.get("PHASE4_VISION_API_URL", "").strip())
+             and bool(environ.get("PHASE4_VISION_MODEL", "").strip())
+             and (bool(environ.get("PHASE4_VISION_API_KEY", "").strip()) or key_file))
+    return Check("vision_configuration", valid, "Enabled Vision requires HTTPS, model and a credential.")
+
+
 def run_preflight(environ=None, *, avx2_check=check_avx2, domain_check=load_configuration):
     environ = os.environ if environ is None else environ
     url, key = _gateway(environ)
     key_ok = bool(key) and not any(char.isspace() for char in key) and "*" not in key and not key.startswith("<")
     checks = [
-        avx2_check(),
+        _with_cpu_guidance(avx2_check()),
         _dsn_check(environ, "PHASE4_MIGRATION_DSN", None),
         _dsn_check(environ, "DB_APP_DSN", "history_app"),
         _dsn_check(environ, "AUTH_REVOKER_DSN", "auth_revoker"),
         Check("ARVAN_GATEWAY_URL", _https(url), "HTTPS gateway configuration."),
         Check("ARVAN_GATEWAY_API_KEY", key_ok, "Gateway key presence and format."),
         Check("PHASE4_OIDC_ISSUER", _https(environ.get("PHASE4_OIDC_ISSUER", "")), "HTTPS OIDC issuer."),
+        _vision_check(environ),
     ]
     for name in ("PHASE4_OIDC_CLIENT_ID", "API_PRODUCT_PROOF_ISSUER", "API_PRODUCT_PROOF_AUDIENCE",
                  "API_PRODUCT_PROOF_KID"):
@@ -132,7 +121,7 @@ def run_preflight(environ=None, *, avx2_check=check_avx2, domain_check=load_conf
 
 def bootstrap_preflight(mode, storage, *, avx2_check=check_avx2, meminfo=Path("/proc/meminfo")):
     """Host checks before Docker or the Python API environment is available."""
-    cpu = avx2_check()
+    cpu = _with_cpu_guidance(avx2_check())
     if mode == "ip_test" and not cpu.passed:
         cpu = Check("avx2", True, cpu.detail + " Isolated preview does not load the frozen Worker.")
     try:

@@ -13,7 +13,9 @@ import pytest
 
 from infra.phase4.deploy_config import config
 from scripts.phase4.seed_ephemeral_test_data import ORG_HIGH, ORG_LOW
+from src.phase4.release.acceptance import AcceptanceError, verify_test_checkout
 from src.phase4.release.migrations import run_migrations
+from src.phase4.release.pack import PackError, REQUIRED_MEMBERS, verify_pack
 from test_slice8_release_pack import postgres  # noqa: F401
 
 
@@ -70,6 +72,16 @@ def test_config_and_reverse_proxy_are_mode_specific(tmp_path, mode, url):
             service = document["services"][name]
             assert service["healthcheck"]["test"]
             assert ("ports" in service) == (name == "proxy")
+        catalog = tmp_path / "catalog.env"
+        catalog.write_text("PHASE4_LEARNING_VIDEO_FINANCIAL_INTRO=https://example.invalid/video\n"
+                           "PHASE4_LEARNING_INSTRUCTOR_FINANCIAL=Staging Instructor\n")
+        layer = ROOT / "src/phase4/release/api-catalog.compose.yml"
+        configured = json.loads(subprocess.check_output(
+            [*args, "-f", str(layer), "config", "--format", "json"],
+            env={**os.environ, **values, "PHASE4_API_CATALOG_ENV_FILE": str(catalog)}, text=True,
+        ))["services"]["api"]["environment"]
+        assert configured["PHASE4_LEARNING_VIDEO_FINANCIAL_INTRO"] == "https://example.invalid/video"
+        assert configured["PHASE4_LEARNING_INSTRUCTOR_FINANCIAL"] == "Staging Instructor"
 
 
 def test_bootstrap_dry_run_orders_every_step_without_docker(tmp_path):
@@ -153,9 +165,11 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
     repo = tmp_path / "repo"
     repo.mkdir()
     files = {
+        **{name: "candidate fixture content\n" for name in REQUIRED_MEMBERS - {"RELEASE_SHA"}},
         "infra/phase4/docker-compose.phase4.yml": "services: {}\n",
         "infra/phase4/.env.phase4.example": "DEPLOY_MODE=ip_test\n",
         "scripts/phase4/bootstrap_server.sh": "#!/bin/bash\n",
+        "tests/phase4/test_orchestrator_matrix.py": "# test source is delivered separately\n",
         "apps/web/private.env": "synthetic-only",
         "apps/web/.env.local": "synthetic-secret",
         ".tmp_domain_sources/ignored.json": "excluded",
@@ -175,12 +189,17 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
     commit = git("-c", "user.name=Release Test", "-c", "user.email=release@example.invalid",
                  "commit-tree", tree, "-m", "Temporary archive input")
     git("update-ref", "refs/tags/p4-slice9-test", commit)
+    git("update-ref", "HEAD", commit)
+    verify_test_checkout(repo, commit)
     (repo / "scripts/phase4/bootstrap_server.sh").write_text("uncommitted tree\n")
+    with pytest.raises(AcceptanceError, match="clean tracked checkout"):
+        verify_test_checkout(repo, commit)
     output = tmp_path / "release.tar.gz"
     subprocess.run([SCRIPTS / "build_transfer_bundle.sh", "--repo", repo,
                     "--ref", "p4-slice9-test", "--output", output], check=True)
     with tarfile.open(output) as archive:
         names = archive.getnames()
+        assert "tests/phase4/test_orchestrator_matrix.py" not in names
         assert not any(".tmp_domain_sources" in name or "docs/archive" in name or name.endswith("private.env") or ".env.local" in name for name in names)
         assert archive.extractfile("scripts/phase4/bootstrap_server.sh").read() == b"#!/bin/bash\n"
         assert archive.extractfile("RELEASE_SHA").read().decode().strip() == commit
@@ -189,6 +208,18 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
         for line in manifest:
             digest, name = line.split("  ", 1)
             assert sha256(archive.extractfile(name).read()).hexdigest() == digest
+    assert verify_pack(output) == commit
+    candidate = tmp_path / "candidate"
+    candidate.mkdir()
+    for name in REQUIRED_MEMBERS:
+        path = candidate / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"{commit}\n" if name == "RELEASE_SHA" else files[name])
+    assert verify_pack(output, candidate) == commit
+    patch = candidate / "infra/postgres/migrations/033_phase4_chat_preferences.sql"
+    patch.write_text("changed after packaging")
+    with pytest.raises(PackError, match="Extracted release differs"):
+        verify_pack(output, candidate)
 
 
 def test_teardown_refuses_no_confirmation_and_production(tmp_path):

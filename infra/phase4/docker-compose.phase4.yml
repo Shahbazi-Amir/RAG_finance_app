@@ -66,13 +66,20 @@ services:
     pull_policy: never
     network_mode: none
     user: "11001:11001"
-    entrypoint: ["/bin/sh", "-ec", "rm -f /ipc/retrieval.sock; exec /opt/rag-finance-staging/.venv-onnx-probe/bin/python -B /opt/nb23-v4/worker.py /opt/nb23-v4/engine.py /work/repo /inputs/artifacts --socket /ipc/retrieval.sock"]
+    entrypoint:
+      - /bin/sh
+      - -ec
+      - |
+        /opt/rag-finance-staging/.venv-onnx-probe/bin/python -B /opt/nb23-v4/phase4-onnx-cpu.py
+        rm -f /ipc/retrieval.sock
+        exec /opt/rag-finance-staging/.venv-onnx-probe/bin/python -B /opt/nb23-v4/worker.py /opt/nb23-v4/engine.py /work/repo /inputs/artifacts --socket /ipc/retrieval.sock
     volumes:
       - ${P4_RUNTIME_DIR}/worker/.venv-onnx-probe:/opt/rag-finance-staging/.venv-onnx-probe:ro
       - ${P4_RUNTIME_DIR}/worker/.python:/opt/rag-finance-staging/.python:ro
       - ${P4_RUNTIME_DIR}/worker/hf:/opt/rag-finance-staging/hf:ro
       - ${P4_RUNTIME_DIR}/worker/repo:/work/repo:ro
       - ${P4_RUNTIME_DIR}/worker/artifacts:/inputs/artifacts:ro
+      - ../../src/phase4/release/onnx_cpu.py:/opt/nb23-v4/phase4-onnx-cpu.py:ro
       - ${P4_STATE_DIR}/ipc:/ipc
     healthcheck:
       <<: *health

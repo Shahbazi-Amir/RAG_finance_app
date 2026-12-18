@@ -1,0 +1,7 @@
+# Optional layer after infra/phase4/docker-compose.phase4.yml.
+# Use a trusted operator-owned file containing only PHASE4_LEARNING_* entries.
+services:
+  api:
+    env_file:
+      - path: ${PHASE4_API_CATALOG_ENV_FILE:?set the absolute path of the catalog environment file}
+        format: raw
