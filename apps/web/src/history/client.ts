@@ -699,3 +699,63 @@ export function failureLabel(err:unknown):string{
   if(err.reason==='unavailable')return 'سامانه موقتاً در دسترس نیست. لطفاً کمی بعد دوباره تلاش کنید.';
   return 'درخواست تاریخچه معتبر نیست یا پاسخ سرور قابل تأیید نیست.';
 }
+
+export type LedgerDirection='income'|'expense';
+export type LedgerSource='manual'|'tabular_import'|'sms_paste';
+export type LedgerFields={
+  direction:LedgerDirection; amount_toman:number|string; category:string;
+  occurred_at:string; description:string; account:string|null;
+};
+export type LedgerItem=LedgerFields&{id:string;source:LedgerSource};
+export type LedgerRow={row:number;record?:number;sheet?:string;transaction?:LedgerFields;
+  error?:string;duplicate_in_input?:boolean;duplicate_in_ledger?:boolean};
+export type LedgerPreview={preview_id:string;rows:LedgerRow[]};
+export type LedgerMonth={month:string;income_toman:number;expense_toman:number;net_toman:number;count:number};
+export type LedgerFilters={direction?:LedgerDirection;source?:LedgerSource;category?:string;limit?:number;offset?:number};
+export type LedgerImport={kind:'tabular';file:File}|{kind:'sms';text:string};
+type LedgerSelection={preview_id:string;selected:number[]};
+type LedgerConfirmation={inserted:{row:number;transaction:LedgerItem}[];duplicate_rows:number[]};
+
+export function selectableLedgerRows(rows:LedgerRow[]):number[]{
+  return rows.filter(row=>row.transaction&&!row.error&&!row.duplicate_in_input&&!row.duplicate_in_ledger).map(row=>row.row);
+}
+
+async function ledgerRequest<T>(path:string,method:'GET'|'POST'|'PUT'|'DELETE',csrf?:string,body?:object,signal?:AbortSignal):Promise<T>{
+  const multipart=body instanceof FormData;
+  return await requestChatJson('/api/history/ledger'+path,{
+    method,credentials:'same-origin',cache:'no-store',
+    headers:{...(csrf?{'X-CSRF-Token':csrf}:{}),...(body&&!multipart?{'Content-Type':'application/json'}:{})},
+    body:multipart?body:body?JSON.stringify(body):undefined,
+  },method==='GET'?8_000:45_000,signal) as T;
+}
+
+function ledgerImportBody(input:LedgerImport,selection?:LedgerSelection){
+  if(input.kind==='sms')return {text:input.text,...selection};
+  const form=new FormData();
+  form.set('file',input.file);
+  if(selection)form.set('selection',JSON.stringify(selection));
+  return form;
+}
+
+export const ledgerApi={
+  list(filters:LedgerFilters,signal?:AbortSignal){
+    const query=new URLSearchParams();
+    for(const [key,value] of Object.entries(filters))if(value!==undefined&&value!=='')query.set(key,String(value));
+    return ledgerRequest<{items:LedgerItem[]}>(query.size?'?'+query:'','GET',undefined,undefined,signal);
+  },
+  monthly(month:string,signal?:AbortSignal){
+    return ledgerRequest<LedgerMonth>('/monthly?'+new URLSearchParams({month}),'GET',undefined,undefined,signal);
+  },
+  save(csrf:string,fields:LedgerFields,id?:string){
+    return ledgerRequest<LedgerItem>(id?'/'+encodeURIComponent(id):'',id?'PUT':'POST',csrf,fields);
+  },
+  remove(csrf:string,id:string){
+    return ledgerRequest<{deleted:boolean}>('/'+encodeURIComponent(id),'DELETE',csrf);
+  },
+  preview(csrf:string,input:LedgerImport){
+    return ledgerRequest<LedgerPreview>('/'+input.kind+'/preview','POST',csrf,ledgerImportBody(input));
+  },
+  confirm(csrf:string,input:LedgerImport,selection:LedgerSelection){
+    return ledgerRequest<LedgerConfirmation>('/'+input.kind+'/confirm','POST',csrf,ledgerImportBody(input,selection));
+  },
+};

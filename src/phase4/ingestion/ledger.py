@@ -1,5 +1,6 @@
 """Private transaction ledger and owner-scoped import confirmation."""
 
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -65,7 +66,7 @@ def fingerprint(item):
 
 
 def _item(row):
-    return dict(zip(("id", "source", *FIELDS), row))
+    return dict(row) if isinstance(row, Mapping) else dict(zip(("id", "source", *FIELDS), row))
 
 
 def _insert(conn, owner, source, item):
@@ -141,12 +142,14 @@ def monthly(conn, owner, month):
         raise ValueError("Expected Gregorian YYYY-MM")
     start = datetime.fromisoformat(month + "-01").replace(tzinfo=TEHRAN)
     end = start.replace(year=start.year + (start.month == 12), month=start.month % 12 + 1)
-    income, expense, count = conn.execute(
-        f"""SELECT coalesce(sum(amount_toman) FILTER (WHERE direction = 'income'), 0),
-                   coalesce(sum(amount_toman) FILTER (WHERE direction = 'expense'), 0), count(*)
+    totals = conn.execute(
+        f"""SELECT coalesce(sum(amount_toman) FILTER (WHERE direction = 'income'), 0) AS income,
+                   coalesce(sum(amount_toman) FILTER (WHERE direction = 'expense'), 0) AS expense, count(*) AS count
             FROM {_TABLE} WHERE owner_id = %s AND occurred_at >= %s AND occurred_at < %s""",
         (owner, start.isoformat(), end.isoformat()),
     ).fetchone()
+    income, expense, count = (tuple(totals[key] for key in ("income", "expense", "count"))
+                              if isinstance(totals, Mapping) else totals)
     return {"month": month, "income_toman": int(income), "expense_toman": int(expense),
             "net_toman": int(income) - int(expense), "count": count}
 
@@ -159,7 +162,7 @@ def preview(conn, owner, source, rows):
     hashes = [fingerprint(row["transaction"]) for row in rows if "transaction" in row]
     stored = set()
     if hashes:
-        stored = {row[0] for row in conn.execute(
+        stored = {row["dedup_fingerprint"] if isinstance(row, Mapping) else row[0] for row in conn.execute(
             f"SELECT dedup_fingerprint FROM {_TABLE} WHERE owner_id = %s AND dedup_fingerprint = ANY(%s::text[])",
             (owner, hashes),
         ).fetchall()}

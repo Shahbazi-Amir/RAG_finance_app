@@ -3,10 +3,10 @@
  * Node regression tests; no test-only implementation of the forwarding path.
  * The core limits application-collected bytes, not upstream Node/proxy buffers.
  */
-import { boundedJsonBody,boundedMultipartBody,hasEmptyBody } from './bounded-body.ts';
+import { boundedJsonBody,boundedMultipartBody,hasEmptyBody,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON } from './bounded-body.ts';
 import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
-import {productRequest,type CoachOperation} from '../auth/server/product-session.ts';
+import {productRequest,validLedgerQuery,type CoachOperation} from '../auth/server/product-session.ts';
 import {conformsToProductV1} from './product-validation.ts';
 import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server/private-staging.ts';
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
@@ -33,6 +33,15 @@ function coachOperation(parts:string[],method:string):CoachOperation|undefined{
       if(parts[1]==='certificate')return 'learning-certificate';
       if(parts[1]==='verify')return 'learning-verify';
     }
+    return;
+  }
+  if(parts[0]==='ledger'){
+    if(parts.length===1)return method==='GET'?'ledger-list':method==='POST'?'ledger-create':undefined;
+    if(parts.length===2&&parts[1]==='monthly'&&method==='GET')return 'ledger-monthly';
+    if(parts.length===2&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(parts[1]))
+      return method==='PUT'?'ledger-update':method==='DELETE'?'ledger-delete':undefined;
+    if(parts.length===3&&method==='POST'&&(parts[1]==='sms'||parts[1]==='tabular')&&
+       (parts[2]==='preview'||parts[2]==='confirm'))return `ledger-${parts[1]}-${parts[2]}`;
     return;
   }
   if(parts[0]==='documents'){
@@ -185,6 +194,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
            new Set(ids).size!==ids.length||ids.some(mid=>!/^[A-Za-z0-9_-]{1,64}$/.test(mid)))
           return new Response(null,{status:422,headers:noStore});
         signedQuery='?'+new URLSearchParams({conversation_id:id,message_ids:ids.join(',')});
+      }else if(coach.startsWith('ledger-')){
+        if(!validLedgerQuery(coach,query))return new Response(null,{status:422,headers:noStore});
+        if(query.size)signedQuery='?'+query.toString();
       }else if(coach==='worksheet-list'){
         const kind=query.get('worksheet_type');
         if(query.size!==Number(kind!==null)||kind!==null&&
@@ -212,14 +224,14 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       if(request.method!=='GET'){
         if(!handle||!mutationAllowed(request,request.headers.get('x-csrf-token')??'',csrf(handle)))
           return new Response(null,{status:403,headers:noStore});
-        if(coach==='document-upload'){
-          const bounded=await boundedMultipartBody(request);
+        if(coach==='document-upload'||coach.startsWith('ledger-tabular-')){
+          const bounded=await boundedMultipartBody(request,coach==='document-upload'?undefined:LEDGER_MAX_MULTIPART);
           if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
           multipart={bytes:bounded.bytes,contentType:request.headers.get('content-type')??''};
-        }else if(coach==='document-delete'){
+        }else if(request.method==='DELETE'){
           if(!await hasEmptyBody(request))return new Response(null,{status:422,headers:noStore});
         }else{
-          const limit=coach==='document-edit'?350_000:
+          const limit=coach.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:coach==='document-edit'?350_000:
             coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:
             coach==='review-decision'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096;
           const bounded=await boundedJsonBody(request,limit);
@@ -291,7 +303,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,coach==='document-detail'||coach==='document-delete'?path[1]:
+        operation,active,signedQuery,coach==='document-detail'||coach==='document-delete'||coach==='ledger-update'||coach==='ledger-delete'?path[1]:
           coach&&/^document-(edit|confirm|discard)$/.test(coach)?path[2]:coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'?path[1]:
           coach&&/^review-(detail|claim|decision)$/.test(coach)?path[2]:coach==='admin-user-update'||coach==='assessment-pack'||coach&&/^admin-pack-(update|validate|publish|archive|export)$/.test(coach)?path[2]:
           thread||deleting||sidebar||coach==='actions-update'?path[1]:'',rawBody,multipart);

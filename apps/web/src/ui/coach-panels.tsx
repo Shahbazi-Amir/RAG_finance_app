@@ -9,6 +9,7 @@ import {UnifiedModal,ModalActions} from './unified-modal';
 import {SectionGuideCard} from './section-guide-card';
 import {persianError as requestError} from './persian-errors';
 import {DocumentPanel} from './document-panel';
+import {LedgerPanel} from './ledger-panel';
 import {EditSection,MemarChatCard,MemarProfile,WorksheetPanel} from './memar-panels';
 import {CourseAssessmentCatalog,LearningPanel,type LearningLink,type CourseProgress} from './learning-panel';
 import {Button} from '../components/ui/button';
@@ -377,6 +378,7 @@ function ProfilePanel({csrf,hasAssessment}:{csrf:string;hasAssessment?:boolean})
         </dl>
       </CardContent>
     </Card>
+    <LedgerPanel csrf={csrf}/>
     <div className="dashboard-overview mb-3 grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]">
       <Card className="rounded-2xl p-4">
         <CardTitle className="flex items-center gap-2"><HeartPulse className="text-emerald-700" size={19} aria-hidden="true" strokeWidth={1.85}/> امتیاز سلامت مالی</CardTitle>

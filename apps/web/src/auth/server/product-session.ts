@@ -60,7 +60,7 @@ async function privateConfig(){
   return {endpoint,signKey:contents[0],ca:contents[1],cert:contents[2],
     key:contents[3],issuer,audience,kid};
 }
-import {DOCUMENT_MAX_MULTIPART,validMultipart} from '../../history/bounded-body.ts';
+import {DOCUMENT_MAX_MULTIPART,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON,validMultipart} from '../../history/bounded-body.ts';
 
 const coachRoutes={
   'learning-preferences-read':['GET','/v1/learning/preferences'],
@@ -79,6 +79,15 @@ const coachRoutes={
   'learning-verify':['POST','/v1/learning/verify'],
   'profile-read':['GET','/v1/profile'],
   'profile-save':['POST','/v1/profile'],
+  'ledger-list':['GET','/v1/ledger'],
+  'ledger-create':['POST','/v1/ledger'],
+  'ledger-update':['PUT','/v1/ledger/'],
+  'ledger-delete':['DELETE','/v1/ledger/'],
+  'ledger-monthly':['GET','/v1/ledger/monthly'],
+  'ledger-tabular-preview':['POST','/v1/ledger/tabular/preview'],
+  'ledger-tabular-confirm':['POST','/v1/ledger/tabular/confirm'],
+  'ledger-sms-preview':['POST','/v1/ledger/sms/preview'],
+  'ledger-sms-confirm':['POST','/v1/ledger/sms/confirm'],
   'document-upload':['POST','/v1/documents/upload'],
   'document-list':['GET','/v1/documents'],
   'document-detail':['GET','/v1/documents/'],
@@ -126,6 +135,19 @@ const coachRoutes={
 } as const;
 export type CoachOperation=keyof typeof coachRoutes;
 
+export function validLedgerQuery(operation:CoachOperation,query:URLSearchParams):boolean{
+  if(operation==='ledger-monthly')return query.size===1&&/^\d{4}-(0[1-9]|1[0-2])$/.test(query.get('month')??'');
+  if(operation!=='ledger-list')return query.size===0;
+  return [...query].every(([key,value])=>query.getAll(key).length===1&&(
+    key==='source'?['manual','tabular_import','sms_paste'].includes(value):
+    key==='direction'?['income','expense'].includes(value):
+    key==='category'?value.length<=100&&!value.includes('\0'):
+    key==='from'||key==='to'?/^\d{4}-\d{2}-\d{2}(?:T[0-9:.+-]{5,30}Z?)?$/.test(value):
+    key==='limit'?/^\d{1,3}$/.test(value)&&Number(value)>=1&&Number(value)<=250:
+    key==='offset'?/^\d{1,10}$/.test(value)&&Number(value)<=2**31-1:false
+  ));
+}
+
 export async function productRequest(
   operation:'create-conversation'|'folders'|'folder-mutation'|'history'|'sidebar'|'soft-delete'|'cancel'|'revoke'|'messages'|'status'|'engine-status'|'retrieved-sources'|'live-result'|'daily-quota'|'send'|'session-devices'|'session-device-action'|CoachOperation,active:TrustedActive,
   query='',operationId='',rawBody='',multipart?:{bytes:Uint8Array;contentType:string}):Promise<ProductReply>{
@@ -135,14 +157,15 @@ export async function productRequest(
      !Number.isSafeInteger(active.generation)||active.generation<0)deny();
   const coach=Object.hasOwn(coachRoutes,operation)?coachRoutes[operation as CoachOperation]:undefined;
   const coachWrite=coach&&coach[0]!=='GET'&&coach[0]!=='DELETE';
-  const isDocumentUpload=operation==='document-upload';
+  const isLedgerFile=operation.startsWith('ledger-tabular-');
+  const isDocumentUpload=operation==='document-upload'||isLedgerFile;
   if(isDocumentUpload?(!multipart||!validMultipart(multipart.contentType)||!multipart.bytes.length||
-    multipart.bytes.length>DOCUMENT_MAX_MULTIPART||Boolean(rawBody)):Boolean(multipart))deny();
+    multipart.bytes.length>(isLedgerFile?LEDGER_MAX_MULTIPART:DOCUMENT_MAX_MULTIPART)||Boolean(rawBody)):Boolean(multipart))deny();
   const packVersionAction=/^admin-pack-(update|validate|publish|archive|export)$/.exec(operation)?.[1];
   const reviewAction=/^review-(consent|detail|claim|decision)$/.exec(operation)?.[1];
   const worksheetItem=operation==='worksheet-update'||operation==='worksheet-actions';
   const documentItem=/^document-(detail|delete|edit|confirm|discard)$/.test(operation);
-  const coachId=worksheetItem||documentItem?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
+  const coachId=worksheetItem||documentItem||operation==='ledger-update'||operation==='ledger-delete'?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
     operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
   const coachQuery=operation==='coach-turn-history'?/^\?conversation_id=[A-Za-z0-9_-]{1,64}&message_ids=[A-Za-z0-9_-]{1,64}(?:%2C[A-Za-z0-9_-]{1,64}){0,99}$/:
     operation==='coach-turn-status'?/^\?idempotency_key=[A-Za-z0-9_-]{1,128}$/:
@@ -151,8 +174,11 @@ export async function productRequest(
     operation==='review-queue'?/^(?:\?(?:status=(?:pending|in_review|approved|needs_clarification|closed)(?:&priority=(?:normal|high|urgent))?|priority=(?:normal|high|urgent)))?$/:
     operation==='hr-report'?/^(?:\?org=[a-z0-9][a-z0-9-]{0,62})?$/:
     /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
-  if(coach&&(!coachQuery.test(query)||!coachId.test(operationId)||
-    (coachWrite&&!isDocumentUpload?!rawBody||Buffer.byteLength(rawBody)>(operation==='document-edit'?350_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
+  const queryAllowed=operation.startsWith('ledger-')
+    ?validLedgerQuery(operation as CoachOperation,new URLSearchParams(query))
+    :coachQuery.test(query);
+  if(coach&&(!queryAllowed||!coachId.test(operationId)||
+    (coachWrite&&!isDocumentUpload?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:operation==='document-edit'?350_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -257,7 +283,7 @@ export async function productRequest(
             Number(response.headers['retry-after'])<=3600?{retryAfter:response.headers['retry-after']}:{}),
           ...((isList||isMessages||isStatus)?{correlation:historyCorrelation(response.headers['x-request-id'],response.headers['x-trace-id'])}:{}),
         };
-        if(metadata.status===200&&(isList||isMessages||operation.startsWith('document-')||operation==='admin-pack-list'||
+        if(metadata.status===200&&(isList||isMessages||operation.startsWith('document-')||operation.startsWith('ledger-')||operation==='admin-pack-list'||
           operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});

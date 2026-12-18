@@ -9,14 +9,16 @@ export type BoundedBody =
   | {ok:false;status:413|415|422};
 
 export const DOCUMENT_MAX_MULTIPART=10*1024*1024+32*1024;
+export const LEDGER_MAX_MULTIPART=DOCUMENT_MAX_MULTIPART+32_000;
+export const LEDGER_MAX_SMS_JSON=450_000;
 export const validMultipart=(value:string)=>/^multipart\/form-data\s*;\s*boundary=(?:"[A-Za-z0-9._+-]{1,70}"|[A-Za-z0-9._+-]{1,70})$/i.test(value);
 
 export function boundedJsonBody(request:Request,maxBytes=HISTORY_MAX_JSON_BYTES):Promise<BoundedBody>{
   return boundedBody(request,maxBytes,value=>value.split(';')[0].trim().toLowerCase()==='application/json');
 }
 
-export function boundedMultipartBody(request:Request):Promise<BoundedBody>{
-  return boundedBody(request,DOCUMENT_MAX_MULTIPART,validMultipart);
+export function boundedMultipartBody(request:Request,maxBytes=DOCUMENT_MAX_MULTIPART):Promise<BoundedBody>{
+  return boundedBody(request,maxBytes,validMultipart);
 }
 
 async function boundedBody(request:Request,maxBytes:number,matches:(value:string)=>boolean):Promise<BoundedBody>{

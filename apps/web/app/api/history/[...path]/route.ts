@@ -15,3 +15,4 @@ export async function POST(request:NextRequest,ctx:{params:Promise<{path:string[
 
 export const PUT=POST;
 export const PATCH=POST;
+export const DELETE=POST;
