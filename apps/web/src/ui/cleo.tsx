@@ -12,6 +12,7 @@ import {BidiText} from './answer-markdown';
 import {amountInToman,CurrencyInput} from './money-field';
 import {persianError} from './persian-errors';
 import {academyHref} from './shell-icons';
+import {panelFlags} from './panel-slots';
 import {ModalActions,UnifiedModal} from './unified-modal';
 
 type Health={kind:'financial_health';score:number;monthly_surplus_toman:string;dti:number|null;emergency_coverage_months:number|null};
@@ -133,13 +134,13 @@ export const QUICK_COACH_TOOLS=[
 ] as const;
 export function CoachQuickActions({onPick,disabled=false}:{onPick:(tool:CoachTool|'record',title:string)=>void;disabled?:boolean}){
   return <div className="mx-auto mb-2 flex max-w-[52rem] flex-wrap gap-1.5" aria-label="اقدام‌های سریع مربی">
-    {QUICK_COACH_TOOLS.map(({tool,title,icon:Glyph,tone})=><Button variant="outline" key={tool} className="min-h-11 rounded-full bg-white px-2.5 text-xs text-foreground"
+    {QUICK_COACH_TOOLS.filter(item=>item.tool!=='lesson'||panelFlags.learning).map(({tool,title,icon:Glyph,tone})=><Button variant="outline" key={tool} className="min-h-11 rounded-full bg-white px-2.5 text-xs text-foreground"
       disabled={disabled} onClick={()=>onPick(tool,title)}><Glyph className={tone} aria-hidden="true" strokeWidth={1.85}/>{title}</Button>)}
   </div>;
 }
 
 export function coachLesson(hash:string){
-  if(!hash.startsWith('#coach/'))return undefined;
+  if(!panelFlags.learning||!hash.startsWith('#coach/'))return undefined;
   const parts=hash.split('/').slice(1);
   return (parts.length===1||parts.length===3)&&parts.every(part=>codes.test(part))?parts:undefined;
 }
@@ -206,7 +207,7 @@ function MicroQuiz({widget}:{widget:Quiz}){
     {selected!==undefined&&<p role="status" className={cn('my-2 text-sm',selected===widget.correct?'text-emerald-800':'text-red-800')}>
       <strong>{selected===widget.correct?'درست است. ':'این گزینه درست نیست. '}</strong>{widget.explanation}
     </p>}
-    <Button asChild variant="outline" className="mt-2"><a href={academyHref(...widget.lesson)}>باز کردن درس کامل</a></Button>
+    {panelFlags.learning&&<Button asChild variant="outline" className="mt-2"><a href={academyHref(...widget.lesson)}>باز کردن درس کامل</a></Button>}
   </>;
 }
 

@@ -1,5 +1,7 @@
 'use client';
 
+import {panelStyles} from './panel-slots';
+
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Check,PenLine,Wallet} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -30,11 +32,11 @@ export function UsageMeter({label,used,limit}:{label:string;used:number;limit:nu
 
 export function BillingUsageCard({usage}:{usage:BillingUsage}){
   return <Card>
-    <CardHeader><CardTitle className="flex flex-wrap items-center gap-2"><Wallet size={19}/>پلن فعال
+    <CardHeader><CardTitle className="flex min-w-0 flex-wrap items-center gap-2"><Wallet size={19}/>پلن فعال
       <Badge variant="success">{usage.plan.title}</Badge>
       {usage.subscription?.mode==='sandbox'&&<Badge variant="reference">آزمایشی</Badge>}
     </CardTitle></CardHeader>
-    <CardContent className="grid gap-3">
+    <CardContent className={panelStyles.cardContent}>
       <p className="text-sm text-muted">بازهٔ مصرف ماهانه <bdi>{usage.period_start}</bdi> تا <bdi>{usage.period_end}</bdi></p>
       <UsageMeter label="تعداد پرسش" used={usage.questions} limit={usage.plan.question_limit}/>
       <UsageMeter label="توکن" used={usage.tokens} limit={usage.plan.token_limit}/>
@@ -47,7 +49,7 @@ export function BillingUsageCard({usage}:{usage:BillingUsage}){
 
 export function BillingPlanCard({plan,activeTier,busy,onUpgrade}:{plan:BillingPlan;activeTier:number;busy:boolean;onUpgrade:()=>void}){
   return <Card asChild><article className="grid gap-3 p-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className={panelStyles.header}>
       <CardTitle>{plan.title}</CardTitle>{plan.tier===activeTier&&<Badge variant="success">پلن فعال</Badge>}
     </div>
     <p className="font-semibold">{number.format(plan.price_toman)} تومان <span className="text-sm font-normal text-muted">در ماه</span></p>
@@ -127,19 +129,19 @@ export function BillingPanel({csrf,onUsage}:{csrf:string;onUsage?:(usage:Billing
   }
   // Existing pending orders can be resumed after a refresh or a provider redirect.
   const pending=orders.filter(order=>order.status==='pending');
-  return <div dir="rtl" className="grid min-w-0 gap-4">
+  return <div dir="rtl" className={panelStyles.root}>
     {loading?<p role="status">در حال بارگیری پلن و پرداخت‌ها…</p>:<>
       {usage&&<BillingUsageCard usage={usage}/>}
       {error&&<div role="alert" className="grid gap-2"><p>{error}</p><Button variant="outline" disabled={busy} onClick={()=>setRefresh(value=>value+1)}>به‌روزرسانی وضعیت</Button></div>}
       {notice&&<p role="status" className="text-progress">{notice}</p>}
       {pending.length>0&&<section aria-label="سفارش‌های در انتظار" className="grid gap-2">
         <h3 className="font-semibold">پرداخت‌های در انتظار</h3>
-        {pending.map(order=><Card key={order.id}><CardContent className="grid gap-3">
-          <div className="flex flex-wrap gap-2"><Badge variant="outline">{paymentLabels[order.status]}</Badge>
+        {pending.map(order=><Card key={order.id}><CardContent className={panelStyles.cardContent}>
+          <div className={panelStyles.actions}><Badge variant="outline">{paymentLabels[order.status]}</Badge>
             <Badge variant="reference">{order.mode==='sandbox'?'پرداخت آزمایشی':'درگاه پرداخت'}</Badge></div>
           <p>{plans.find(plan=>plan.code===order.plan_code)?.title??order.plan_code} · {number.format(order.amount_toman)} تومان</p>
           {order.mode==='sandbox'&&<p className="text-sm text-muted">در تأیید آزمایشی هیچ مبلغی دریافت نمی‌شود.</p>}
-          <div className="flex flex-wrap gap-2">
+          <div className={panelStyles.actions}>
             {order.mode==='gateway'&&order.checkout_url&&/^https:\/\//.test(order.checkout_url)&&<Button asChild variant="outline"><a href={order.checkout_url}>ادامه در درگاه پرداخت</a></Button>}
             <Button disabled={busy||!order.authority} onClick={()=>void confirm(order,'verified')}>{order.mode==='sandbox'?'تأیید پرداخت آزمایشی':'بررسی نتیجهٔ پرداخت'}</Button>
             {order.mode==='sandbox'&&<Button variant="outline" disabled={busy||!order.authority} onClick={()=>void confirm(order,'cancelled')}>لغو سفارش</Button>}
@@ -148,7 +150,7 @@ export function BillingPanel({csrf,onUsage}:{csrf:string;onUsage?:(usage:Billing
       </section>}
       {usage&&<section className="grid gap-3" aria-label="مقایسه پلن‌ها">
         <h3 className="font-semibold">مقایسهٔ پلن‌ها</h3>
-        <div className="grid gap-3 sm:grid-cols-2">{plans.map(plan=><BillingPlanCard key={plan.code} plan={plan}
+        <div className={panelStyles.grid}>{plans.map(plan=><BillingPlanCard key={plan.code} plan={plan}
           activeTier={usage.plan.tier} busy={busy||pending.length>0} onUpgrade={()=>void start(plan)}/>)}</div>
       </section>}
       {orders.some(order=>order.status!=='pending')&&<section className="grid gap-2">
@@ -201,12 +203,12 @@ export function BillingAdminPanel({csrf}:{csrf:string}){
     }catch(cause){setEditError(persianError(cause));}
     finally{setBusy(false);}
   }
-  return <div dir="rtl" className="grid gap-3">
-    <h2 className="text-lg font-semibold">مدیریت پلن‌ها و سقف مصرف</h2>
+  return <div dir="rtl" className={panelStyles.root}>
+    <h2 className={panelStyles.title}>مدیریت پلن‌ها و سقف مصرف</h2>
     {loading&&<p role="status">در حال بارگیری پلن‌ها…</p>}
     {error&&<div role="alert" className="grid gap-2"><p>{error}</p><Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>تلاش مجدد</Button></div>}
     {notice&&<p role="status">{notice}</p>}
-    <div className="grid gap-3 sm:grid-cols-2">{plans.map(plan=><Card key={plan.code}><CardContent className="grid gap-2">
+    <div className={panelStyles.grid}>{plans.map(plan=><Card key={plan.code}><CardContent className={panelStyles.cardContent}>
       <CardTitle>{plan.title}</CardTitle>
       <p>پرسش {number.format(plan.question_limit)} · توکن {number.format(plan.token_limit)}</p>
       <p>{number.format(plan.price_toman)} تومان</p>

@@ -1,5 +1,7 @@
 'use client';
 
+import {panelStyles} from './panel-slots';
+
 import {useEffect,useState} from 'react';
 import {Search} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -13,10 +15,10 @@ const pageSize=20;
 
 export function QaBankEntryCard({item}:{item:QaBankEntry}){
   return <Card>
-    <CardHeader><CardTitle className="break-words">{item.question}</CardTitle></CardHeader>
-    <CardContent className="grid gap-3">
-      <p className="whitespace-pre-wrap break-words leading-7">{item.answer}</p>
-      <div className="flex flex-wrap items-center gap-2 text-sm"><span className="break-words">{item.source_title}</span>
+    <CardHeader><CardTitle className="min-w-0 wrap-anywhere">{item.question}</CardTitle></CardHeader>
+    <CardContent className={panelStyles.cardContent}>
+      <p className="min-w-0 whitespace-pre-wrap wrap-anywhere leading-7">{item.answer}</p>
+      <div className="flex min-w-0 flex-wrap items-center gap-2 text-sm"><span className="min-w-0 wrap-anywhere">{item.source_title}</span>
         <Badge variant="outline">{enrichmentCreditLabels[item.credit_role]}</Badge></div>
     </CardContent>
   </Card>;
@@ -42,9 +44,9 @@ export function QaBankPanel(){
     return ()=>controller.abort();
   },[query,offset,refresh]);
 
-  return <div dir="rtl" className="grid min-w-0 gap-4">
-    <h2 className="text-xl font-semibold">بانک سؤالات</h2>
-    <form className="flex flex-wrap items-end gap-2" onSubmit={event=>{
+  return <div dir="rtl" className={panelStyles.root}>
+    <h2 className={panelStyles.title}>بانک سؤالات</h2>
+    <form className="flex min-w-0 flex-wrap items-end gap-2" onSubmit={event=>{
       event.preventDefault();setQuery(search.trim());setOffset(0);setRefresh(value=>value+1);
     }}>
       <label className="grid min-w-0 flex-1 gap-1">جست‌وجوی پرسش و پاسخ
@@ -57,7 +59,7 @@ export function QaBankPanel(){
     </div>:<>
       {!items.length&&<p>پرسش منتشرشده‌ای یافت نشد.</p>}
       {items.map(item=><QaBankEntryCard key={item.id} item={item}/>)}
-      <nav aria-label="صفحه‌بندی بانک سؤالات" className="flex flex-wrap items-center justify-between gap-2">
+      <nav aria-label="صفحه‌بندی بانک سؤالات" className={panelStyles.header}>
         <Button variant="outline" disabled={!offset} onClick={()=>setOffset(value=>Math.max(0,value-pageSize))}>صفحهٔ قبل</Button>
         <span>صفحهٔ {(offset/pageSize+1).toLocaleString('fa-IR')}</span>
         <Button variant="outline" disabled={!hasNext||offset+pageSize>100000} onClick={()=>setOffset(value=>value+pageSize)}>صفحهٔ بعد</Button>

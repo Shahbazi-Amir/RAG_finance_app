@@ -21,6 +21,7 @@ import {AnswerMarkdown} from './answer-markdown';
 import {BidiText,ChatUiCards,CoachCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from './coach-panels';
 import type {CoachAccess} from './admin-panels';
 import {ChatAssessmentCard} from './assessment-hub-panel';
+import {availablePanels,panelSections,panelEnabled,panelSlots,isPagePanel,type PagePanel} from './panel-slots';
 import {readResponseDisplaySettings,responseSeconds,responseWaitingLabel,trackResponseWaiting,
   type ResponseDisplaySettings,type WaitingStageSeconds} from './response-display';
 import {OwnerFence} from './owner-fence';
@@ -215,7 +216,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const [coachTarget,setCoachTarget]=useState<string>();
   const [chatAssessmentPack,setChatAssessmentPack]=useState<string>();
   const [assessmentRevision,setAssessmentRevision]=useState(0);
-  const [coachTab,setCoachTab]=useState<CoachTab>('chat');
+  const [coachTab,setCoachTab]=useState<PagePanel>('chat');
   const [coachAccess,setCoachAccess]=useState<{session:string;access:CoachAccess}|null>(null);
   const [visitedTabs,setVisitedTabs]=useState<ReadonlySet<CoachTab>>(new Set(['chat']));
   const [list,setList]=useState<ListData>({items:[],next:null,more:false});
@@ -1319,7 +1320,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       window.removeEventListener('focus',refreshAccess);
     };
   },[canLoadAccess,logoutCsrf]);
-  const currentCoachTab=(coachTab==='admin'&&!canAdmin||coachTab==='hr'&&!organizations.length||coachTab==='specialist'&&!canReview||coachTab==='enrichment'&&!canAdmin&&!canReview||coachTab==='qa-bank'&&!canLoadAccess)?'chat':coachTab;
+  const coachNavTabs=availablePanels({authenticated:canLoadAccess,admin:canAdmin,specialist:canReview,hr:organizations.length>0});
+  const currentCoachTab=coachNavTabs.includes(coachTab)?coachTab:'chat';
+  const navigationActive:CoachTab=planOpen?'billing':supportOpen?'support':currentCoachTab;
 
   const onboarding=useRef<HTMLDialogElement>(null);
   const [lesson,setLesson]=useState<string[]>();
@@ -1438,8 +1441,6 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     if(pane)pane.scrollTop=pane.scrollHeight;
   },[coachTurns,currentCoachTab]);
   const context=useCoachContext(canLoadAccess?logoutCsrf:undefined,currentCoachTab,actionsRevision);
-  const coachNavTabs=(Object.keys(coachTabs) as CoachTab[]).filter(tab=>
-    (tab!=='admin'||canAdmin)&&(tab!=='hr'||organizations.length>0)&&(tab!=='specialist'||canReview)&&(tab!=='enrichment'||canAdmin||canReview)&&(tab!=='qa-bank'||canLoadAccess));
 
   const messagesFor=verifiedPage?threads[selected]:undefined;
   const renderedIds=new Set(messagesFor?.items.map(m=>m.id)??[]);
@@ -1510,6 +1511,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         return;
       }
       if(!hash.startsWith('#academy/'))return;
+      if(!panelEnabled('learning')){history.replaceState(history.state,'',location.pathname+location.search);setCoachTab('chat');return;}
       setLesson(undefined);
       setVisitedTabs(previous=>previous.has('learning')?previous:new Set([...previous,'learning']));
       setCoachTab('learning');setMobileOpen(false);
@@ -1519,6 +1521,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   },[]);
 
   function openCoachTab(tab:CoachTab,prepare?:()=>void,academyRoute=academyHref('financial'),keepDrawer=false){
+    if(!coachNavTabs.includes(tab))return;
+    if(panelSlots[tab].surface==='account'){switchCoachTab(tab,keepDrawer);return;}
     const leave=()=>{
       if(tab==='learning')location.hash=academyRoute;
       else if(location.hash.startsWith('#academy')||location.hash.startsWith('#coach'))history.replaceState(history.state,'',location.pathname+location.search);
@@ -1527,10 +1531,18 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     else leave();
   }
   function switchCoachTab(tab:CoachTab,keepDrawer=false){
-    if(tab==='admin'||tab==='hr'||tab==='specialist'){
+    if(!coachNavTabs.includes(tab))return;
+    if(tab==='billing'||tab==='support'){
+      setMobileOpen(false);
+      if(tab==='billing'){setPlanOpen(true);planDialog.current?.showModal();}
+      else{setSupportOpen(true);supportDialog.current?.showModal();}
+      return;
+    }
+    if(panelSlots[tab].surface==='workspace'){
       window.location.assign('/workspace/'+tab);
       return;
     }
+    if(!isPagePanel(tab))return;
     if(!keepDrawer)setMobileOpen(false);
     if(tab===currentCoachTab)return;
     const pane=messageLog.current;
@@ -1707,7 +1719,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </nav>
         </div>
         </div>
-        <CoachNavigation tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab} score={context?.score} learning={context?.learning} onCourseNavigate={href=>openCoachTab('learning',undefined,href)}/>
+        <CoachNavigation tabs={coachNavTabs} active={navigationActive} onNavigate={openCoachTab} score={context?.score} learning={context?.learning} onCourseNavigate={href=>openCoachTab('learning',undefined,href)}/>
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf} ref={sessionsDialog}/>}
@@ -1754,14 +1766,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       }}>
       <div className="account-menu-heading"><span className="account-avatar" aria-hidden="true">{avatar}</span>
         <span className="account-identity"><bdi>{displayName}</bdi><small>{billingTitle||'پلن و مصرف'}</small></span></div>
-      <button type="button" role="menuitem" onClick={()=>accountAction(()=>{setPlanOpen(true);planDialog.current?.showModal();})}>پلن</button>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>openCoachTab('billing'))}>{coachTabs.billing}</button>
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>personalDialog.current?.showModal())}>شخصی‌سازی</button>
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>profileDialog.current?.showModal())}>پروفایل</button>
       <button type="button" role="menuitem" onClick={()=>openSettings('archive')}>تنظیمات</button>
       <Button variant="ghost" className="focus-toggle" role="menuitemcheckbox" aria-checked={focus}
         onClick={()=>{setAccountMenu(null);setFocus(!focus);setMobileOpen(false);}}><Icon name="focus"/> حالت تمرکز</Button>
       <hr/>
-      <button type="button" role="menuitem" onClick={()=>accountAction(()=>{setSupportOpen(true);supportDialog.current?.showModal();})}>پشتیبانی</button>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>openCoachTab('support'))}>{coachTabs.support}</button>
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
@@ -1934,9 +1946,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </h1>
         <CoachContextStrip context={context} onNavigate={openCoachTab} onOnboarding={canUseCoach?openOnboarding:undefined}/>
       </header>
-      {(['profile','assessment','actions','learning','qa-bank','enrichment'] as const).map(section=>
-        (section!=='enrichment'||canAdmin||canReview)&&
-        (section==='enrichment'||section==='qa-bank'?currentCoachTab===section:visitedTabs.has(section))&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
+      {panelSections.map(section=>
+        coachNavTabs.includes(section)&&
+        (section==='enrichment'||section==='qa-bank'||section==='ledger'?currentCoachTab===section:visitedTabs.has(section))&&<section key={section} id={'coach-panel-'+section} className="coach-scroll"
           hidden={currentCoachTab!==section} aria-label={coachTabs[section]}>
           <div className="coach-panel"><CoachPanel key={section+':'+(section===currentCoachTab?coachTarget??'':'')+':'+(section==='actions'?actionsRevision:section==='assessment'?assessmentRevision:'')}
             section={section} exitGuard={assessmentExit} hasAssessment={context?.hasAssessment} accountName={accountName}
@@ -2121,7 +2133,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </div>
       {canUseCoach&&logoutCsrf&&<OnboardingWizard csrf={logoutCsrf} auto={currentCoachTab==='chat'&&context?.hasSnapshot===false}
         dialogRef={onboarding} onComplete={welcome} conversationId={selected.startsWith('draft:')?null:selected}/>}
-      <CoachNavigation mobile tabs={coachNavTabs} active={currentCoachTab} onNavigate={openCoachTab}/>
+      <CoachNavigation mobile tabs={coachNavTabs} active={navigationActive} onNavigate={openCoachTab}
+        onOpenMore={()=>setMobileOpen(value=>!value)} drawerId="product-chat-sidebar" drawerOpen={mobileOpen}/>
     </section>
   </main>;
 }

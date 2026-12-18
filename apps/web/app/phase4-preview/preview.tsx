@@ -8,6 +8,7 @@ import {ChatAssessmentCard} from '../../src/ui/assessment-hub-panel';
 import {BillingPanel} from '../../src/ui/billing-panel';
 import {SupportPanel} from '../../src/ui/support-panel';
 import {UnifiedModal} from '../../src/ui/unified-modal';
+import {availablePanels,panelEnabled,panelSlots,isPagePanel,type PagePanel} from '../../src/ui/panel-slots';
 import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from '../../src/ui/coach-panels';
 import {tomanLabel} from '../../src/ui/money-field';
 import {ChatMenu,CopyMessage,FolderMenu,sendOnEnter} from '../../src/ui/chat-controls';
@@ -16,7 +17,6 @@ import {api,decodeChatUiCards,failureLabel,HistoryFailure,type ChatUiCard} from 
 
 const actor='member-1' as const;
 type Actor=typeof actor;
-const tabs:CoachTab[]=['chat','profile','assessment','actions','learning','qa-bank'];
 type Turn={id:string;question:string;reply?:string;cards:ChatUiCard[];widgets?:Widget[];tool?:CoachTool;lesson?:string[];quick?:string;history?:string[];connected?:boolean;
   error?:string;destination?:'assessment'|'actions';proposal?:Proposal};
 type Thread={id:string;turns:Turn[];folder?:string;title?:string;pinned?:boolean;archived?:boolean;deleted?:boolean};
@@ -84,11 +84,12 @@ function threadTitle(thread:Thread){
 }
 
 export default function Preview(){
-  const [tab,setTab]=useState<'chat'|'profile'|'assessment'|'actions'|'learning'|'qa-bank'>('chat');
+  const [tab,setTab]=useState<PagePanel>('chat');
   const [coachTarget,setCoachTarget]=useState<string>();
   const [chatAssessmentPack,setChatAssessmentPack]=useState<string>();
   const assessmentExit=useRef<AssessmentExitGuard['current']>(null);
   const [access,setAccess]=useState(false);
+  const tabs=availablePanels({authenticated:access});
   const [connected,setConnected]=useState(true);
   const [drafts,setDrafts]=useState<Record<string,string>>({});
   const [threads,setThreads]=useState<Partial<Record<Actor,Thread[]>>>({});
@@ -197,14 +198,24 @@ export default function Preview(){
       if(hash==='#coach'||hash.startsWith('#coach/')){
         setLesson(coachLesson(hash));setTab('chat');setMobileOpen(false);
         if(hash!=='#coach')requestAnimationFrame(()=>questionInput.current?.focus({preventScroll:true}));
-      }else if(hash.startsWith('#academy/')){setLesson(undefined);setTab('learning');setMobileOpen(false);}
+      }else if(hash.startsWith('#academy/')){
+        if(!panelEnabled('learning')){history.replaceState(history.state,'',location.pathname+location.search);setTab('chat');return;}
+        setLesson(undefined);setTab('learning');setMobileOpen(false);
+      }
     };
     sync();window.addEventListener('hashchange',sync);
     return ()=>window.removeEventListener('hashchange',sync);
   },[]);
 
   function navigate(value:CoachTab,prepare?:()=>void,academyRoute=academyHref('financial')){
-    if(value==='admin'||value==='hr'||value==='specialist'||value==='enrichment')return;
+    if(!tabs.includes(value))return;
+    if(panelSlots[value].surface==='account'){
+      closeMenu();setMobileOpen(false);
+      if(value==='billing'){setPlanOpen(true);planDialog.current?.showModal();}
+      else if(value==='support'){setSupportOpen(true);supportDialog.current?.showModal();}
+      return;
+    }
+    if(!isPagePanel(value))return;
     const leave=()=>{
       if(value==='learning')location.hash=academyRoute;
       else if(location.hash.startsWith('#academy')||location.hash.startsWith('#coach'))history.replaceState(history.state,'',location.pathname+location.search);
@@ -436,7 +447,7 @@ export default function Preview(){
             {visibleThreads.filter(item=>!item.folder).map(conversationRow)}
           </details>
         </div>
-        <CoachNavigation tabs={tabs} active={tab} onNavigate={navigate} score={context?.score} learning={context?.learning} onCourseNavigate={href=>navigate('learning',undefined,href)}/>
+        <CoachNavigation tabs={tabs} active={planOpen?'billing':supportOpen?'support':tab} onNavigate={navigate} score={context?.score} learning={context?.learning} onCourseNavigate={href=>navigate('learning',undefined,href)}/>
       </div>
       <footer className="history-sidebar-bottom">
         <button type="button" className="account-trigger" aria-label="حساب کاربری" title="حساب کاربری" aria-haspopup="menu" aria-expanded={menu?.kind==='account'}
@@ -466,8 +477,8 @@ export default function Preview(){
       </ChatMenu>;
     })()}
     {menu?.kind==='account'&&<ChatMenu trigger={menu.trigger} label="حساب کاربری" onClose={closeMenu}>
-      <Button variant="ghost" role="menuitem" onClick={()=>{closeMenu();setPlanOpen(true);planDialog.current?.showModal();}}>پلن و مصرف</Button>
-      <Button variant="ghost" role="menuitem" onClick={()=>{closeMenu();setSupportOpen(true);supportDialog.current?.showModal();}}>پشتیبانی</Button>
+      <Button variant="ghost" role="menuitem" onClick={()=>navigate('billing')}>{coachTabs.billing}</Button>
+      <Button variant="ghost" role="menuitem" onClick={()=>navigate('support')}>{coachTabs.support}</Button>
       <Button variant="ghost" className="focus-toggle" role="menuitemcheckbox" aria-checked={focus}
         onClick={()=>{closeMenu();setFocus(!focus);setMobileOpen(false);}}><Icon name="focus"/> حالت تمرکز</Button>
       <button type="button" role="menuitem" onClick={()=>{closeMenu();archiveDialog.current?.showModal();}}>گفت‌وگوهای بایگانی‌شده</button>
@@ -570,7 +581,8 @@ export default function Preview(){
           onChatAssessment={pack=>navigate('chat',()=>setChatAssessmentPack(pack))} onLessonLink={link=>navigate(link.section,()=>setCoachTarget(link.code))}/></div>}
       </section>}
       {access&&<OnboardingWizard csrf="preview" auto={tab==='chat'&&context?.hasSnapshot===false} dialogRef={onboarding} onComplete={welcome}/>}
-      <CoachNavigation mobile tabs={tabs} active={tab} onNavigate={navigate}/>
+      <CoachNavigation mobile tabs={tabs} active={planOpen?'billing':supportOpen?'support':tab} onNavigate={navigate}
+        onOpenMore={()=>setMobileOpen(value=>!value)} drawerId="preview-rail" drawerOpen={mobileOpen}/>
     </section>
   </main>;
 }

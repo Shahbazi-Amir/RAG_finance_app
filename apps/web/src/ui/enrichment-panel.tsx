@@ -1,5 +1,7 @@
 'use client';
 
+import {panelStyles} from './panel-slots';
+
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {FilePlus,PenLine,RefreshCw,Sparkles} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -30,15 +32,15 @@ export function EnrichmentDraftCard({item,busy,onEdit,onGate}:{
 }){
   const gate=enrichmentGateByStatus[item.status];
   return <Card>
-    <CardHeader><CardTitle className="break-words">{item.question}</CardTitle></CardHeader>
-    <CardContent className="grid gap-3">
-      <div className="flex flex-wrap gap-2">
+    <CardHeader><CardTitle className="min-w-0 wrap-anywhere">{item.question}</CardTitle></CardHeader>
+    <CardContent className={panelStyles.cardContent}>
+      <div className={panelStyles.actions}>
         <Badge variant={item.status==='published'?'success':'reference'}>{statuses[item.status]}</Badge>
         <Badge variant="outline">{kinds[item.kind]}</Badge>
       </div>
-      <p className="whitespace-pre-wrap break-words">{item.content}</p>
+      <p className="min-w-0 whitespace-pre-wrap wrap-anywhere">{item.content}</p>
       <p className="text-sm text-muted break-words">{item.source_title} · {enrichmentCreditLabels[item.credit_role]}</p>
-      <div className="flex flex-wrap gap-2">
+      <div className={panelStyles.actions}>
         {item.status==='draft'&&<Button variant="outline" disabled={busy} aria-label={'ویرایش '+item.question}
           onClick={onEdit}><PenLine/>ویرایش</Button>}
         <Button disabled={busy} variant={item.status==='published'?'outline':'default'}
@@ -107,9 +109,9 @@ export function EnrichmentPanel({csrf}:{csrf:string}){
     }finally{setBusy(false);}
   }
 
-  return <div dir="rtl" className="grid min-w-0 gap-4">
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-xl font-semibold">غنی‌سازی دانش</h2>
+  return <div dir="rtl" className={panelStyles.root}>
+    <div className={panelStyles.header}>
+      <h2 className={panelStyles.title}>غنی‌سازی دانش</h2>
       <Button variant="outline" disabled={busy||loading} onClick={()=>void run(()=>Promise.resolve(),'فهرست به‌روز شد.')}>
         <RefreshCw/>به‌روزرسانی
       </Button>
@@ -117,18 +119,18 @@ export function EnrichmentPanel({csrf}:{csrf:string}){
     {error&&<p role="alert" className="text-sm text-red-700">{error}</p>}
     {notice&&<p role="status" className="text-sm text-progress">{notice}</p>}
     {loading?<p role="status">در حال بارگیری…</p>:<Tabs defaultValue="queue" dir="rtl">
-      <TabsList className="flex w-full flex-wrap">
+      <TabsList className="flex h-auto w-full max-w-full flex-wrap justify-start">
         <TabsTrigger value="queue">صف سؤالات بی‌پاسخ</TabsTrigger>
         <TabsTrigger value="drafts">پیش‌نویس‌ها</TabsTrigger>
       </TabsList>
-      <TabsContent value="queue" className="grid gap-3">
+      <TabsContent value="queue" className={panelStyles.cardContent}>
         {!queue.length&&<p>سؤالی در صف ثبت نشده است.</p>}
         {queue.map(item=><Card key={item.id}>
-          <CardHeader><CardTitle className="break-words">{item.question}</CardTitle></CardHeader>
-          <CardContent className="grid gap-3">
-            <div className="flex flex-wrap gap-2"><Badge variant="outline">{queueStatuses[item.status]}</Badge>
+          <CardHeader><CardTitle className="min-w-0 wrap-anywhere">{item.question}</CardTitle></CardHeader>
+          <CardContent className={panelStyles.cardContent}>
+            <div className={panelStyles.actions}><Badge variant="outline">{queueStatuses[item.status]}</Badge>
               <Badge variant="outline">{item.occurrences.toLocaleString('fa-IR')} بار بی‌پاسخ</Badge></div>
-            <div className="flex flex-wrap gap-2">
+            <div className={panelStyles.actions}>
               <Button disabled={busy} onClick={()=>open(newEditor('approved_answer',item))}><FilePlus/>تبدیل به پیش‌نویس</Button>
               {item.status!=='handled'&&<Button variant="outline" disabled={busy} onClick={()=>void run(()=>enrichmentApi.setQueueStatus(csrf,item.id,'handled'),'وضعیت صف ذخیره شد.')}>رسیدگی شد</Button>}
               {item.status!=='dismissed'&&<Button variant="outline" disabled={busy} onClick={()=>void run(()=>enrichmentApi.setQueueStatus(csrf,item.id,'dismissed'),'وضعیت صف ذخیره شد.')}>کنار گذاشتن</Button>}
@@ -137,8 +139,8 @@ export function EnrichmentPanel({csrf}:{csrf:string}){
           </CardContent>
         </Card>)}
       </TabsContent>
-      <TabsContent value="drafts" className="grid gap-3">
-        <div className="flex flex-wrap gap-2">
+      <TabsContent value="drafts" className={panelStyles.cardContent}>
+        <div className={panelStyles.actions}>
           <Button disabled={busy} onClick={()=>open(newEditor('approved_answer'))}><FilePlus/>پیش‌نویس پاسخ</Button>
           <Button variant="outline" disabled={busy} onClick={()=>open(newEditor('new_source'))}><FilePlus/>پیش‌نویس منبع جدید</Button>
         </div>
@@ -150,7 +152,7 @@ export function EnrichmentPanel({csrf}:{csrf:string}){
     </Tabs>}
     <UnifiedModal ref={dialog} title={editor.id?'ویرایش پیش‌نویس':'ساخت پیش‌نویس'}>
       <form className="grid gap-4" onSubmit={save}>
-        {!editor.id&&<div role="group" aria-label="مسیر غنی‌سازی" className="flex flex-wrap gap-2">
+        {!editor.id&&<div role="group" aria-label="مسیر غنی‌سازی" className={panelStyles.actions}>
           {Object.entries(kinds).map(([kind,label])=><Button key={kind} disabled={busy} variant={editor.kind===kind?'default':'outline'}
             aria-pressed={editor.kind===kind} onClick={()=>setEditor(old=>({...old,kind:kind as EnrichmentKind}))}>{label}</Button>)}
         </div>}
@@ -161,7 +163,7 @@ export function EnrichmentPanel({csrf}:{csrf:string}){
         <label className="grid gap-1">عنوان منبع<Input required maxLength={500} value={editor.fields.source_title} disabled={busy} onChange={event=>field('source_title',event.target.value)}/></label>
         <div role="group" aria-label="نقش اعتبار منبع" className="grid gap-2">
           <span>نقش اعتبار منبع</span>
-          <div className="flex flex-wrap gap-2">{Object.entries(enrichmentCreditLabels).map(([credit,label])=><Button key={credit}
+          <div className={panelStyles.actions}>{Object.entries(enrichmentCreditLabels).map(([credit,label])=><Button key={credit}
             disabled={busy} variant={editor.fields.credit_role===credit?'default':'outline'} aria-pressed={editor.fields.credit_role===credit}
             onClick={()=>field('credit_role',credit as EnrichmentFields['credit_role'])}>{label}</Button>)}</div>
         </div>

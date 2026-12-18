@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs';
 import {createRequire} from 'node:module';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
+import {panelSlots,panelStyles,panelSections,panelTitle,panelEnabled,availablePanels,navigationPanels,workspacePanels,isPagePanel} from '../../../apps/web/src/ui/panel-slots.ts';
 
 const web=path=>readFileSync(new URL('../../../apps/web/'+path,import.meta.url),'utf8');
 
@@ -53,7 +54,9 @@ test('financial panels expose a unified dashboard modal, staged import and singl
   const navigation=panels.slice(panels.indexOf('export function CoachNavigation'),panels.indexOf('type ContextTask'));
   assert.doesNotMatch(navigation,/پرونده مالی من|FinancialTabs/);
   assert.match(navigation,/railTabs\.map[\s\S]*?onNavigate\(tab\)[\s\S]*?tab==='profile'&&<Badge[^>]*className="rail-label/);
-  assert.match(panels,/profile:'داشبورد مالی من'[^]*assessment:'آزمون‌ها و ارزیابی'[^]*actions:'برنامه اقدام و کاربرگ‌ها'/);
+  assert.equal(panelSlots.profile.title,'داشبورد مالی من');
+  assert.equal(panelSlots.assessment.title,'آزمون‌ها و ارزیابی');
+  assert.equal(panelSlots.actions.title,'برنامه اقدام و کاربرگ‌ها');
 });
 
 test('Persian prose isolates negative amounts and percentages as left-to-right tokens',()=>{
@@ -187,7 +190,8 @@ test('learning uses the full-width shell, dedicated sidebar progress and shared 
   assert.match(shell,/\.coach-scroll\{width:100%;flex:1;min-height:0;overflow-y:auto/);
   assert.match(shell,/\.coach-panel\{height:auto;overflow:visible/);
   const panels=web('src/ui/coach-panels.tsx');
-  assert.match(panels,/financialTabs=\['profile','assessment','actions','learning'\]/);
+  assert.equal(panelSlots.learning.flag,'learning');
+  assert.ok(navigationPanels(availablePanels({authenticated:true},{learning:true,worksheets:true}),false,{learning:true,worksheets:true}).includes('learning'));
   assert.match(panels,/aria-label="تعداد دوره‌ها"/);
   const learning=web('src/ui/learning-panel.tsx');
   assert.match(learning,/api\('learning\/activity','POST'/);
@@ -220,4 +224,74 @@ test('academy uses the shared kit and reserves fullscreen for video',()=>{
   for(const color of ['#f5f7fb','#ffffff','#e2e8f0','#0f172a','#64748b','#1d4ed8','#059669','#d97706']){
     assert.ok(styles.includes(color),color);
   }
+});
+
+test('panel registry keeps authorized destinations and a bounded mobile primary row',()=>{
+  const flags={learning:true,worksheets:true};
+  const member=availablePanels({authenticated:true},flags);
+  assert.deepEqual(member,['chat','profile','ledger','assessment','actions','learning','qa-bank','billing','support']);
+  assert.deepEqual(navigationPanels(member,true,flags),['chat','profile','assessment','actions']);
+  const drawer=navigationPanels(member,false,flags);
+  for(const key of ['ledger','qa-bank','assessment','billing','support','learning'])assert.ok(drawer.includes(key));
+  const admin=availablePanels({authenticated:true,admin:true,hr:true},flags);
+  assert.ok(admin.includes('enrichment')&&admin.includes('admin'));
+  assert.ok(!admin.includes('hr')&&!admin.includes('specialist'));
+  const specialist=availablePanels({authenticated:true,specialist:true},flags);
+  assert.ok(specialist.includes('enrichment')&&specialist.includes('specialist')&&!specialist.includes('admin'));
+  assert.ok(availablePanels({authenticated:true,hr:true},flags).includes('hr'));
+  assert.ok(!availablePanels({authenticated:false,admin:true,specialist:true,hr:true},flags).includes('enrichment'));
+  assert.equal(isPagePanel('ledger'),true);
+  assert.equal(isPagePanel('billing'),false);
+  assert.equal(isPagePanel('support'),false);
+  assert.ok(panelSections.includes('ledger')&&!panelSections.includes('billing'));
+  for(const key of member)assert.ok(panelSlots[key].icon&&panelTitle(key,flags));
+  for(const path of ['src/ui/product-chat.tsx','app/phase4-preview/preview.tsx']){
+    const source=web(path);
+    assert.match(source,/<CoachNavigation mobile[^]*?onOpenMore=/);
+    assert.match(source,/availablePanels\(/);
+    assert.match(source,/panelSlots\[.*\]\.surface==='account'/);
+  }
+  assert.match(web('src/ui/coach-panels.tsx'),/initiallyExpanded/);
+});
+
+test('optional flags hide learning and worksheet UI while preserving actions',()=>{
+  const flags={learning:false,worksheets:false};
+  const member=availablePanels({authenticated:true},flags);
+  assert.ok(!member.includes('learning'));
+  assert.ok(member.includes('actions'));
+  assert.equal(panelEnabled('learning',flags),false);
+  assert.equal(panelTitle('actions',flags),'برنامه اقدام');
+  assert.ok(!navigationPanels(['chat','learning','actions'],false,flags).includes('learning'));
+  const panels=web('src/ui/coach-panels.tsx');
+  assert.match(panels,/panelFlags\.worksheets&&<WorksheetPanel/);
+  assert.match(panels,/panelFlags\.learning&&<TabsContent value="courses"/);
+  assert.match(panels,/if\(!panelEnabled\(section\)\)return null/);
+  const cleo=web('src/ui/cleo.tsx');
+  assert.match(cleo,/QUICK_COACH_TOOLS\.filter\(item=>item\.tool!=='lesson'\|\|panelFlags\.learning\)/);
+  assert.match(cleo,/panelFlags\.learning&&<Button asChild[^]*?باز کردن درس کامل/);
+  for(const path of ['src/ui/product-chat.tsx','app/phase4-preview/preview.tsx'])
+    assert.match(web(path),/if\(!panelEnabled\('learning'\)\)/);
+});
+
+test('role workspace shares registry order and restricts billing/support management to admins',()=>{
+  const keys=(role,access)=>workspacePanels(role,{authenticated:true,...access}).map(slot=>slot.key);
+  assert.deepEqual(keys('admin',{admin:true}),['workspace','qa-bank','billing','support','enrichment','consultation']);
+  assert.deepEqual(keys('specialist',{specialist:true}),['workspace','qa-bank','enrichment']);
+  assert.deepEqual(keys('hr',{hr:true}),['workspace','qa-bank']);
+  assert.deepEqual(keys('admin',{specialist:true}),[]);
+  assert.match(web('src/ui/role-workspace.tsx'),/slots\.map\(\(\{key,title,icon:Glyph\}\)/);
+});
+
+test('new panels share wrapping spacing and contain horizontal scroll only in the ledger table',()=>{
+  assert.match(panelStyles.root,/min-w-0/);
+  assert.match(panelStyles.root,/max-w-full/);
+  assert.match(panelStyles.root,/wrap-anywhere/);
+  assert.match(panelStyles.navButton,/min-h-11/);
+  for(const name of ['ledger-panel','qa-bank-panel','assessment-hub-panel','billing-panel','support-panel','enrichment-panel']){
+    const panel=web('src/ui/'+name+'.tsx');
+    assert.match(panel,/panelStyles\./);
+    assert.doesNotMatch(panel,/overflow-y-(?:auto|scroll)|h-screen|max-h-screen/);
+    if(name!=='ledger-panel')assert.doesNotMatch(panel,/overflow-x-(?:auto|scroll)/);
+  }
+  assert.match(web('src/ui/ledger-panel.tsx'),/min-w-0 w-full max-w-full overflow-x-auto/);
 });

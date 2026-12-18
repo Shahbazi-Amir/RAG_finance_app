@@ -1,5 +1,7 @@
 'use client';
 
+import {panelStyles} from './panel-slots';
+
 import {useEffect,useId,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {FileUp,MessageSquareText,Pencil,Plus,Trash2,Wallet} from 'lucide-react';
 import {HistoryFailure,ledgerApi,selectableLedgerRows,type LedgerFields,type LedgerFilters,type LedgerImport,
@@ -8,6 +10,7 @@ import {Badge} from '../components/ui/badge';
 import {Button} from '../components/ui/button';
 import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
 import {Input} from '../components/ui/input';
+import {Textarea} from '../components/ui/textarea';
 import {Tabs,TabsContent,TabsList,TabsTrigger} from '../components/ui/tabs';
 import {CurrencyInput} from './money-field';
 import {ModalActions,UnifiedModal} from './unified-modal';
@@ -20,7 +23,7 @@ const timeParts=new Intl.DateTimeFormat('en-CA',{
   timeZone:'Asia/Tehran',year:'numeric',month:'2-digit',day:'2-digit',
   hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',
 });
-const fieldClass='min-h-11 w-full min-w-0 rounded-md border border-border bg-background px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-primary';
+const fieldClass=panelStyles.select;
 const pageSize=25;
 
 function localTime(date:Date){
@@ -46,7 +49,7 @@ function errorMessage(cause:unknown){
 }
 
 function Table({headings,children}:{headings:string[];children:ReactNode}){
-  return <div className="w-full overflow-x-auto" tabIndex={0} role="region" aria-label="جدول تراکنش‌ها">
+  return <div className="min-w-0 w-full max-w-full overflow-x-auto" tabIndex={0} role="region" aria-label="جدول تراکنش‌ها">
     <table className="w-full border-collapse text-start text-sm">
       <thead><tr className="border-b border-border bg-canvas">
         {headings.map(heading=><th key={heading} scope="col" className="px-3 py-2 text-start">{heading}</th>)}
@@ -151,7 +154,7 @@ function LedgerList({csrf,revision,onChange}:{csrf:string;revision:number;onChan
   function open(item?:LedgerItem,remove=false){
     setEditor(previous=>({key:(previous?.key??0)+1,item,remove}));
   }
-  return <div className="grid min-w-0 gap-3">
+  return <div className={panelStyles.cardContent}>
     <Button className="min-h-11 justify-self-start" onClick={()=>open()}><Plus strokeWidth={1.85} aria-hidden="true"/> ثبت دستی</Button>
     <form className="grid items-end gap-2 sm:grid-cols-2 lg:grid-cols-4" onSubmit={event=>{
       event.preventDefault();
@@ -185,7 +188,7 @@ function LedgerList({csrf,revision,onChange}:{csrf:string;revision:number;onChan
           {items.slice(0,pageSize).map(item=><tr key={item.id}>
             <td className="whitespace-nowrap"><bdi>{dates.format(new Date(item.occurred_at))}</bdi></td>
             <td className="whitespace-nowrap">{directions[item.direction]} · {money(item.amount_toman)}</td>
-            <td className="min-w-28 break-all">{item.description||item.category}
+            <td className="min-w-28 wrap-anywhere">{item.description||item.category}
               {item.description&&<span className="block text-xs text-muted">{item.category}</span>}
               {item.account&&<bdi className="block text-xs text-muted">{item.account}</bdi>}
             </td>
@@ -255,10 +258,10 @@ function LedgerImportPanel({csrf,kind,onChange}:{csrf:string;kind:LedgerImport['
     finally{setBusy(false);}
   }
 
-  return <div className="grid min-w-0 gap-3">
+  return <div className={panelStyles.cardContent}>
     <form onSubmit={load} className="grid gap-2">
       {kind==='sms'?<label className="grid gap-1 text-sm">چسباندن متن پیامک بانکی
-        <textarea className={fieldClass+' min-h-28 resize-y'} value={sms} maxLength={65536} required disabled={busy}
+        <Textarea className="min-w-0 resize-y" value={sms} maxLength={65536} required disabled={busy}
           onChange={event=>{setSms(event.target.value);clearPreview();}} placeholder="یک یا چند پیامک را همراه تاریخ تراکنش وارد کنید."/>
       </label>:<label className="grid gap-1 text-sm">فایل صورت‌حساب Excel یا CSV
         <Input className="min-h-11 min-w-0" ref={fileInput} type="file" accept=".xlsx,.csv" required disabled={busy}
@@ -297,11 +300,11 @@ function LedgerImportPanel({csrf,kind,onChange}:{csrf:string;kind:LedgerImport['
   </div>;
 }
 
-export function LedgerPanel({csrf}:{csrf:string}){
+export function LedgerPanel({csrf,initiallyExpanded=false}:{csrf:string;initiallyExpanded?:boolean}){
   const [month,setMonth]=useState(()=>localTime(new Date()).slice(0,7));
   const [summary,setSummary]=useState<LedgerMonth>();
   const [revision,setRevision]=useState(0);
-  const [expanded,setExpanded]=useState(false);
+  const [expanded,setExpanded]=useState(initiallyExpanded);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
   const detailsId=useId();
@@ -314,17 +317,22 @@ export function LedgerPanel({csrf}:{csrf:string}){
     }).catch(cause=>{if(!controller.signal.aborted)setError(errorMessage(cause));});
     return ()=>controller.abort();
   },[month,revision]);
+  useEffect(()=>{
+    const refreshSummary=()=>setRevision(value=>value+1);
+    window.addEventListener('phase4-ledger-updated',refreshSummary);
+    return ()=>window.removeEventListener('phase4-ledger-updated',refreshSummary);
+  },[]);
   function refresh(message:string){
-    setNotice(message);setRevision(value=>value+1);
+    setNotice(message);window.dispatchEvent(new Event('phase4-ledger-updated'));
   }
   const current=summary?.month===month?summary:undefined;
-  return <Card dir="rtl" className="mb-3 min-w-0 rounded-2xl">
-    <CardHeader className="flex flex-wrap items-center justify-between gap-2">
-      <CardTitle className="flex items-center gap-2"><Wallet size={19} className="text-primary" strokeWidth={1.85} aria-hidden="true"/> جریان نقد دفتر تراکنش‌ها</CardTitle>
+  return <Card dir="rtl" className="mb-3 min-w-0 w-full max-w-full rounded-xl wrap-anywhere">
+    <CardHeader className={panelStyles.header}>
+      <CardTitle className="flex min-w-0 items-center gap-2 wrap-anywhere"><Wallet size={19} className="text-primary" strokeWidth={1.85} aria-hidden="true"/> جریان نقد دفتر تراکنش‌ها</CardTitle>
       <Button className="min-h-11" variant="outline" aria-expanded={expanded} aria-controls={detailsId}
         onClick={()=>setExpanded(value=>!value)}>{expanded?'بستن دفتر':'بازکردن دفتر ریزتراکنش'}</Button>
     </CardHeader>
-    <CardContent className="grid min-w-0 gap-3">
+    <CardContent className={panelStyles.cardContent}>
       <label className="grid max-w-56 gap-1 text-sm">ماه میلادی، به وقت تهران
         <Input dir="ltr" className="min-h-11" type="month" value={month} onChange={event=>setMonth(event.target.value)}/>
       </label>
@@ -344,9 +352,9 @@ export function LedgerPanel({csrf}:{csrf:string}){
             <TabsTrigger className="min-h-11" value="tabular"><FileUp strokeWidth={1.85} aria-hidden="true"/> صورت‌حساب</TabsTrigger>
             <TabsTrigger className="min-h-11" value="sms"><MessageSquareText strokeWidth={1.85} aria-hidden="true"/> پیامک بانکی</TabsTrigger>
           </TabsList>
-          <TabsContent value="list"><LedgerList csrf={csrf} revision={revision} onChange={refresh}/></TabsContent>
-          <TabsContent value="tabular"><LedgerImportPanel csrf={csrf} kind="tabular" onChange={refresh}/></TabsContent>
-          <TabsContent value="sms"><LedgerImportPanel csrf={csrf} kind="sms" onChange={refresh}/></TabsContent>
+          <TabsContent value="list" className="min-w-0 max-w-full"><LedgerList csrf={csrf} revision={revision} onChange={refresh}/></TabsContent>
+          <TabsContent value="tabular" className="min-w-0 max-w-full"><LedgerImportPanel csrf={csrf} kind="tabular" onChange={refresh}/></TabsContent>
+          <TabsContent value="sms" className="min-w-0 max-w-full"><LedgerImportPanel csrf={csrf} kind="sms" onChange={refresh}/></TabsContent>
         </Tabs>}
       </div>
     </CardContent>

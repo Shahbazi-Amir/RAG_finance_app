@@ -1,5 +1,7 @@
 'use client';
 
+import {panelStyles} from './panel-slots';
+
 import {useEffect,useRef,useState} from 'react';
 import {ClipboardList,MessageCircle,Clock} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -9,19 +11,19 @@ import {assessmentHubApi,type AssessmentHubPage,type HubPack,type HubStatus,type
 import {persianError} from './persian-errors';
 
 const statusLabels:Record<HubStatus,string>={draft:'در حال تکمیل',submitted:'تکمیل‌شده',not_started:'شروع نشده'};
-const selectClass='min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm focus-visible:outline-2 focus-visible:outline-primary';
+const selectClass=panelStyles.select;
 const pageSize=20;
 export const isHubPack=(item:HubPack)=>item.pack_code!=='memar_ladder_5';
 
 export function AssessmentHubCard({item,recommended,onOpen,onChat}:{
   item:HubPack;recommended:boolean;onOpen:()=>void;onChat?:()=>void;
 }){
-  return <Card asChild><article className="flex flex-col gap-3 p-4">
-    <div className="flex flex-wrap gap-2">
+  return <Card asChild><article className="flex min-w-0 max-w-full flex-col gap-3 p-4 wrap-anywhere">
+    <div className={panelStyles.actions}>
       <Badge variant={item.completion_status==='submitted'?'success':'outline'}>{statusLabels[item.completion_status]}</Badge>
       {recommended&&<Badge variant="reference">پیشنهاد مرحلهٔ بعد</Badge>}
     </div>
-    <CardTitle className="break-words">{item.title}</CardTitle>
+    <CardTitle className="min-w-0 wrap-anywhere">{item.title}</CardTitle>
     {item.description&&<p className="text-sm text-muted break-words">{item.description}</p>}
     <div className="flex flex-wrap gap-2 text-sm text-muted">
       <span>{item.category}</span><span>سطح {item.level.toLocaleString('fa-IR')}</span>
@@ -55,7 +57,7 @@ export function AssessmentHubPanel({onOpen,onChat}:{onOpen:(pack:string)=>void;o
   const items=page?.items.filter(isHubPack)??[];
   const recommendation=page?.recommended_pack==='memar_ladder_5'
     ?items.find(item=>item.completion_status!=='submitted')?.pack_code:page?.recommended_pack;
-  return <section dir="rtl" className="grid gap-3" aria-label="هاب آزمون‌ها">
+  return <section dir="rtl" className={panelStyles.root} aria-label="هاب آزمون‌ها">
     <div className="grid gap-2 sm:grid-cols-2">
       <label className="grid gap-1">دستهٔ آزمون<select className={selectClass} value={category} onChange={event=>{setCategory(event.target.value);setOffset(0);}}>
         <option value="">همهٔ دسته‌ها</option>{page?.categories.map(value=><option key={value} value={value}>{value}</option>)}
@@ -67,10 +69,10 @@ export function AssessmentHubPanel({onOpen,onChat}:{onOpen:(pack:string)=>void;o
     {loading?<p role="status">در حال بارگیری آزمون‌ها…</p>:error?<div role="alert" className="grid gap-2"><p>{error}</p>
       <Button variant="outline" onClick={()=>setRefresh(value=>value+1)}>تلاش مجدد</Button></div>:<>
       {!items.length&&<p>آزمونی با این فیلتر یافت نشد.</p>}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{items.map(item=><AssessmentHubCard key={item.pack_code}
+      <div className={panelStyles.grid+' xl:grid-cols-3'}>{items.map(item=><AssessmentHubCard key={item.pack_code}
         item={item} recommended={item.pack_code===recommendation} onOpen={()=>onOpen(item.pack_code)}
         onChat={onChat?()=>onChat(item.pack_code):undefined}/>)}</div>
-      <nav aria-label="صفحه‌بندی آزمون‌ها" className="flex flex-wrap items-center justify-between gap-2">
+      <nav aria-label="صفحه‌بندی آزمون‌ها" className={panelStyles.header}>
         <Button variant="outline" disabled={!offset} onClick={()=>setOffset(value=>Math.max(0,value-pageSize))}>صفحهٔ قبل</Button>
         <span>صفحهٔ {(offset/pageSize+1).toLocaleString('fa-IR')}</span>
         <Button variant="outline" disabled={offset+pageSize>=(page?.total??0)} onClick={()=>setOffset(value=>value+pageSize)}>صفحهٔ بعد</Button>
@@ -123,12 +125,12 @@ export function ChatAssessmentCard({csrf,requestedPack,onOpen,onComplete}:{
   }
   return <div ref={card}><Card dir="rtl" className="my-3">
     <CardHeader><CardTitle className="flex items-center gap-2"><ClipboardList size={18}/>آزمون در چت</CardTitle></CardHeader>
-    <CardContent className="grid gap-3">
+    <CardContent className={panelStyles.cardContent}>
       {!state?<Button disabled={busy} onClick={()=>void begin(requestedPack)}>{requestedPack?'شروع یا ادامهٔ آزمون انتخاب‌شده':'شروع یا ادامهٔ آزمون پیشنهادی'}</Button>:
         state.status==='submitted'?<p role="status">آزمون تکمیل شد و نتیجه در بخش آزمون‌ها ثبت شد.</p>:
           state.next_question&&<>
             <p className="font-semibold break-words">{state.next_question.text}</p>
-            <div className="flex flex-wrap gap-2" role="group" aria-label="گزینه‌های سؤال">
+            <div className={panelStyles.actions} role="group" aria-label="گزینه‌های سؤال">
               {Object.entries(state.next_question.choices??{}).map(([value,label])=><Button variant="outline" disabled={busy} key={value} onClick={()=>void answer(value)}>{label}</Button>)}
             </div>
           </>}

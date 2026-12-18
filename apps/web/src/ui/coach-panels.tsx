@@ -25,26 +25,16 @@ import {Activity,ArrowDownLeft,ArrowUpRight,CalendarCheck,Check,ClipboardList,Fi
 import type {TaskUpdate} from './cleo';
 import {Icon,academyHref} from './shell-icons';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
+import {panelSlots,panelKeys,panelTitle,panelEnabled,panelFlags,navigationPanels,panelStyles,type PanelKey,type PanelSection} from './panel-slots';
 export {BidiText} from './answer-markdown';
 
-export const coachTabs={
-  chat:'مربی هوشمند',
-  profile:'داشبورد مالی من',
-  assessment:'آزمون‌ها و ارزیابی',
-  actions:'برنامه اقدام و کاربرگ‌ها',
-  learning:'دوره‌های آموزشی',
-  admin:'مدیریت و گزارش HR',
-  hr:'گزارش سازمانی HR',
-  specialist:'کارتابل متخصص',
-  enrichment:'غنی‌سازی دانش',
-  'qa-bank':'بانک سؤالات',
-} as const;
-export type CoachTab=keyof typeof coachTabs;
-const financialTabs=['profile','assessment','actions','learning'] as const;
+export const coachTabs=Object.fromEntries(panelKeys.map(key=>[key,panelTitle(key)])) as Record<PanelKey,string>;
+export type CoachTab=PanelKey;
 type NavigationProps={tabs:CoachTab[];active:CoachTab;onNavigate:(tab:CoachTab)=>void};
 
-export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate}:NavigationProps&{
+export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate,onOpenMore,drawerId,drawerOpen=false}:NavigationProps&{
   score?:number;learning?:CourseProgress[];mobile?:boolean;onCourseNavigate?:(href:string)=>void;
+  onOpenMore?:()=>void;drawerId?:string;drawerOpen?:boolean;
 }){
   const [courseCode,setCourseCode]=useState('');
   useEffect(()=>{
@@ -56,27 +46,34 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
   },[active,mobile]);
   const activeCourse=learning?.find(course=>course.code===courseCode);
   const activeStyle='border border-transparent text-start transition-none aria-[current=page]:border-blue-200/75 aria-[current=page]:bg-blue-50/90 aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
+  const mobileTabs=navigationPanels(tabs,true);
   if(mobile)return <nav className="mobile-nav" aria-label="ناوبری اصلی">
-    {(['chat',...financialTabs] as const).map((tab,index)=><button type="button" key={tab}
-      aria-current={active===tab?'page':undefined} onClick={()=>onNavigate(tab)}>
-      {['مربی','داشبورد','آزمون','اقدام‌ها','دوره‌ها'][index]}
-    </button>)}
+    {mobileTabs.map(tab=>{
+      const Glyph=panelSlots[tab].icon;
+      return <Button variant="ghost" key={tab} className={'min-h-11 min-w-11 flex-col gap-0.5 px-1 text-[11px] '+activeStyle}
+        aria-current={active===tab?'page':undefined} aria-label={coachTabs[tab]} onClick={()=>onNavigate(tab)}>
+        <Glyph aria-hidden="true" size={18} strokeWidth={1.85}/>{panelSlots[tab].mobileTitle}
+      </Button>;
+    })}
+    {onOpenMore&&<Button variant="ghost" className={'min-h-11 min-w-11 flex-col gap-0.5 px-1 text-[11px] '+(!mobileTabs.includes(active)?'bg-primary-soft text-primary':'')}
+      aria-label="بخش‌های بیشتر" aria-expanded={drawerOpen} aria-controls={drawerId} onClick={onOpenMore}>
+      <Icon name="menu"/>بیشتر
+    </Button>}
   </nav>;
-  const railTabs=([...financialTabs,'qa-bank','enrichment','specialist','admin','hr'] as const).filter(tab=>
-    tabs.includes(tab)&&(tab!=='hr'||!tabs.includes('admin')));
+  const railTabs=navigationPanels(tabs);
   return <nav className="rail-nav" aria-label="ناوبری مالی">
-    {railTabs.map(tab=><div key={tab} className="rail-destination">
-      <Button variant="ghost" className={'min-h-11 w-full justify-start gap-2 px-2.5 '+activeStyle}
-        aria-current={active===tab&&(tab!=='learning'||!activeCourse)?'page':undefined} aria-label={tab==='hr'?coachTabs.admin:coachTabs[tab]}
-        title={tab==='hr'?coachTabs.admin:coachTabs[tab]} onClick={()=>onNavigate(tab)}>
-        <span className="text-primary"><Icon name={tab==='specialist'||tab==='admin'||tab==='hr'||tab==='enrichment'?'account':tab==='qa-bank'?'learning':tab}/></span>
-        <span className="rail-label min-w-0 flex-1 leading-snug">{tab==='hr'?coachTabs.admin:coachTabs[tab]}</span>
+    {railTabs.map(tab=>{const Glyph=panelSlots[tab].icon;return <div key={tab} className="rail-destination">
+      <Button variant="ghost" className={panelStyles.navButton}
+        aria-current={active===tab&&(tab!=='learning'||!activeCourse)?'page':undefined} aria-label={coachTabs[tab]}
+        title={coachTabs[tab]} onClick={()=>onNavigate(tab)}>
+        <span className="text-primary shrink-0"><Glyph aria-hidden="true" size={18} strokeWidth={1.85}/></span>
+        <span className="rail-label min-w-0 flex-1 leading-snug wrap-anywhere">{coachTabs[tab]}</span>
         {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0" aria-label="امتیاز سلامت">
           <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
         </Badge>}
         {tab==='learning'&&learning&&<Badge variant="outline" className="rail-label shrink-0" aria-label="تعداد دوره‌ها">{number.format(learning.length)}</Badge>}
       </Button>
-      {tab==='learning'&&learning&&<div className="rail-course-list ms-4 grid gap-1 border-s border-border ps-2">
+      {tab==='learning'&&learning&&<div className="rail-course-list ms-4 grid min-w-0 gap-1 border-s border-border ps-2">
         {learning.map(course=>{
           const href=academyHref(course.code);
           return <Button asChild key={course.code} variant="ghost" className={'w-full justify-between px-2 '+activeStyle}>
@@ -86,13 +83,13 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
                 event.preventDefault();
                 onCourseNavigate(href);
               }}>
-              <span className="leading-snug">{course.title}</span>
+              <span className="min-w-0 wrap-anywhere leading-snug">{course.title}</span>
               <Badge variant="success" className="shrink-0 rounded-full bg-emerald-50 text-emerald-800"><bdi dir="ltr">{number.format(course.progress)}٪</bdi></Badge>
             </a>
           </Button>;
         })}
       </div>}
-    </div>)}
+    </div>;})}
   </nav>;
 }
 
@@ -112,7 +109,7 @@ export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:
         coachApi<{items:PackCard[]}>('assessments/packs','GET',undefined,undefined,controller.signal),
         coachApi<{summary:{three_funds:{emergency_target:string;is_emergency_complete:boolean}}|null}>(
           'profile/memar-summary','GET',undefined,undefined,controller.signal),
-        coachApi<{courses:CourseProgress[]}>('learning/courses','GET',undefined,undefined,controller.signal),
+        panelFlags.learning?coachApi<{courses:CourseProgress[]}>('learning/courses','GET',undefined,undefined,controller.signal):Promise.resolve({courses:[] as CourseProgress[]}),
       ]);
       if(controller.signal.aborted||request!==version)return;
       const financial=profile.status==='fulfilled'?profile.value:undefined;
@@ -179,7 +176,7 @@ export function ChatWelcome({context,onPrompt,onOnboarding}:{
       context?.score!==undefined?'وضعیت سه صندوق من را بررسی کن.':'برای شروع مدل سه‌صندوقی چه اطلاعاتی لازم است؟'],
     ['actions',context?.tasks?.some(task=>!task.is_completed)?'مرور اقدام‌های باز':'برنامهٔ اقدام این هفته',
       'اقدام‌های مالی این هفته را با توجه به وضعیت من مرور کن.'],
-    ['purchase','ارزیابی یک خرید جدید','می‌خواهم یک خرید جدید را با فیلتر خرید بررسی کنم.'],
+    ...(panelFlags.worksheets?[['purchase','ارزیابی یک خرید جدید','می‌خواهم یک خرید جدید را با فیلتر خرید بررسی کنم.']]:[]),
     ...(context?.hasAssessment?[['assessment','مرور نتیجهٔ آزمون','آخرین نتیجهٔ ارزیابی مالی من را تفسیر کن.']]:
       context?.score!==undefined?[['health','سلامت مالی من','وضعیت سلامت مالی من را بررسی کن.']]:[]),
   ];
@@ -195,7 +192,7 @@ export function financialDisplayLabel(value:string){
   return value.replace(/معمار[\s\u200c]+عمارت/g,'مدیریت مالی');
 }
 
-type CoachSection=Exclude<CoachTab,'chat'|'admin'|'hr'|'specialist'>;
+type CoachSection=PanelSection;
 
 const number=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 const ratioFormat=new Intl.NumberFormat('fa-IR',{style:'percent',maximumFractionDigits:1});
@@ -725,12 +722,12 @@ function AssessmentPanel({csrf,exitGuard,initialPack,onChatAssessment}:{csrf:str
     <Tabs defaultValue="financial">
       <TabsList aria-label="نوع آزمون" className="mb-1 border border-border bg-surface">
         <TabsTrigger className="border-0 bg-transparent" value="financial">ارزیابی‌های مالی</TabsTrigger>
-        <TabsTrigger className="border-0 bg-transparent" value="courses">آزمون‌های دوره‌ها</TabsTrigger>
+        {panelFlags.learning&&<TabsTrigger className="border-0 bg-transparent" value="courses">آزمون‌های دوره‌ها</TabsTrigger>}
       </TabsList>
       <TabsContent value="financial">
         <AssessmentHubPanel onOpen={setSelection} onChat={onChatAssessment}/>
       </TabsContent>
-      <TabsContent value="courses"><CourseAssessmentCatalog/></TabsContent>
+      {panelFlags.learning&&<TabsContent value="courses"><CourseAssessmentCatalog/></TabsContent>}
     </Tabs>
   </>;
 }
@@ -1036,11 +1033,11 @@ function ActionsPanel({csrf,initialWorksheet}:{csrf:string;initialWorksheet?:str
         </Card>)}
       </ul>:!error&&<p>هنوز اقدامی ثبت نشده است.</p>}
     </Card>
-    <WorksheetPanel csrf={csrf} initialWorksheet={initialWorksheet} onActions={()=>{
+    {panelFlags.worksheets&&<WorksheetPanel csrf={csrf} initialWorksheet={initialWorksheet} onActions={()=>{
       window.dispatchEvent(new Event('coach-context-updated'));
       void coachApi<{items:ActionTask[]}>('actions')
         .then(data=>setTasks(data.items)).catch(cause=>setError(requestError(cause)));
-    }}/>
+    }}/>}
   </>;
 }
 
@@ -1048,9 +1045,11 @@ export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountN
   section:CoachSection;csrf?:string;exitGuard?:AssessmentExitGuard;hasAssessment?:boolean;target?:string;
   accountName?:string;onLessonLink:(link:LearningLink)=>void;onChatAssessment?:(pack:string)=>void;
 }){
+  if(!panelEnabled(section))return null;
   if(!csrf)return <p>برای استفاده از این بخش <a href="/login">وارد حساب شوید</a>.</p>;
   if(section==='qa-bank')return <QaBankPanel/>;
   if(section==='enrichment')return <EnrichmentPanel csrf={csrf}/>;
+  if(section==='ledger')return <LedgerPanel csrf={csrf} initiallyExpanded/>;
   if(section==='profile')return <ProfilePanel csrf={csrf} hasAssessment={hasAssessment}/>;
   if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target} onChatAssessment={onChatAssessment}/>;
   if(section==='learning')return <LearningPanel csrf={csrf} accountName={accountName} onLink={onLessonLink}/>;

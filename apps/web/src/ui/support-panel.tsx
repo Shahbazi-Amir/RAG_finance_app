@@ -1,5 +1,7 @@
 'use client';
 
+import {panelStyles} from './panel-slots';
+
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {MessageSquare,PenLine} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -13,22 +15,22 @@ import {supportApi,supportBodyFits,type SupportTicket,type SupportFields,type Su
 
 const statuses:Record<SupportStatus,string>={open:'باز',in_progress:'در حال بررسی',resolved:'حل‌شده'};
 const categories:Record<SupportCategory,string>={technical:'فنی',billing:'پرداخت و پلن',account:'حساب کاربری',content:'محتوا',other:'سایر'};
-const selectClass='min-h-11 w-full rounded-lg border border-border bg-surface px-3 text-sm focus-visible:outline-2 focus-visible:outline-primary';
+const selectClass=panelStyles.select;
 const empty:SupportFields={subject:'',category:'technical',message:''};
 
 export function SupportTicketCard({ticket,admin,onReply}:{ticket:SupportTicket;admin:boolean;onReply?:()=>void}){
   return <Card>
-    <CardHeader><CardTitle className="break-words">{ticket.subject}</CardTitle></CardHeader>
-    <CardContent className="grid gap-2">
-      <div className="flex flex-wrap gap-2">
+    <CardHeader><CardTitle className="min-w-0 wrap-anywhere">{ticket.subject}</CardTitle></CardHeader>
+    <CardContent className={panelStyles.cardContent}>
+      <div className={panelStyles.actions}>
         <Badge variant={ticket.status==='resolved'?'success':ticket.status==='in_progress'?'reference':'outline'}>{statuses[ticket.status]}</Badge>
         <Badge variant="outline">{categories[ticket.category]}</Badge>
         <span className="text-sm text-muted">{new Date(ticket.created_at).toLocaleDateString('fa-IR')}</span>
       </div>
       {admin&&<p className="text-sm text-muted break-all">شناسهٔ مالک <bdi>{ticket.owner_id}</bdi></p>}
-      <p className="whitespace-pre-wrap break-words">{ticket.message}</p>
-      {ticket.response&&<div className="rounded-lg border border-border bg-canvas p-3">
-        <strong className="text-sm">پاسخ پشتیبانی</strong><p className="whitespace-pre-wrap break-words">{ticket.response}</p>
+      <p className="min-w-0 whitespace-pre-wrap wrap-anywhere">{ticket.message}</p>
+      {ticket.response&&<div className="min-w-0 rounded-lg border border-border bg-canvas p-3">
+        <strong className="text-sm">پاسخ پشتیبانی</strong><p className="min-w-0 whitespace-pre-wrap wrap-anywhere">{ticket.response}</p>
       </div>}
       {admin&&onReply&&<Button variant="outline" aria-label={'پاسخ به '+ticket.subject} onClick={onReply}><PenLine/>پاسخ و تغییر وضعیت</Button>}
     </CardContent>
@@ -84,7 +86,7 @@ export function SupportPanel({csrf,admin=false}:{csrf:string;admin?:boolean}){
     }catch(cause){setReplyError(persianError(cause));}
     finally{setBusy(false);}
   }
-  return <div dir="rtl" className="grid min-w-0 gap-4">
+  return <div dir="rtl" className={panelStyles.root}>
     {!admin&&<Card>
       <CardHeader><CardTitle>ثبت تیکت پشتیبانی</CardTitle></CardHeader>
       <CardContent>
@@ -99,8 +101,8 @@ export function SupportPanel({csrf,admin=false}:{csrf:string;admin?:boolean}){
         </form>
       </CardContent>
     </Card>}
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-lg font-semibold">{admin?'تیکت‌های پشتیبانی':'تیکت‌های من'}</h2>
+    <div className={panelStyles.header}>
+      <h2 className={panelStyles.title}>{admin?'تیکت‌های پشتیبانی':'تیکت‌های من'}</h2>
       <Button variant="outline" disabled={loading||busy} onClick={()=>setRefresh(value=>value+1)}>به‌روزرسانی</Button>
     </div>
     <label className="grid gap-1">وضعیت<select className={selectClass} value={filter} onChange={event=>{setFilter(event.target.value as SupportStatus|'');setOffset(0);}}>
@@ -111,7 +113,7 @@ export function SupportPanel({csrf,admin=false}:{csrf:string;admin?:boolean}){
     {loading?<p role="status">در حال بارگیری تیکت‌ها…</p>:<>
       {!items.length&&<p>تیکتی با این وضعیت ثبت نشده است.</p>}
       {items.map(ticket=><SupportTicketCard key={ticket.id} ticket={ticket} admin={admin} onReply={()=>open(ticket)}/>)}
-      <nav aria-label="صفحه‌بندی تیکت‌ها" className="flex flex-wrap gap-2">
+      <nav aria-label="صفحه‌بندی تیکت‌ها" className={panelStyles.actions}>
         <Button variant="outline" disabled={!offset} onClick={()=>setOffset(value=>Math.max(0,value-100))}>صفحهٔ قبل</Button>
         <Button variant="outline" disabled={items.length<100||offset>=100000} onClick={()=>setOffset(value=>value+100)}>صفحهٔ بعد</Button>
       </nav>
