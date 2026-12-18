@@ -41,6 +41,9 @@ from src.phase4.orchestrator.retrieval_plan import (
     GENERATION_RESERVE_SECONDS, VARIANT_RETRIEVAL_TIMEOUT_SECONDS,
     compose_parts, evidence_missing, search_variants,
 )
+from src.phase4.orchestrator.retrieval_quality import (
+    POLICY_VERSION, SEMANTIC_VERSION, ReviewRequest, generate_with_relevance, semantic_key,
+)
 
 PROVIDER_RESPONSE_ISSUES = ("ROLE_OR_FINISH_REVIEW", "USAGE_OR_OUTPUT_CAP_REVIEW")
 CITATION_REPAIR_GUIDANCE = (
@@ -412,6 +415,8 @@ class ArvanLiveDispatch:
         self.attempt_deadlines = {}
         self.attempt_cards = {}
         self.cache = None
+        self.semantic_cache = None
+        self.relevance_enabled = False
         self.quota = None
         self.slots = BoundedSemaphore(4)
         self.active_owners = set()
@@ -475,16 +480,23 @@ class ArvanLiveDispatch:
         generation_source = overlay_answer_recovery(overlay_provider_usage(overlay_generation(source.decode())))
         exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
-        def generate(source, attempt_id, turns=()):
-            def call(timeout, retry):
+        def generate(source, attempt_id, turns=(), *, review=None):
+            def call(timeout, retry, check_context=lambda text: text, remaining=None):
                 with TemporaryDirectory(dir=scratch) as outputs:
                     return namespace["generate"](
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
-                        provider_timeout=timeout, reasoning_retry=retry)
-            return generate_with_bounded_retry(
-                call, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
-                producer_issue_category)
+                        provider_timeout=remaining or timeout, reasoning_retry=retry, check_context=check_context)
+
+            def retry(operation):
+                return generate_with_bounded_retry(
+                    operation, (*REASONING_REVIEW_REASONS, *PROVIDER_RESPONSE_ISSUES, *USAGE_REVIEW_REASONS),
+                    producer_issue_category)
+
+            if review is None:
+                return retry(call)
+            return generate_with_relevance(call, retry, review=review, source=source,
+                                           transport=transport, model=ARVAN_ANSWER_MODEL)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
         if not state.is_absolute():
@@ -501,6 +513,7 @@ class ArvanLiveDispatch:
                                     rewrite_follow_up=rewrite_follow_up)
         service = cls(worker_socket, generate, LiveAnswerStore(state),
                       rewrite=rewrite_follow_up, orchestrator=orchestrator)
+        service.relevance_enabled = True
         service.producer_issue_category = producer_issue_category
         if service._exchange({"probe": True}, 5) != {"ready": True}:
             raise DispatchClaimDenied()
@@ -509,7 +522,9 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         service.retrieval_fingerprint = worker_version
         version = _response_cache_version(worker_version, (infra / "arvan_gateway.py").read_bytes())
+        version = f"{version}:{POLICY_VERSION}"
         service.cache = ResponseCache(state, cache_ttl, version)
+        service.semantic_cache = ResponseCache(state, cache_ttl, f"{version}:{SEMANTIC_VERSION}")
         service.telemetry = AttemptTelemetry(state)
         return service
 
@@ -707,6 +722,16 @@ class ArvanLiveDispatch:
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
             if decision is not None and decision.action == "CALL_RAG":
+                canonical = semantic_key(
+                    question, decision.standalone_query, decision.retrieval_queries, decision.intent,
+                    contextual=bool(turns or summary or decision.fallback_used),
+                )
+                if canonical and self.semantic_cache and self._complete_from_cache(
+                        key, binding, message_id, canonical, (), True, cache=self.semantic_cache):
+                    return
+                review = (ReviewRequest(question, decision.standalone_query, decision.intent,
+                                        len(decision.retrieval_queries) == 2, canonical)
+                          if self.relevance_enabled else None)
                 generation_turns = turns
                 if summary:
                     generation_turns = (*turns, {
@@ -715,7 +740,7 @@ class ArvanLiveDispatch:
                     })
                 self._schedule_retrieval(key, binding, message_id, decision.standalone_query,
                                          generation_turns, cache_checked=cache_checked or bool(summary),
-                                         retrieval_queries=decision.retrieval_queries)
+                                         retrieval_queries=decision.retrieval_queries, review=review)
                 return
             outcome = "CLARIFICATION" if decision is not None and decision.action == "CLARIFY" else "CONVERSATIONAL"
             reply = decision.reply_text if decision is not None else local_reply
@@ -751,7 +776,8 @@ class ArvanLiveDispatch:
         # an unresolved reference carried from outside the conversation.
         return not turns and not is_follow_up(query)
 
-    def _complete_from_cache(self, key, binding, message_id, question, turns, share):
+    def _complete_from_cache(self, key, binding, message_id, question, turns, share, *, cache=None):
+        cache = self.cache if cache is None else cache
         result = None
 
         def validate_cached(payload):
@@ -760,12 +786,12 @@ class ArvanLiveDispatch:
             return result["state"] == "READY" and result["outcome"] == "ANSWER"
 
         try:
-            cached, event, reason = self.cache.lookup(
+            cached, event, reason = cache.lookup(
                 question, contextual=not share, validate=validate_cached)
         except sqlite3.Error:
             cached, event, reason = None, "cache_fallback", "CACHE_STORE_UNAVAILABLE"
         logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
-            "event": event, "reason": reason, "version": self.cache.version,
+            "event": event, "reason": reason, "version": cache.version,
             "intent": "STANDALONE" if share else "FOLLOW_UP", "memory_turns": len(turns),
             "request_id": binding.attempt_request_id, "trace_id": binding.attempt_trace_id,
         }))
@@ -785,7 +811,7 @@ class ArvanLiveDispatch:
         return True
 
     def _schedule_retrieval(self, key, binding, message_id, question, turns, *, cache_checked=False,
-                            retrieval_queries=()):
+                            retrieval_queries=(), review=None):
         if self._is_cancelled(key):
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
@@ -798,9 +824,9 @@ class ArvanLiveDispatch:
             self._submit(self.routing, self._route_and_retrieve, key, binding, message_id, question, turns, share)
             return
         variants = search_variants(question, retrieval_queries)
-        if variants:
+        if variants or review is not None:
             self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share,
-                         variants, len(retrieval_queries) == 2)
+                         variants, len(retrieval_queries) == 2, review)
             return
         self._submit(self.retrieval, self._retrieve, key, binding, message_id, question, turns, share)
 
@@ -854,7 +880,8 @@ class ArvanLiveDispatch:
                 logging.getLogger(__name__).warning("PHASE4_RETRIEVAL_TELEMETRY_FAILED")
         return reply["source"]
 
-    def _retrieve(self, key, binding, message_id, question, turns, share, variants=(), multipart=False):
+    def _retrieve(self, key, binding, message_id, question, turns, share, variants=(), multipart=False,
+                  review=None):
         try:
             sources = ()
             with self._measure(binding, "retrieval_ms"):
@@ -882,7 +909,10 @@ class ArvanLiveDispatch:
                         deadline - monotonic(), WORKER_RESPONSE_TIMEOUT_SECONDS))
             if sources:
                 self._submit(self.generation, self._generate, key, binding, message_id, sources[0], turns,
-                             False, sources[1], multipart)
+                             False, sources[1], multipart, review)
+            elif review is not None:
+                self._submit(self.generation, self._generate, key, binding, message_id, source, turns, share,
+                             None, False, review)
             else:
                 self._submit(self.generation, self._generate, key, binding, message_id, source, turns, share)
         except TimeoutError:
@@ -911,7 +941,8 @@ class ArvanLiveDispatch:
             except (DispatchClaimDenied, KeyError, TypeError, IndexError, AttributeError):
                 return self._result("REVIEW_REQUIRED"), "INVALID_PROJECTION"
 
-    def _generate(self, key, binding, message_id, source, turns, share, alternate=None, multipart=False):
+    def _generate(self, key, binding, message_id, source, turns, share, alternate=None, multipart=False,
+                  review=None):
         review_reason = None
         try:
             deadline = self._deadline(key)
@@ -919,6 +950,8 @@ class ArvanLiveDispatch:
             def generate(part, cutoff, evidence_cutoff):
                 with provider_request_context(binding.attempt_request_id, binding.attempt_trace_id,
                                               deadline=cutoff, evidence_deadline=evidence_cutoff):
+                    if review is not None:
+                        return self.generate(part, binding.attempt_id, turns, review=review)
                     return (self.generate(part, binding.attempt_id, turns) if turns
                             else self.generate(part, binding.attempt_id))
 
@@ -934,13 +967,22 @@ class ArvanLiveDispatch:
                     if self._is_cancelled(key):
                         return
                     missing = evidence_missing(producer)
-                    if missing or (multipart and not producer["issues"] and producer["outcome"] == "ANSWER"):
+                    scope_review = producer.get("relevance_status") in {"AMBIGUOUS", "OUT_OF_SCOPE"}
+                    if ((missing and (multipart or not scope_review))
+                            or (multipart and not producer["issues"] and producer["outcome"] == "ANSWER")):
                         second = generate(alternate, deadline, deadline)
                         producer = compose_parts((producer, second)) if multipart else second
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
-            result, review_reason = self._project(binding, producer)
+            status = producer.get("relevance_status")
+            if status == "AMBIGUOUS":
+                result = clarification_result()
+            elif status == "OUT_OF_SCOPE":
+                result = {"state": "READY", "outcome": "CONVERSATIONAL", "claims": [],
+                          "reply": OUT_OF_SCOPE_REPLY}
+            else:
+                result, review_reason = self._project(binding, producer)
             if self.store and result["state"] == "READY":
                 self._save_ready(key, binding, message_id, result, {
                     **producer, "cache_hit": False, "contextualized": bool(turns),
@@ -973,6 +1015,12 @@ class ArvanLiveDispatch:
                     }))
             except sqlite3.Error:
                 pass  # The answer is already durable.
+        if (self.store and self.semantic_cache and review is not None and review.cache_key
+                and not turns and not review.multipart and result["outcome"] == "ANSWER"):
+            try:
+                self.semantic_cache.save(review.cache_key, producer, contextual=False)
+            except sqlite3.Error:
+                pass
         self._finish(key, result, review_reason=review_reason)
 
     @staticmethod

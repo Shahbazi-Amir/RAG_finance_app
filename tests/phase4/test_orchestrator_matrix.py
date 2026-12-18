@@ -483,7 +483,10 @@ def test_p1_environment_assembly_dispatches_semantic_decisions(
             assert opener.open.call_args.kwargs["timeout"] == router.TIMEOUT_SECONDS
             if action == "CALL_RAG":
                 expected_query = query if intent == "FOLLOW_UP_RAG" else question
-                service._retrieve.assert_called_once_with("key", binding, "message", expected_query, turns, False)
+                service._retrieve.assert_called_once_with(
+                    "key", binding, "message", expected_query, turns, False, (), False,
+                    live_dispatch.ReviewRequest(question, expected_query, intent),
+                )
             else:
                 expected_reply = {
                     "IDENTITY_CAPABILITIES": IDENTITY_REPLY,

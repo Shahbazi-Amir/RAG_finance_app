@@ -273,18 +273,18 @@ def overlay_generation(source):
     ) + source[end:]
     replacements = {
         "def generate(root, outputs, source, request_id):":
-            "def generate(root, outputs, source, request_id, *, diagnostic_root, gateway_settings, turns=(), provider_timeout=180, reasoning_retry=False):",
+            "def generate(root, outputs, source, request_id, *, diagnostic_root, gateway_settings, turns=(), provider_timeout=180, reasoning_retry=False, check_context=lambda text: text):",
         '(root / ".env").read_text(encoding="utf-8-sig")':
             'gateway_settings.read_text(encoding="utf-8-sig")',
         'wrapper[1] + question + wrapper[3] + context + wrapper[5]':
-            'wrapper[1] + question + wrapper[3] + context + (thread_guidance(turns) if turns else "") + wrapper[5]',
+            'wrapper[1] + question + wrapper[3] + check_context(context) + (thread_guidance(turns) if turns else "") + wrapper[5]',
         'system["content"] + "\\n\\n" + rule':
             'answer_system_prompt(reasoning_retry=reasoning_retry)',
         '        "claims": resolved,\n': (
             '        "claims": resolved,\n'
             '        **({"answer_markdown": markdown} if outcome == "ANSWER" and not issues else {}),\n'
         ),
-        'timeout=180)': 'timeout=provider_timeout)',
+        'timeout=180)': 'timeout=provider_timeout() if callable(provider_timeout) else provider_timeout)',
         '    doc = json.loads(raw)\n    choice = doc["choices"][0]\n    message = choice["message"]\n': (
             "    from arvan_gateway import answer_message, finish_review_required, parse_answer_content, resolve_text_answer\n"
             "    from src.phase3.rag_runtime.provider_generation import decode_provider_completion\n"
