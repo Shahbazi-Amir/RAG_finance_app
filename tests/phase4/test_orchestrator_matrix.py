@@ -1,10 +1,16 @@
+from contextlib import closing
+import hashlib
 import json
 import logging
 import os
 from pathlib import Path
+import socket
+import sqlite3
+import sys
+from tempfile import TemporaryDirectory
 from threading import Event
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import MagicMock, Mock
 
 import pytest
 
@@ -14,6 +20,7 @@ from src.phase3.rag_runtime.arvan_live_dispatch import (
     LiveAnswerStore,
     rewrite_follow_up,
 )
+from src.phase3.rag_runtime import arvan_live_dispatch as live_dispatch
 from src.phase4.orchestrator import Orchestrator, router
 from src.phase4.orchestrator.cleo import coach_turn
 from src.phase4.orchestrator.prompts import IDENTITY_REPLY, OUT_OF_SCOPE_REPLY, SYSTEM_PROMPT
@@ -394,6 +401,103 @@ def test_p1_prompt_preserves_the_semantic_distinctions():
         "در FINANCIAL_KB با هر مقدار تاریخچه",
     ):
         assert guidance in SYSTEM_PROMPT
+
+
+@pytest.mark.parametrize("question,turns,intent,query", [
+    ("چه می‌کنی؟", (), "GREETING_SMALLTALK", None),
+    ("مشاور مالی هستی؟", DEBT_TURNS, "IDENTITY_CAPABILITIES", None),
+    ("چه بکنم؟", (), "INCOMPLETE_OR_AMBIGUOUS", None),
+    ("چه بکنم؟", DEBT_TURNS, "FOLLOW_UP_RAG", "چگونه بدهی‌هایم را مدیریت کنم؟"),
+    ("حقوق بیمار در پزشکی چیست؟", DEBT_TURNS, "OUT_OF_SCOPE", None),
+    ("سواد مالی چیست؟", DEBT_TURNS, "FINANCIAL_KB", "تعریف سواد مالی و مدیریت بدهی"),
+])
+def test_p1_environment_assembly_dispatches_semantic_decisions(
+        tmp_path, monkeypatch, dispatch_request, question, turns, intent, query):
+    """Exercise the production factory and gateway envelope with isolated assets."""
+    action = P1_ACTIONS[intent]
+    reply = "پاسخ کوتاه آزمایشی."
+    engine_source = b"def generate(*args, **kwargs):\n    raise AssertionError('unexpected generation')\n"
+    engine = tmp_path / "engine.py"
+    engine.write_bytes(engine_source)
+    scratch = tmp_path / "scratch"
+    state = tmp_path / "state"
+    credentials = tmp_path / "credentials"
+    for folder in (scratch, state, credentials):
+        folder.mkdir(mode=0o700)
+    gateway = credentials / "arvan-gateway"
+    gateway.touch(mode=0o600)
+
+    # The upstream engine bundle is absent locally. Substitute only its source
+    # and overlays; the real factory, Orchestrator, HTTP envelope and stores run.
+    monkeypatch.setitem(sys.modules, "worker", SimpleNamespace(
+        ENGINE_SHA=hashlib.sha256(engine_source).hexdigest(),
+    ))
+    monkeypatch.setitem(sys.modules, "arvan_gateway", SimpleNamespace(
+        metadata_issues=Mock(), overlay_generation=lambda source: source,
+        producer_issue_category=Mock(), thread_guidance=Mock(),
+    ))
+    monkeypatch.setattr(live_dispatch, "overlay_provider_usage", lambda source: source)
+    monkeypatch.setattr(live_dispatch, "overlay_answer_recovery", lambda source: source)
+    monkeypatch.setattr(live_dispatch, "_pinned_gateway_settings",
+                        Mock(return_value=("https://gateway.invalid/v1/chat/completions", "synthetic")))
+
+    provider_response = json.dumps({"choices": [{"message": {"content": json.dumps({
+        "action": action, "intent": intent,
+        "reply_text": reply if action != "CALL_RAG" else None,
+        "standalone_query": query,
+    })}}]}).encode()
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value.read.return_value = provider_response
+    monkeypatch.setattr(router.request, "build_opener", Mock(return_value=opener))
+    exchange = Mock(side_effect=[{"ready": True}, {"fingerprint": "a" * 64}])
+    monkeypatch.setattr(ArvanLiveDispatch, "_exchange", exchange)
+    permit, binding = dispatch_request
+
+    with TemporaryDirectory(prefix="p1-worker-", dir="/tmp") as directory, socket.socket(socket.AF_UNIX) as sock:
+        worker_socket = Path(directory) / "worker.sock"
+        sock.bind(str(worker_socket))
+        worker_socket.chmod(0o600)
+        service = ArvanLiveDispatch.from_environment({
+            "ARVAN_INPUT_REPO": str(tmp_path),
+            "ARVAN_ENGINE_FILE": str(engine),
+            "ARVAN_DIAGNOSTIC_ROOT": str(tmp_path),
+            "ARVAN_API_SCRATCH": str(scratch),
+            "ARVAN_WORKER_SOCKET": str(worker_socket),
+            "CREDENTIALS_DIRECTORY": str(credentials),
+            "STATE_DIRECTORY": str(state),
+        })
+        completed = Event()
+        service._retrieve = Mock(side_effect=lambda *_: completed.set())
+        try:
+            assert isinstance(service.orchestrator, Orchestrator)
+            assert service.orchestrator.model == live_dispatch.ARVAN_ANSWER_MODEL
+            assert service.reserve_slot(("owner", "conversation"))
+            service.enqueue(permit, binding, question, "message", turns,
+                            slot=("owner", "conversation"), on_complete=lambda *_: completed.set())
+            assert completed.wait(2)
+            opener.open.assert_called_once()
+            request = opener.open.call_args.args[0]
+            body = json.loads(request.data)
+            assert body["messages"][0]["content"] == SYSTEM_PROMPT
+            assert json.loads(body["messages"][1]["content"]) == {"question": question, "turns": list(turns)}
+            assert opener.open.call_args.kwargs["timeout"] == router.TIMEOUT_SECONDS
+            if action == "CALL_RAG":
+                expected_query = query if intent == "FOLLOW_UP_RAG" else question
+                service._retrieve.assert_called_once_with("key", binding, "message", expected_query, turns, False)
+            else:
+                expected_reply = {
+                    "IDENTITY_CAPABILITIES": IDENTITY_REPLY,
+                    "OUT_OF_SCOPE": OUT_OF_SCOPE_REPLY,
+                }.get(intent, reply)
+                expected_outcome = "CLARIFICATION" if action == "CLARIFY" else "CONVERSATIONAL"
+                assert service.store.read("owner", "conversation", ("message",))["message"] == (
+                    "attempt", {"state": "READY", "outcome": expected_outcome, "claims": [], "reply": expected_reply})
+                service._retrieve.assert_not_called()
+            assert exchange.call_count == 2
+            with closing(sqlite3.connect(service.cache.path)) as cache:
+                assert cache.execute("SELECT COUNT(*) FROM response_cache").fetchone() == (0,)
+        finally:
+            service.close()
 
 
 @pytest.mark.parametrize("question,turns,intent,query", P1_CASES)
