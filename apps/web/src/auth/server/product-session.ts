@@ -134,6 +134,18 @@ const coachRoutes={
   'enrichment-rollback':['POST','/v1/admin/enrichment/drafts/'],
   'enrichment-export':['GET','/v1/admin/enrichment/drafts/'],
   'qa-bank':['GET','/v1/qa-bank'],
+  'billing-plans':['GET','/v1/billing/plans'],
+  'billing-usage':['GET','/v1/billing/usage'],
+  'billing-orders':['GET','/v1/billing/payments'],
+  'billing-start':['POST','/v1/billing/payments'],
+  'billing-callback':['POST','/v1/billing/payments/'],
+  'billing-plan-update':['PATCH','/v1/admin/billing/plans/'],
+  'support-list':['GET','/v1/support/tickets'],
+  'support-create':['POST','/v1/support/tickets'],
+  'support-detail':['GET','/v1/support/tickets/'],
+  'support-edit':['PATCH','/v1/support/tickets/'],
+  'support-admin-list':['GET','/v1/admin/support/tickets'],
+  'support-respond':['POST','/v1/admin/support/tickets/'],
   'review-consultation':['POST','/v1/reviews/consultation'],
   'review-package':['GET','/v1/reviews/'],
   'review-audio':['GET','/v1/reviews/'],
@@ -161,6 +173,13 @@ const coachRoutes={
   'hr-report':['GET','/v1/hr/report'],
 } as const;
 export type CoachOperation=keyof typeof coachRoutes;
+
+export function validSupportQuery(query:URLSearchParams):boolean{
+  return [...query].every(([key,value])=>query.getAll(key).length===1&&(
+    key==='status'?['open','in_progress','resolved'].includes(value):
+    key==='offset'?/^\d{1,6}$/.test(value)&&Number(value)<=100000:false
+  ));
+}
 
 export function validAssessmentHubQuery(query:URLSearchParams):boolean{
   return [...query].every(([key,value])=>query.getAll(key).length===1&&(
@@ -215,8 +234,9 @@ export async function productRequest(
   const enrichmentItem=Boolean(enrichmentAction)||operation==='enrichment-edit'||operation==='enrichment-queue-status';
   const worksheetItem=operation==='worksheet-update'||operation==='worksheet-actions';
   const documentItem=/^document-(detail|delete|edit|confirm|discard)$/.test(operation);
-  const coachId=enrichmentItem||worksheetItem||documentItem||operation==='ledger-update'||operation==='ledger-delete'?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction||isAudioUpload?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
-    operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:/^$/;
+  const billingSupportItem=/^(?:billing-callback|support-(?:detail|edit|respond))$/.test(operation);
+  const coachId=billingSupportItem||enrichmentItem||worksheetItem||documentItem||operation==='ledger-update'||operation==='ledger-delete'?/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/:reviewAction||isAudioUpload?/^CASE-[A-F0-9]{32}$/:packVersionAction?/^[1-9][0-9]{0,18}$/:operation==='assessment-pack'?/^[a-z0-9][a-z0-9_-]{0,47}$/:operation==='actions-update'?/^[a-f0-9]{32}$/:
+    operation==='admin-user-update'?/^[A-Za-z0-9_-]{1,128}$/:operation==='billing-plan-update'?/^(?:basic|education|consultation|professional|organization)$/:/^$/;
   const coachQuery=operation==='coach-turn-history'?/^\?conversation_id=[A-Za-z0-9_-]{1,64}&message_ids=[A-Za-z0-9_-]{1,64}(?:%2C[A-Za-z0-9_-]{1,64}){0,99}$/:
     operation==='coach-turn-status'?/^\?idempotency_key=[A-Za-z0-9_-]{1,128}$/:
     operation==='admin-users'?/^(?:\?cursor=[A-Za-z0-9_-]{1,128})?$/:
@@ -226,9 +246,10 @@ export async function productRequest(
     /^assessment-(active|draft|save|submit)$/.test(operation)?/^(?:\?pack_code=[a-z0-9][a-z0-9_-]{0,47})?$/:/^$/;
   const queryAllowed=operation.startsWith('ledger-')
     ?validLedgerQuery(operation as CoachOperation,new URLSearchParams(query))
-    :operation==='qa-bank'?validQaBankQuery(new URLSearchParams(query)):operation==='assessment-hub'?validAssessmentHubQuery(new URLSearchParams(query)):coachQuery.test(query);
+    :operation==='qa-bank'?validQaBankQuery(new URLSearchParams(query)):operation==='assessment-hub'?validAssessmentHubQuery(new URLSearchParams(query)):
+      operation==='support-list'||operation==='support-admin-list'?validSupportQuery(new URLSearchParams(query)):coachQuery.test(query);
   if(coach&&(!queryAllowed||!coachId.test(operationId)||
-    (coachWrite&&!isDocumentUpload&&!isAudioUpload?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:operation==='document-edit'?350_000:operation.startsWith('enrichment-')?256_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'||operation==='review-consultation'?20_000:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
+    (coachWrite&&!isDocumentUpload&&!isAudioUpload?!rawBody||Buffer.byteLength(rawBody)>(operation.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:operation==='document-edit'?350_000:operation.startsWith('enrichment-')?256_000:operation.startsWith('admin-pack-')||operation.startsWith('worksheet-')||operation==='memar-profile-save'||operation==='profile-save'?60_000:operation==='review-decision'||operation==='review-consultation'?20_000:operation.startsWith('support-')?8192:operation==='assessment-save'&&query?16_000:4096):Boolean(rawBody))))deny();
   const isCreate=operation==='create-conversation';
   if(isCreate&&(!stagingRequested()||!/^\?folder=[0-9a-f]{32}$/.test(query)||operationId||
      !rawBody||Buffer.byteLength(rawBody)>1024))deny();
@@ -265,7 +286,7 @@ export async function productRequest(
   const c=await privateConfig();
   const packActionSuffix=packVersionAction&&packVersionAction!=='update'?'/'+packVersionAction:'';
   const reviewSuffix=reviewAction&&reviewAction!=='detail'?'/'+reviewAction:'';
-  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(audioFormat?'/audio/'+audioFormat:'')+(enrichmentAction?'/'+enrichmentAction:'')+(operation==='document-confirm'?'/confirm':operation==='document-discard'?'/discard':'')+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
+  const rawPath=coach?coach[1]+operationId+packActionSuffix+reviewSuffix+(operation==='billing-callback'?'/callback':operation==='support-respond'?'/response':'')+(audioFormat?'/audio/'+audioFormat:'')+(enrichmentAction?'/'+enrichmentAction:'')+(operation==='document-confirm'?'/confirm':operation==='document-discard'?'/discard':'')+(operation==='worksheet-actions'?'/to-actions':''):isFolders||isFolderMutation?'/v1/folders':isDevices||isDeviceAction?'/v1/session-devices':isQuota?'/v1/daily-quota':isList||isCreate?'/v1/conversations':
     isRevoke?'/internal/auth/session/v1/revoke-one':
     isDelete||isSidebar?'/v1/conversations/'+operationId+'/'+operation:
     isMessages?'/v1/conversations/'+operationId+'/messages':
@@ -307,7 +328,7 @@ export async function productRequest(
       if(!value?.stream){req?.destroy();res?.destroy();}
       if(value)resolve(value);else reject(new Error('DEMO_PRODUCT_PRIVATE_API_UNAVAILABLE'));
     };
-    const timer=setTimeout(()=>settle(),isDocumentUpload||isAudioUpload?35_000:operation==='enrichment-generate'?25_000:coach||isDevices||isDeviceAction?8_000:240_000);
+    const timer=setTimeout(()=>settle(),isDocumentUpload||isAudioUpload?35_000:operation==='enrichment-generate'||operation==='billing-start'||operation==='billing-callback'?25_000:coach||isDevices||isDeviceAction?8_000:240_000);
     try{
       req=httpsRequest({hostname:c.endpoint.hostname,port:c.endpoint.port,
         method,path:rawPath+query,ca:c.ca,cert:c.cert,key:c.key,
@@ -343,7 +364,7 @@ export async function productRequest(
           return;
         }
         if((metadata.status===200||(metadata.status===201&&operation==='enrichment-create'))&&(operation.startsWith('enrichment-')||operation==='qa-bank'||isList||isMessages||operation.startsWith('document-')||operation.startsWith('ledger-')||operation==='admin-pack-list'||
-          operation==='assessment-hub'||operation==='review-package'||operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
+          operation==='billing-orders'||operation==='support-list'||operation==='support-admin-list'||operation==='assessment-hub'||operation==='review-package'||operation==='assessment-packs'||operation==='assessment-pack'||operation==='review-queue'||operation==='review-my'||operation==='review-detail'||operation==='worksheet-list'||operation==='memar-summary'||operation==='memar-profile-save')){
           response.setTimeout(240_000,()=>response.destroy(new Error('HISTORY_RESPONSE_TIMEOUT')));
           settle({...metadata,body:'',stream:streamProductHistory(response)});
           return;

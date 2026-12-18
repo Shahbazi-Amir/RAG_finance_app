@@ -11,13 +11,13 @@ export function ModalActions({children,target}:{children:ReactNode;target?:HTMLE
   return target||inherited?createPortal(children,(target||inherited)!):null;
 }
 
-export function UnifiedModal({title,children,ref,footerRef}:{
-  title:string;children:ReactNode;ref:Ref<HTMLDialogElement>;footerRef?:(node:HTMLDivElement|null)=>void;
+export function UnifiedModal({title,children,ref,footerRef,onClose}:{
+  title:string;children:ReactNode;ref:Ref<HTMLDialogElement>;footerRef?:(node:HTMLDivElement|null)=>void;onClose?:()=>void;
 }){
   const heading=useId();
   const [footer,setFooter]=useState<HTMLDivElement|null>(null);
   const bindFooter=useCallback((node:HTMLDivElement|null)=>{setFooter(node);footerRef?.(node);},[footerRef]);
-  return <ModalShell ref={ref} className="unified-modal" aria-labelledby={heading} aria-label={title}
+  return <ModalShell ref={ref} onClose={onClose} className="unified-modal" aria-labelledby={heading} aria-label={title}
     onInvalidCapture={event=>{
       const field=event.target;
       if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement||field instanceof HTMLTextAreaElement){

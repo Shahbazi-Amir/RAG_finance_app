@@ -5,6 +5,9 @@ import {Button} from '../../src/components/ui/button';
 import {CoachQuickActions,CoachWidgets,OnboardingWizard,coachLesson,decodeCoachReply,requestCoachTurn,type CoachReply,type CoachTool,type Widget} from '../../src/ui/cleo';
 import {Icon,academyHref,useShellRail} from '../../src/ui/shell-icons';
 import {ChatAssessmentCard} from '../../src/ui/assessment-hub-panel';
+import {BillingPanel} from '../../src/ui/billing-panel';
+import {SupportPanel} from '../../src/ui/support-panel';
+import {UnifiedModal} from '../../src/ui/unified-modal';
 import {BidiText,ChatUiCards,CoachPanel,CoachNavigation,CoachContextStrip,ChatWelcome,useCoachContext,coachTabs,type AssessmentExitGuard,type CoachTab} from '../../src/ui/coach-panels';
 import {tomanLabel} from '../../src/ui/money-field';
 import {ChatMenu,CopyMessage,FolderMenu,sendOnEnter} from '../../src/ui/chat-controls';
@@ -117,6 +120,10 @@ export default function Preview(){
   const folderList=useRef<HTMLDetailsElement>(null);
   const editDialog=useRef<HTMLDialogElement>(null);
   const archiveDialog=useRef<HTMLDialogElement>(null);
+  const planDialog=useRef<HTMLDialogElement>(null);
+  const supportDialog=useRef<HTMLDialogElement>(null);
+  const [planOpen,setPlanOpen]=useState(false);
+  const [supportOpen,setSupportOpen]=useState(false);
   const context=useCoachContext(access?actor:undefined,tab,revision);
   const actorThreads=threads[actor]??[];
   const actorFolders=folders[actor]??[];
@@ -459,6 +466,8 @@ export default function Preview(){
       </ChatMenu>;
     })()}
     {menu?.kind==='account'&&<ChatMenu trigger={menu.trigger} label="حساب کاربری" onClose={closeMenu}>
+      <Button variant="ghost" role="menuitem" onClick={()=>{closeMenu();setPlanOpen(true);planDialog.current?.showModal();}}>پلن و مصرف</Button>
+      <Button variant="ghost" role="menuitem" onClick={()=>{closeMenu();setSupportOpen(true);supportDialog.current?.showModal();}}>پشتیبانی</Button>
       <Button variant="ghost" className="focus-toggle" role="menuitemcheckbox" aria-checked={focus}
         onClick={()=>{closeMenu();setFocus(!focus);setMobileOpen(false);}}><Icon name="focus"/> حالت تمرکز</Button>
       <button type="button" role="menuitem" onClick={()=>{closeMenu();archiveDialog.current?.showModal();}}>گفت‌وگوهای بایگانی‌شده</button>
@@ -470,6 +479,12 @@ export default function Preview(){
           value.id===item.id?{...value,archived:false}:value))}>بازگردانی</button></p>)}
       <form method="dialog"><button>بستن</button></form>
     </ModalShell>
+    <UnifiedModal ref={planDialog} title="پلن و مصرف" onClose={()=>setPlanOpen(false)}>
+      {planOpen&&access&&<BillingPanel csrf="preview"/>}
+    </UnifiedModal>
+    <UnifiedModal ref={supportDialog} title="پشتیبانی" onClose={()=>setSupportOpen(false)}>
+      {supportOpen&&access&&<SupportPanel csrf="preview"/>}
+    </UnifiedModal>
     <ModalShell ref={editDialog} aria-labelledby="preview-edit-title" onClose={()=>setEdit(undefined)}>
       {edit&&<form onSubmit={saveEdit}>
         <h2 id="preview-edit-title">{{'create-folder':'پوشهٔ جدید','rename-folder':'تغییر نام پوشه','delete-folder':'حذف پوشه',

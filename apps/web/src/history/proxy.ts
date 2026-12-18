@@ -6,7 +6,7 @@
 import { boundedJsonBody,boundedMultipartBody,boundedAudioBody,hasEmptyBody,LEDGER_MAX_MULTIPART,LEDGER_MAX_SMS_JSON } from './bounded-body.ts';
 import {SESSION,appendCookie,cookie,csrf,mutationAllowed,secureBrowser,noStore,publicOrigin} from '../auth/server/initial-browser.ts';
 import {getActive,renewActive,revokeAlias} from '../auth/server/initial-store.ts';
-import {productRequest,validLedgerQuery,validQaBankQuery,validAssessmentHubQuery,type CoachOperation} from '../auth/server/product-session.ts';
+import {productRequest,validLedgerQuery,validQaBankQuery,validAssessmentHubQuery,validSupportQuery,type CoachOperation} from '../auth/server/product-session.ts';
 import {conformsToProductV1} from './product-validation.ts';
 import {stagingRequested,stagingProfile,stagingSendEnabled} from '../auth/server/private-staging.ts';
 import {appOnlySendBlocked} from '../ui/runtime-capability.ts';
@@ -83,6 +83,32 @@ export function coachOperation(parts:string[],method:string):CoachOperation|unde
       if(method==='POST'&&['review','approve','publish','rollback'].includes(parts[3]))
         return 'enrichment-'+parts[3] as CoachOperation;
     }
+    return;
+  }
+  const billingId=/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/;
+  if(parts[0]==='billing'){
+    if(parts.length===2&&method==='GET'){
+      if(parts[1]==='plans')return 'billing-plans';
+      if(parts[1]==='usage')return 'billing-usage';
+      if(parts[1]==='payments')return 'billing-orders';
+    }
+    if(parts[1]==='payments'&&method==='POST'){
+      if(parts.length===2)return 'billing-start';
+      if(parts.length===4&&billingId.test(parts[2])&&parts[3]==='callback')return 'billing-callback';
+    }
+    return;
+  }
+  if(parts[0]==='support'&&parts[1]==='tickets'){
+    if(parts.length===2)return method==='GET'?'support-list':method==='POST'?'support-create':undefined;
+    if(parts.length===3&&billingId.test(parts[2]))
+      return method==='GET'?'support-detail':method==='PATCH'?'support-edit':undefined;
+    return;
+  }
+  if(parts[0]==='admin'&&parts[1]==='billing'&&parts[2]==='plans'&&parts.length===4&&method==='PATCH'&&
+    /^(?:basic|education|consultation|professional|organization)$/.test(parts[3]))return 'billing-plan-update';
+  if(parts[0]==='admin'&&parts[1]==='support'&&parts[2]==='tickets'){
+    if(parts.length===3&&method==='GET')return 'support-admin-list';
+    if(parts.length===5&&billingId.test(parts[3])&&parts[4]==='response'&&method==='POST')return 'support-respond';
     return;
   }
   if(parts[0]==='reviews'){
@@ -229,6 +255,9 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       }else if(coach.startsWith('ledger-')){
         if(!validLedgerQuery(coach,query))return new Response(null,{status:422,headers:noStore});
         if(query.size)signedQuery='?'+query.toString();
+      }else if(coach==='support-list'||coach==='support-admin-list'){
+        if(!validSupportQuery(query))return new Response(null,{status:422,headers:noStore});
+        if(query.size)signedQuery='?'+query.toString();
       }else if(coach==='assessment-hub'){
         if(!validAssessmentHubQuery(query))return new Response(null,{status:422,headers:noStore});
         if(query.size)signedQuery='?'+query.toString();
@@ -275,7 +304,7 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
         }else{
           const limit=coach.startsWith('ledger-sms-')?LEDGER_MAX_SMS_JSON:coach==='document-edit'?350_000:coach.startsWith('enrichment-')?256_000:
             coach.startsWith('admin-pack-')||coach.startsWith('worksheet-')||coach==='memar-profile-save'||coach==='profile-save'?60_000:
-            coach==='review-decision'||coach==='review-consultation'?20_000:coach==='assessment-save'&&signedQuery?16_000:4096;
+            coach==='review-decision'||coach==='review-consultation'?20_000:coach.startsWith('support-')?8192:coach==='assessment-save'&&signedQuery?16_000:4096;
           const bounded=await boundedJsonBody(request,limit);
           if(!bounded.ok)return new Response(null,{status:bounded.status,headers:noStore});
           try{rawBody=new TextDecoder('utf-8',{fatal:true}).decode(bounded.bytes);}
@@ -345,7 +374,8 @@ export async function forwardHistoryProxy(request:Request,path:string[]):Promise
       const operation=coach??(folders?(folderMutation?'folder-mutation':'folders'):cancelling?'cancel':deleting?'soft-delete':sidebar?'sidebar':create?'create-conversation':quota?'daily-quota':listed?'history':thread?'messages':
         liveResult?'live-result':engineStatus?'engine-status':sources?'retrieved-sources':status?'status':'send');
       const actual=await productRequest(
-        operation,active,signedQuery,coach==='document-detail'||coach==='document-delete'||coach==='ledger-update'||coach==='ledger-delete'?path[1]:
+        operation,active,signedQuery,coach==='billing-plan-update'||coach==='support-respond'?path[3]:
+          coach==='billing-callback'||coach==='support-detail'||coach==='support-edit'?path[2]:coach==='document-detail'||coach==='document-delete'||coach==='ledger-update'||coach==='ledger-delete'?path[1]:
           coach&&/^document-(edit|confirm|discard)$/.test(coach)?path[2]:coach==='worksheet-update'||coach==='worksheet-actions'?path[1]:coach==='review-consent'||coach==='review-package'||coach==='review-audio'?path[1]:
           coach&&/^review-audio-(publish|mp3|m4a|ogg|wav)$/.test(coach)?path[2]:
           coach&&/^enrichment-(queue-status|edit|review|approve|publish|rollback|export)$/.test(coach)?path[2]:

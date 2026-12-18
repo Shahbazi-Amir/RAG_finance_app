@@ -13,6 +13,8 @@ import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
+import {BillingPanel,BillingUsageSummary} from './billing-panel';
+import {UnifiedModal} from './unified-modal';
 import ModalShell from './modal-shell';
 import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
 import {AnswerMarkdown} from './answer-markdown';
@@ -269,8 +271,11 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
   const archiveEpoch=useRef(0);
   const settingsDialog=useRef<HTMLDialogElement>(null);
   const supportDialog=useRef<HTMLDialogElement>(null);
+  const [supportOpen,setSupportOpen]=useState(false);
+  const [planOpen,setPlanOpen]=useState(false);
+  const [billingTitle,setBillingTitle]=useState('');
   useEffect(()=>{
-    if(initialSupport&&!supportDialog.current?.open)supportDialog.current?.showModal();
+    if(initialSupport&&!supportDialog.current?.open){setSupportOpen(true);supportDialog.current?.showModal();}
   },[initialSupport]);
   const planDialog=useRef<HTMLDialogElement>(null);
   const profileDialog=useRef<HTMLDialogElement>(null);
@@ -481,7 +486,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
     coachPending.current.clear();setCoachPendingViews({});setCoachNotices({});
     setCoachFailures({});setCoachTurns({});setRestoredCoachPending({});
     setListState(recoverExpiredSession&&!confirmed?'error':'unauthorized');
-    setQuota(null);setError('');setListWarning(false);setThreadWarning(null);
+    setQuota(null);setBillingTitle('');setPlanOpen(false);setSupportOpen(false);setError('');setListWarning(false);setThreadWarning(null);
     setConnectionFailures(new Set());
     if(recoverExpiredSession&&confirmed)window.location.replace('/login?reason=session_expired');
     return true;
@@ -1274,6 +1279,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         });
         if(!retryMessage)setDrafts(all=>({...all,[selected]:all[selected]||question}));
         if(e.reason==='quota'&&e.dailyQuota)setQuota(e.dailyQuota);
+        if(e.reason==='quota'&&e.monthlyUsage)setBillingTitle(e.monthlyUsage.plan.title);
         setErrorCode(historyErrorCode(e));setError(failureLabel(e));
         return;
       }
@@ -1747,25 +1753,22 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           setAccountMenu(null);
       }}>
       <div className="account-menu-heading"><span className="account-avatar" aria-hidden="true">{avatar}</span>
-        <span className="account-identity"><bdi>{displayName}</bdi><small>پایلوت</small></span></div>
-      <button type="button" role="menuitem" onClick={()=>accountAction(()=>planDialog.current?.showModal())}>پلن</button>
+        <span className="account-identity"><bdi>{displayName}</bdi><small>{billingTitle||'پلن و مصرف'}</small></span></div>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>{setPlanOpen(true);planDialog.current?.showModal();})}>پلن</button>
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>personalDialog.current?.showModal())}>شخصی‌سازی</button>
       <button type="button" role="menuitem" onClick={()=>accountAction(()=>profileDialog.current?.showModal())}>پروفایل</button>
       <button type="button" role="menuitem" onClick={()=>openSettings('archive')}>تنظیمات</button>
       <Button variant="ghost" className="focus-toggle" role="menuitemcheckbox" aria-checked={focus}
         onClick={()=>{setAccountMenu(null);setFocus(!focus);setMobileOpen(false);}}><Icon name="focus"/> حالت تمرکز</Button>
       <hr/>
-      <button type="button" role="menuitem" onClick={()=>accountAction(()=>supportDialog.current?.showModal())}>پشتیبانی</button>
+      <button type="button" role="menuitem" onClick={()=>accountAction(()=>{setSupportOpen(true);supportDialog.current?.showModal();})}>پشتیبانی</button>
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
-    <ModalShell ref={planDialog} dir="rtl" aria-labelledby="account-plan-title">
-      <header><h2 id="account-plan-title">پلن</h2>
-      </header>
-      <section><h3>پلن فعلی</h3><p>پایلوت</p></section>
-      <section><h3>ارتقای پلن</h3><p>ارتقای پلن در دورهٔ پایلوت در دسترس نیست.</p></section>
-      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>planDialog.current?.close()}>بستن</button></footer>
-    </ModalShell>
+    <UnifiedModal ref={planDialog} title="پلن و مصرف" onClose={()=>setPlanOpen(false)}>
+      {planOpen&&(canLoadAccess&&logoutCsrf?<BillingPanel csrf={logoutCsrf} onUsage={value=>{if(!lost.current)setBillingTitle(value.plan.title);}}/>:
+        <p>برای مشاهدهٔ پلن، وارد حساب کاربری شوید.</p>)}
+    </UnifiedModal>
     <ModalShell ref={profileDialog} dir="rtl" aria-labelledby="account-profile-title">
       <header><h2 id="account-profile-title">پروفایل</h2>
       </header>
@@ -1791,7 +1794,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       {settingsTab==='sessions'&&<section><h3>نشست‌های فعال</h3>
         <button type="button" disabled={listState!=='ready'} onClick={()=>sessionsDialog.current?.open()}>مدیریت نشست‌ها</button>
       </section>}
-      {settingsTab==='usage'&&<section><h3>مصرف روزانه</h3>
+      {settingsTab==='usage'&&<section className="grid gap-3">
+        {canLoadAccess&&<BillingUsageSummary onUsage={value=>{if(!lost.current)setBillingTitle(value.plan.title);}}/>}
+        <h3>مصرف روزانه</h3>
         {quota&&quota.limit!==null&&quota.remaining!==null?<div>
           <div>پرسش‌های استفاده‌شده <ShellProgress label="پرسش‌های استفاده‌شده" value={quota.limit-quota.remaining} max={Math.max(1,quota.limit)}/></div>
           <p><bdi>{quota.remaining.toLocaleString('fa-IR')}</bdi> از <bdi>{quota.limit.toLocaleString('fa-IR')}</bdi> پرسش باقی مانده است.</p>
@@ -1822,13 +1827,9 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       </div>
       <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>settingsDialog.current?.close()}>بستن</button></footer>
     </ModalShell>
-    <ModalShell ref={supportDialog} className="account-settings support-dialog" dir="rtl"
-      aria-labelledby="support-title">
-      <header><h2 id="support-title">پشتیبانی</h2>
-      </header>
-      <SupportContent/>
-      <footer className="modal-actions"><button type="button" className="modal-dismiss" onClick={()=>supportDialog.current?.close()}>بستن</button></footer>
-    </ModalShell>
+    <UnifiedModal ref={supportDialog} title="پشتیبانی" onClose={()=>setSupportOpen(false)}>
+      {supportOpen&&<SupportContent csrf={canLoadAccess?logoutCsrf:undefined}/>}
+    </UnifiedModal>
     {conversationMenu&&<div ref={menuPanel} className="conversation-context-menu" role="menu" dir="rtl"
       aria-label="گزینه‌های گفت‌وگو" style={{
         right:`clamp(8px, ${window.innerWidth-conversationMenu.x}px, 100vw - 10rem - 8px)`,

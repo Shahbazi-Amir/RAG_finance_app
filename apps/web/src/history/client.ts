@@ -55,8 +55,9 @@ export class HistoryFailure extends Error {
   readonly reason:FailureReason;
   readonly dailyQuota?:DailyQuota;
   readonly retryAfterSeconds?:number;
-  constructor(status:number,reason:FailureReason,dailyQuota?:DailyQuota,retryAfterSeconds?:number) {
-    super(reason);this.status=status;this.reason=reason;this.dailyQuota=dailyQuota;this.retryAfterSeconds=retryAfterSeconds;
+  readonly monthlyUsage?:BillingUsage;
+  constructor(status:number,reason:FailureReason,dailyQuota?:DailyQuota,retryAfterSeconds?:number,monthlyUsage?:BillingUsage) {
+    super(reason);this.status=status;this.reason=reason;this.dailyQuota=dailyQuota;this.retryAfterSeconds=retryAfterSeconds;this.monthlyUsage=monthlyUsage;
   }
 }
 function invalid():never{throw new HistoryFailure(0,'invalid');}
@@ -164,6 +165,9 @@ export async function requestChatJson(url:string, options:RequestInit, timeoutMs
       throw new HistoryFailure(response.status,'unauthorized');
     if(method==='POST'&&response.status===429){
       const body=object(await response.json().catch(()=>null));
+      if(body.code==='PLAN_QUOTA_EXCEEDED'){
+        throw new HistoryFailure(429,'quota',undefined,undefined,validateBillingUsage(body.usage));
+      }
       if(body.code!=='DAILY_QUOTA_EXCEEDED')return invalid();
       throw new HistoryFailure(429,'quota',validateQuota(body.daily_quota));
     }
@@ -684,6 +688,7 @@ export const CHAT_CONNECTION_MESSAGE='اتصال به سرور برقرار نی
 export function failureLabel(err:unknown):string{
   if(!(err instanceof HistoryFailure))return 'خطای نامشخص؛ وضعیت ثبت تأیید نشده است.';
   if(err.reason==='unauthorized')return 'نشست شما معتبر نیست؛ دوباره از صفحهٔ ورود وارد شوید.';
+  if(err.reason==='quota'&&err.monthlyUsage)return 'سقف مصرف ماهانهٔ پلن شما تکمیل شده است. پلن و مصرف را در حساب کاربری بررسی کنید.';
   if(err.reason==='quota'&&err.dailyQuota?.limit!==null&&err.dailyQuota?.limit!==undefined)
     return `سقف مجاز پرسش روزانه شما (${err.dailyQuota.limit.toLocaleString('fa-IR')} پرسش) تکمیل شده است؛ فردا دوباره تلاش کنید.`;
   if(err.reason==='busy'){
@@ -893,5 +898,67 @@ export const assessmentHubApi={
   },
   async setCategory(csrf:string,metadata:Pick<HubPack,'pack_code'|'category'|'level'|'estimated_minutes'|'priority'|'chat_key'>){
     return await api('admin/assessment-categories','PUT',metadata,undefined,csrf);
+  },
+};
+
+export type PlanCode='basic'|'education'|'consultation'|'professional'|'organization';
+export type BillingPlan={code:PlanCode;title:string;tier:number;question_limit:number;token_limit:number;modules:string[];price_toman:number};
+export type BillingUsage={plan:BillingPlan;period_start:string;period_end:string;questions:number;tokens:number;
+  subscription:{plan_code:PlanCode;activated_at:string;expires_at:string;mode:'sandbox'|'gateway'}|null};
+export type PaymentStatus='pending'|'verified'|'failed'|'cancelled';
+export type PaymentOrder={id:string;request_key:string;plan_code:PlanCode;amount_toman:number;mode:'sandbox'|'gateway';
+  status:PaymentStatus;authority:string|null;checkout_url:string|null;created_at:string;verified_at:string|null};
+export type PlanUpdate=Partial<Pick<BillingPlan,'question_limit'|'token_limit'|'price_toman'|'modules'>>;
+
+function validateBillingUsage(value:unknown):BillingUsage{
+  const data=object(value),plan=object(data.plan);
+  if(![data.questions,data.tokens,plan.question_limit,plan.token_limit].every(n=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0)||
+    typeof plan.title!=='string'||typeof data.period_start!=='string'||typeof data.period_end!=='string')invalid();
+  return data as unknown as BillingUsage;
+}
+export const billingApi={
+  async plans(signal?:AbortSignal){return await api('billing/plans','GET',undefined,signal) as BillingPlan[];},
+  async usage(signal?:AbortSignal){return validateBillingUsage(await api('billing/usage','GET',undefined,signal));},
+  async orders(signal?:AbortSignal){return await api('billing/payments','GET',undefined,signal) as PaymentOrder[];},
+  async start(csrf:string,plan_code:PlanCode,request_key:string){
+    return await api('billing/payments','POST',{plan_code,request_key},undefined,csrf) as PaymentOrder;
+  },
+  async callback(csrf:string,order:Pick<PaymentOrder,'id'|'authority'>,outcome:'verified'|'failed'|'cancelled'='verified'){
+    if(!order.authority)throw new HistoryFailure(422,'invalid');
+    return await api('billing/payments/'+encodeURIComponent(order.id)+'/callback','POST',
+      {authority:order.authority,outcome},undefined,csrf) as PaymentOrder;
+  },
+  async updatePlan(csrf:string,code:PlanCode,fields:PlanUpdate){
+    return await api('admin/billing/plans/'+encodeURIComponent(code),'PATCH',fields,undefined,csrf) as BillingPlan;
+  },
+};
+
+export type SupportStatus='open'|'in_progress'|'resolved';
+export type SupportCategory='technical'|'billing'|'account'|'content'|'other';
+export type SupportFields={subject:string;category:SupportCategory;message:string};
+export type SupportTicket=SupportFields&{id:string;owner_id:string;status:SupportStatus;response:string|null;created_at:string;updated_at:string};
+export type SupportReply={status:'in_progress'|'resolved';response:string};
+export function supportBodyFits(payload:SupportFields|SupportReply):boolean{
+  return new TextEncoder().encode(JSON.stringify(payload)).length<=8192;
+}
+export const supportApi={
+  async list(admin=false,filters:{status?:SupportStatus;offset?:number}={},signal?:AbortSignal){
+    const query=new URLSearchParams(Object.entries(filters).filter(([,v])=>v!==undefined).map(([k,v])=>[k,String(v)]));
+    return await api((admin?'admin/':'')+'support/tickets'+(query.size?'?'+query:''),'GET',undefined,signal) as SupportTicket[];
+  },
+  async detail(id:string,signal?:AbortSignal){
+    return await api('support/tickets/'+encodeURIComponent(id),'GET',undefined,signal) as SupportTicket;
+  },
+  async create(csrf:string,fields:SupportFields){
+    if(!supportBodyFits(fields))throw new HistoryFailure(413,'invalid');
+    return await api('support/tickets','POST',fields,undefined,csrf) as SupportTicket;
+  },
+  async edit(csrf:string,id:string,fields:SupportFields){
+    if(!supportBodyFits(fields))throw new HistoryFailure(413,'invalid');
+    return await api('support/tickets/'+encodeURIComponent(id),'PATCH',fields,undefined,csrf) as SupportTicket;
+  },
+  async respond(csrf:string,id:string,fields:SupportReply){
+    if(!supportBodyFits(fields))throw new HistoryFailure(413,'invalid');
+    return await api('admin/support/tickets/'+encodeURIComponent(id)+'/response','POST',fields,undefined,csrf) as SupportTicket;
   },
 };

@@ -23,6 +23,8 @@ from apps.api.routers.learning import build_learning_router
 from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.reviews import build_reviews_router
 from apps.api.routers.enrichment import build_enrichment_router
+from apps.api.routers.billing import build_billing_router
+from apps.api.routers.support import build_support_router
 from apps.api.routers.memar import build_memar_router
 from apps.api.routers.documents import build_documents_router
 from apps.api.routers.actions import build_actions_router
@@ -122,7 +124,7 @@ _errors = (Denied, psycopg.Error, OSError)
 app.include_router(build_profile_router(_transaction, _errors, _error, include_learning=False))
 for factory in (build_learning_router, build_assessment_packs_router, build_assessments_router,
                 build_actions_router, build_admin_router, build_reviews_router, build_memar_router,
-                build_documents_router, build_enrichment_router):
+                build_documents_router, build_enrichment_router, build_billing_router, build_support_router):
     app.include_router(factory(_transaction, _errors, _error))
 
 
