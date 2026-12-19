@@ -130,7 +130,7 @@ def test_routing_matrix(question, turns, action, intent, preflight):
         transport.assert_called_once()
         payload, timeout = transport.call_args.args
         assert (payload["model"], payload["temperature"], payload["max_tokens"], timeout) == (
-            "offline-model", 0, 480, 9)
+            "offline-model", 0, 1800, 9)
         assert json.loads(payload["messages"][1]["content"]) == {
             "question": question, "turns": list(turns)}
     if action == "CALL_RAG":
@@ -528,3 +528,38 @@ def test_p1_real_model_semantic_matrix(question, turns, intent, query):
         assert decision.reply_text == IDENTITY_REPLY
     elif intent == "OUT_OF_SCOPE":
         assert decision.reply_text == OUT_OF_SCOPE_REPLY
+
+
+def test_mixed_financial_gate_dispatches_advisory_once(tmp_path, dispatch_request):
+    permit, binding = dispatch_request
+    question = "درآمدم صد میلیون هست، چطور بودجه‌بندی کنم؟"
+    advisory = "چطور بودجه‌بندی کنم؟"
+    transport = Mock(return_value=json.dumps({
+        "action": "CALL_RAG", "intent": "FINANCIAL_KB", "standalone_query": advisory,
+        "financial_claims": [{"kind": "income", "amount_text": "صد میلیون", "unit_hint": "toman",
+                              "ownership": "self", "period": "monthly"}],
+        "conversation_intent": "mixed", "advisory_query": advisory,
+    }))
+    financial = {"reply": "مبلغ ثبت شد", "widgets": [], "advisory_query": advisory}
+    gate = Mock(return_value=financial)
+    dispatch = ArvanLiveDispatch(Path("unused.sock"), Mock(), LiveAnswerStore(tmp_path),
+                                 orchestrator=make_router(transport))
+    done = Event()
+    def retrieve(key, binding, message, query, turns, *args, **kwargs):
+        assert query == advisory
+        result = {"state": "READY", "outcome": "NO_ANSWER", "claims": []}
+        dispatch._save_ready(key, binding, message, result, {"cache_hit": False})
+        dispatch._finish(key, result)
+    dispatch._retrieve = Mock(side_effect=retrieve)
+    try:
+        slot = ("owner", "conversation")
+        assert dispatch.reserve_slot(slot)
+        dispatch.enqueue(permit, binding, question, "message", slot=slot,
+                         financial_gate=gate, on_complete=lambda *_: done.set())
+        assert done.wait(3)
+        transport.assert_called_once()
+        gate.assert_called_once()
+        dispatch._retrieve.assert_called_once()
+        assert dispatch.store.read("owner", "conversation", ["message"])["message"][1]["financial_gate"] == financial
+    finally:
+        dispatch.close()

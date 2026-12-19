@@ -381,14 +381,15 @@ def test_preview_model_extraction_requires_the_literal_amount(monkeypatch, state
     write = Mock()
     monkeypatch.setattr(preview, "save_snapshot", write)
     question = f"با توجه به فیش جدیدم، مبلغ دریافتی من رو با {stated_amount} ثبت کن"
-    transport = Mock(side_effect=[
-        json.dumps({"action": "CALL_RAG", "intent": "PERSONAL_CALC_NEEDED",
-                    "standalone_query": question, "memar_card": "profile_update"}),
-        json.dumps({"field": "monthly_income", "amount": model_amount}),
-    ])
+    transport = Mock(return_value=json.dumps({
+        "action": "CALL_RAG", "intent": "PERSONAL_CALC_NEEDED", "standalone_query": question,
+        "memar_card": "profile_update", "conversation_intent": "registration", "advisory_query": None,
+        "financial_claims": [{"kind": "income", "amount_text": model_amount, "unit_hint": "toman",
+                              "ownership": "self", "period": "monthly", "field_hint": "monthly_income"}],
+    }))
     monkeypatch.setattr(preview, "_preview_model", lambda: ("test-model", transport))
     result = send("extract-15", question)
-    assert transport.call_count == 2
+    assert transport.call_count == 1
     if expected:
         assert result["cards"][0]["amounts"] == {"monthly_income": "50000000"}
     else:

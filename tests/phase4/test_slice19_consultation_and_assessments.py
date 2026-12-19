@@ -35,7 +35,7 @@ def actor(conn, owner):
 
 def test_consultation_gate_package_and_private_audio(database, tmp_path, monkeypatch):
     conn = database
-    assert MIGRATIONS[-1] == "036_phase4_consultation_audio_and_assessment_hub.sql"
+    assert "036_phase4_consultation_audio_and_assessment_hub.sql" in MIGRATIONS
     actor(conn, "owner-one")
     for table in ("consultation_packages", "consultation_audio", "assessment_categories"):
         result = conn.execute("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=%s::regclass",

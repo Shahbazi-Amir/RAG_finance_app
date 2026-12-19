@@ -49,16 +49,16 @@ _END = r"(?: (?:است|هست|شد|شده|تومان است))?"
 _AMOUNT_WORD = r"[\w۰-۹٠-٩.,٬٫ ]+"
 
 
-def parse_colloquial_amount(text: str) -> int | None:
+def parse_colloquial_amount(text: str, default_unit="toman") -> int | None:
     raw = " ".join(_normalized_command(text).strip(" .! ").split())
     raw = re.sub(r" (?:است|هست|شد|شده)$", "", raw)
     raw = re.sub(r"(?<=\d)\s*م(?=\s|$)", " میلیون", raw)
     try:
-        value = normalize_toman(raw)
+        value = normalize_toman(raw, default_unit)
         return value if 0 <= value <= MAX_TOMAN else None
     except ValueError:
         pass
-    unit = "toman"
+    unit = default_unit
     if raw.endswith((" تومان", " ریال")):
         raw, suffix = raw.rsplit(" ", 1)
         unit = "rial" if suffix == "ریال" else "toman"
@@ -98,7 +98,7 @@ def parse_colloquial_amount(text: str) -> int | None:
         return None
 
 
-def parse_financial_declaration(text: str) -> LedgerEvent | None:
+def parse_financial_declaration(text: str, *, allow_unmarked=False) -> LedgerEvent | None:
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or any(c in text for c in '؟?"«»\n؛،'):
         return None
     sentence = " ".join(_normalized_command(text).strip(" .! ").split())
@@ -118,6 +118,8 @@ def parse_financial_declaration(text: str) -> LedgerEvent | None:
     for kind, labels in _LABELS.items():
         # Keep existing formal '... من ... شد' proposals in their review flow.
         personal = rf"(?:{labels})(?: ماهانه)?{_PERSONAL}(?: ماهانه)?"
+        if allow_unmarked:
+            personal = rf"(?:{personal}|(?:{labels})(?: ماهانه)?)"
         if kind == "debt":
             personal = rf"(?:{personal}|(?:قرض|وام|بدهی) دارم|بدهی|قرض)"
             reverse = re.fullmatch(rf"(?P<amount>{_AMOUNT_WORD}) (?:بدهکارم|مقروضم|قرض دارم|وام دارم)", sentence)

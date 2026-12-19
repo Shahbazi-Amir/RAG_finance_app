@@ -272,7 +272,10 @@ def _save_detailed_task(conn, owner, task, value, old, before, profile):
 def _clarification_prompt(task, remaining):
     kind, amount = task["kind"], task.get("amount")
     amount_text = format_toman(amount) if amount is not None else "این بدهی"
-    if kind == "debt":
+    if kind == "ownership":
+        reply = f"آیا مبلغ {amount_text} برای پروندهٔ مالی خودتان است؟"
+        options = ["ثبت در پرونده من", "مثال آموزشی / انصراف"]
+    elif kind == "debt":
         reply = f"بدهی {amount_text} بابت چیست؟" if amount is not None else "این بدهی بابت چیست؟"
         options = _DEBT_PURPOSES
     elif kind == "need":
@@ -314,7 +317,14 @@ def _process_financial_tasks(conn, owner, question, key, tasks, *, notice=""):
     widgets, waiting = [], []
     needs_snapshot = False
     for index, task in enumerate(tasks):
-        if task["kind"] in {"debt", "need", "debt_amount", "installment", "conflict"}:
+        if task["kind"] == "reserve_deposit":
+            event_key = key if len(tasks) == 1 else "coach-" + sha256(f"{key}:{index}".encode()).hexdigest()
+            result = ingest_event(conn, owner, {"source": "chat", "text": question, "idempotency_key": event_key},
+                                  resolved_event=LedgerEvent("reserve_deposit", task["amount"]))
+            replies.append(result["reply"])
+            widgets.extend(result["widgets"])
+            continue
+        if task["kind"] in {"debt", "need", "debt_amount", "installment", "conflict", "ownership"}:
             waiting.append(task)
             continue
         before = latest_snapshot(conn, owner)
@@ -378,7 +388,12 @@ def _resolve_clarification(conn, owner, question, key, pending):
     kind, amount = pending["kind"], pending.get("amount")
     remaining = pending.get("remaining", [])
     tasks, notice = None, ""
-    if kind == "conflict":
+    if kind == "ownership":
+        if choice in {"ثبت در پرونده من", "بله", "مال خودم"}:
+            tasks = [pending["event"]]
+        elif choice in {"مثال آموزشی / انصراف", "انصراف", "خیر"}:
+            tasks, notice = [], "مبلغ در پرونده ثبت نشد."
+    elif kind == "conflict":
         if choice in {_CONFLICT_OPTIONS[0], "بازنویسی", "جایگزین", "جایگزین شود"}:
             tasks = [{**pending["event"], "mode": "replace", "confirmed_old": pending["old"], "confirmed_needs": pending.get("old_needs")}]
         elif choice in {_CONFLICT_OPTIONS[1], "اضافه شود", "اضافه کن", "جمع"}:
@@ -433,18 +448,19 @@ def _resolve_clarification(conn, owner, question, key, pending):
     return _process_financial_tasks(conn, owner, question, key, [*tasks, *remaining], notice=notice)
 
 
-def _pending_clarification(conn, owner, conversation_id):
+def _pending_clarification(conn, owner, conversation_id, exclude_message=None):
     # The latest actual user message must be the clarification; unrelated turns expire it.
     row = conn.execute(
         """SELECT r.result, m.id FROM history_l1.messages m
            LEFT JOIN coach_l1.coach_turn_receipts r ON r.owner_id=m.owner_id AND r.message_id=m.id
            WHERE m.owner_id=%s AND m.conversation_id=%s AND m.role='user'
-           ORDER BY m.created_at DESC,m.id DESC LIMIT 1""", (owner, conversation_id),
+             AND (%s::text IS NULL OR m.id<>%s)
+           ORDER BY m.created_at DESC,m.id DESC LIMIT 1""", (owner, conversation_id, exclude_message, exclude_message),
     ).fetchone()
     return ((row["result"] or {}).get("clarification"), row["id"]) if row else (None, None)
 
 
-def coach_turn(conn, owner, payload, *, pending=None):
+def coach_turn(conn, owner, payload, *, pending=None, understanding=None, defer_advisory=False):
     if not isinstance(payload, dict) or not {"question", "idempotency_key"} <= payload.keys() <= {
         "question", "idempotency_key", "tool", "lesson", "connected", "profile", "concern",
     }:
@@ -456,20 +472,41 @@ def coach_turn(conn, owner, payload, *, pending=None):
             or tool not in (None, "health", "actions", "lesson", "onboarding")):
         raise ValueError("invalid coach input")
     if tool is None:
+        from .router import is_hypothetical
+        from .understanding import DeterministicTurnUnderstandingProvider, claim_to_event
         if not connected:
+            return None
+        decision = understanding or DeterministicTurnUnderstandingProvider().route(question)
+        if defer_advisory and decision.conversation_intent == "mixed":
             return None
         if pending:
             resolved = _resolve_clarification(conn, owner, question, key, pending)
             if resolved is not None:
                 return resolved
-        declarations = parse_financial_declarations(question)
-        if declarations:
+        if is_hypothetical(question):
+            return None
+        declarations = parse_financial_declarations(question) if understanding is None or decision.fallback_used else ()
+        if declarations or decision.financial_claims:
             tasks = [{"kind": event.kind, "amount": event.amount, "essential": event.essential} for event in declarations]
+            if not tasks:
+                for claim in decision.financial_claims:
+                    event = claim_to_event(claim)
+                    if event is None or claim.ownership not in {"self", "unclear"}:
+                        continue
+                    task = {"kind": event.kind, "amount": event.amount}
+                    if claim.ownership == "unclear":
+                        task = {"kind": "ownership", "amount": event.amount, "event": task}
+                    tasks.append(task)
+            if not tasks:
+                return None
             if pending:
                 # A new financial declaration must not discard an earlier unresolved item.
                 previous_tasks = [] if pending["kind"] == "await_snapshot" else [{k: v for k, v in pending.items() if k != "remaining"}]
                 tasks = [*tasks, *previous_tasks, *pending.get("remaining", [])]
-            return _process_financial_tasks(conn, owner, question, key, tasks)
+            result = _process_financial_tasks(conn, owner, question, key, tasks)
+            if decision.advisory_query:
+                result["advisory_query"] = decision.advisory_query
+            return result
         event = parse_ledger_event(question, "chat")
         if event and event.kind == "reserve_deposit":
             return ingest_event(conn, owner, {"source": "chat", "text": question, "idempotency_key": key})
@@ -552,7 +589,7 @@ def _cancelled(conn, owner, key):
     ).fetchone() is not None
 
 
-def coach_turn_with_receipt(conn, owner, payload):
+def coach_turn_with_receipt(conn, owner, payload, *, understanding=None, defer_advisory=True):
     """Commit a structured reply and its receipt in the same owner transaction."""
     if not isinstance(payload, dict):
         raise ValueError("invalid coach turn")
@@ -586,7 +623,8 @@ def coach_turn_with_receipt(conn, owner, payload):
     if reference is not None and (not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", reference)):
         raise ValueError("invalid clarification reference")
     command = {field: value for field, value in payload.items() if field not in {"conversation_id", "clarification_message_id"}}
-    owner_lock(conn, owner)
+    if payload.get("tool") in (None, "onboarding"):
+        owner_lock(conn, owner)
     pending, pending_message = _pending_clarification(conn, owner, conversation_id) if conversation_id else (None, None)
     if reference and (reference != pending_message or not pending):
         result = {"reply": "این گزینه مربوط به پاسخ قبلی است. لطفاً از آخرین پاسخ ابهام‌زدایی استفاده کنید.", "widgets": []}
@@ -594,7 +632,7 @@ def coach_turn_with_receipt(conn, owner, payload):
             prompt = _clarification_prompt({k: v for k, v in pending.items() if k != "remaining"}, pending.get("remaining", []))
             result = {**prompt, "reply": result["reply"] + " " + prompt["reply"]}
     else:
-        result = coach_turn(conn, owner, command, pending=pending)
+        result = coach_turn(conn, owner, command, pending=pending, understanding=understanding, defer_advisory=defer_advisory)
         if reference and result is None:
             result = {"reply": "این انتخاب برای پرسش فعلی معتبر نیست. لطفاً یکی از گزینه‌های نمایش‌داده‌شده را انتخاب کنید.", "widgets": []}
             if pending and pending["kind"] != "await_snapshot":
@@ -623,6 +661,49 @@ def coach_turn_with_receipt(conn, owner, payload):
         (owner, key, digest, question.strip(), json.dumps(result, ensure_ascii=False), conversation_id, message_id),
     )
     return result
+
+
+def financial_gate_for_message(conn, owner, conversation_id, message_id, question, understanding):
+    """Apply the shared financial gate to a committed, owner-scoped History message."""
+    owner_lock(conn, owner)
+    _active_conversation(conn, owner, conversation_id)
+    key = "dispatch-" + sha256(message_id.encode()).hexdigest()
+    existing = conn.execute(
+        """SELECT result FROM coach_l1.coach_turn_receipts
+           WHERE owner_id=%s AND message_id=%s""", (owner, message_id),
+    ).fetchone()
+    if existing:
+        return existing["result"]
+    pending, _ = _pending_clarification(conn, owner, conversation_id, message_id)
+    result = coach_turn(conn, owner, {"question": question, "idempotency_key": key},
+                        pending=pending, understanding=understanding)
+    if result is None:
+        return None
+    result = {**result, "history": {"conversation_id": conversation_id, "message_id": message_id}}
+    conn.execute(
+        """INSERT INTO coach_l1.coach_turn_receipts
+           (owner_id,idempotency_key,request_digest,question,result,conversation_id,message_id)
+           VALUES (%s,%s,%s,%s,%s::jsonb,%s,%s)""",
+        (owner, key, sha256(question.encode()).hexdigest(), question.strip(),
+         json.dumps(result, ensure_ascii=False), conversation_id, message_id),
+    )
+    return result
+
+
+def preview_financial_gate(conn, owner, key, question, prior_keys, understanding):
+    """Resolve the preview's conversation from its previously issued owner receipts."""
+    prior = conn.execute(
+        """SELECT conversation_id FROM coach_l1.coach_turn_receipts
+           WHERE owner_id=%s AND idempotency_key=ANY(%s) AND conversation_id IS NOT NULL
+           ORDER BY created_at DESC LIMIT 1""", (owner, list(prior_keys)),
+    ).fetchone() if prior_keys else None
+    if not isinstance(prior, dict):
+        prior = None
+    if not prior and not understanding.financial_claims and not parse_financial_declarations(question):
+        return None
+    return coach_turn_with_receipt(conn, owner, {"question": question, "idempotency_key": key,
+                                              "conversation_id": prior["conversation_id"] if prior else None},
+                                   understanding=understanding, defer_advisory=False)
 
 
 def coach_turn_receipt(conn, owner, key):

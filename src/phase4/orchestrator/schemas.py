@@ -19,6 +19,16 @@ ALLOWED_INTENTS = frozenset(INTENT_ACTIONS)
 
 
 @dataclass(frozen=True)
+class FinancialClaim:
+    kind: str
+    amount_text: str
+    unit_hint: str
+    ownership: str
+    period: str
+    field_hint: str | None = None
+
+
+@dataclass(frozen=True)
 class OrchestratorDecision:
     action: str
     intent: str
@@ -30,3 +40,7 @@ class OrchestratorDecision:
 
     memar_card: str | None = None
     retrieval_queries: tuple[str, ...] = ()
+
+    financial_claims: tuple[FinancialClaim, ...] = ()
+    conversation_intent: str = "advisory"
+    advisory_query: str | None = None

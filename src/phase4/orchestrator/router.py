@@ -81,13 +81,13 @@ def _unique_fields(pairs):
     return fields
 
 
-def _parse(content, turns, extra_tools=()):
+def _parse(content, turns, extra_tools=(), question=None):
     content = content.strip()
     fenced = re.fullmatch(r"```json[ \t]*\r?\n(.*?)\r?\n```", content, re.DOTALL)
     doc = json.loads(fenced[1] if fenced else content, object_pairs_hook=_unique_fields)
     if not isinstance(doc, dict) or doc.keys() - {
         "action", "intent", "reply_text", "standalone_query", "safety_flag", "memar_card",
-        "retrieval_queries",
+        "retrieval_queries", "financial_claims", "conversation_intent", "advisory_query",
     }:
         raise ValueError("ROUTER_INVALID_FIELDS")
     action, intent = doc["action"], doc["intent"]
@@ -118,7 +118,10 @@ def _parse(content, turns, extra_tools=()):
         reply = IDENTITY_REPLY
     elif intent == "OUT_OF_SCOPE":
         reply = OUT_OF_SCOPE_REPLY
+    from .understanding import parse_claims
+    claims, conversation_intent, advisory = parse_claims(doc, question)
     return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
+                                financial_claims=claims, conversation_intent=conversation_intent, advisory_query=advisory,
                                 memar_card=card, retrieval_queries=(
                                     parse_retrieval_queries(doc.get("retrieval_queries"))
                                     if action == "CALL_RAG" and intent in {"FINANCIAL_KB", "FOLLOW_UP_RAG"}
@@ -146,10 +149,9 @@ class Orchestrator:
         query = " ".join(query.split())
         if len(query) < 4:
             query = f"پرسش مالی: {query}"
-        return OrchestratorDecision(
-            "CALL_RAG", "FOLLOW_UP_RAG" if turns else "FINANCIAL_KB",
-            standalone_query=query[:500].rstrip(), fallback_used=True,
-        )
+        from .understanding import DeterministicTurnUnderstandingProvider
+        decision = DeterministicTurnUnderstandingProvider().route(question, turns)
+        return decision if decision.financial_claims else replace(decision, standalone_query=query[:500].rstrip())
 
     def route(self, question, turns=(), *, trace_id=None):
         started = monotonic()
@@ -163,7 +165,7 @@ class Orchestrator:
         else:
             try:
                 payload = {
-                    "model": self.model, "temperature": 0, "max_tokens": 480,
+                    "model": self.model, "temperature": 0, "max_tokens": 1800,
                     "messages": [
                         {"role": "system", "content": SYSTEM_PROMPT},
                         {"role": "user", "content": json.dumps(
@@ -173,10 +175,18 @@ class Orchestrator:
                 content = self.transport(payload, TIMEOUT_SECONDS)
                 if monotonic() - started > TIMEOUT_SECONDS:
                     raise TimeoutError()
-                decision = _parse(content, turns, self.extra_tools)
+                decision = _parse(content, turns, self.extra_tools, question)
+                if decision.intent == "OUT_OF_SCOPE" or not decision.financial_claims:
+                    from .understanding import DeterministicTurnUnderstandingProvider
+                    fallback = DeterministicTurnUnderstandingProvider().route(question, turns)
+                    if fallback.financial_claims:
+                        decision = fallback
             except Exception:
                 decision = self._fallback(question, turns, trace_id)
-        if decision.action == "CALL_RAG" and decision.intent == "FINANCIAL_KB":
+        if decision.advisory_query and decision.intent != "INVESTMENT_SIGNAL_GUARDRAIL":
+            decision = replace(decision, action="CALL_RAG", intent="FINANCIAL_KB", standalone_query=decision.advisory_query,
+                               reply_text=None, safety_flag=None, retrieval_queries=())
+        if decision.action == "CALL_RAG" and decision.intent == "FINANCIAL_KB" and not decision.advisory_query:
             original_query = " ".join(question.split())
             if 4 <= len(original_query) <= 500:
                 decision = replace(decision, standalone_query=original_query)

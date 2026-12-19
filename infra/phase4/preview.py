@@ -40,12 +40,14 @@ from src.phase4.assessments.context import load_chat_presentation
 from src.phase4.assessments.packs import published_packs
 from src.phase4.actions.service import list_actions
 from src.phase4.orchestrator.cards import memar_card, message_finances, project_ui_cards
-from src.phase4.orchestrator.cleo import coach_turn, EventConflict
+from src.phase4.orchestrator.cleo import preview_financial_gate, EventConflict
 from src.phase4.orchestrator.router import Orchestrator, is_hypothetical
+from src.phase4.orchestrator.understanding import claim_to_event
+from src.phase4.calculators.ledger_parser import parse_financial_declarations
 from src.phase4.orchestrator.schemas import MEMAR_CARDS, OrchestratorDecision
 from src.phase4.profile.service import latest_snapshot, memar_summary, save_snapshot
 from src.phase4.calculators.chat_profile import (
-    example_income_budget, model_profile_update, parse_profile_update, profile_payload, proposed_amounts,
+    example_income_budget, parse_profile_update, profile_payload, proposed_amounts,
 )
 from src.phase4.domain.ladder import TAXONOMY, assess_ladder, stage_actions
 
@@ -391,10 +393,11 @@ app.include_router(build_preview_profile_proposals_router(_confirm_proposal, _er
 
 def _preview_reply(request, raw, question, reference, history, quick, connected=True):
     hypothetical = is_hypothetical(question)
+    original_connected = connected
     connected = connected and not hypothetical
     figures = message_finances(question) if connected else None
     if not connected:
-        history, quick = (), None
+        history, quick = (history if original_connected else ()), None
 
     def prepare(ctx):
         conn, owner = ctx["conn"], ctx["owner"]
@@ -406,18 +409,6 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
     _, (owner, existing, turns) = _transaction(request, raw, b"/v1/messages", prepare)
     if existing:
         return {"accepted": True}
-    if connected and not hypothetical and quick is None:
-        _, structured = _transaction(request, raw, b"/v1/messages", lambda ctx: coach_turn(
-            ctx["conn"], ctx["owner"], {"question": question, "idempotency_key": reference[1]}))
-        if structured is not None:
-            with _LOCK:
-                _REPLIES.setdefault((owner, *reference), ({
-                    "kind": "arvan_staging_live_result", "contract_version": "staging.arvan_live_result.v1",
-                    "state": "READY", "outcome": "CONVERSATIONAL", "claims": [], **structured,
-                }, {"question": question[:500], "answer": structured["reply"][:500], "connected": True}))
-                if len(_REPLIES) > 80:
-                    _REPLIES.popitem(last=False)
-            return {"accepted": True}
     model, transport = _preview_model()
 
     def route_transport(payload, timeout):
@@ -443,7 +434,7 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
             payload["messages"][0]["content"] += f"\nکاربر دکمهٔ ابزار {_QUICK_TOOLS[quick]} را انتخاب کرده است."
         return transport(payload, timeout)
 
-    updates = parse_profile_update(question) if connected and quick is None else {}
+    updates = parse_profile_update(question) if connected and quick is None and not parse_financial_declarations(question) else {}
     structured_tool = ("assessment_analysis" if quick == "assessment_analysis" else
                        "profile_update" if connected and quick is None and updates else None)
     if hypothetical:
@@ -455,6 +446,20 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
         decision = Orchestrator(model=model, transport=route_transport, extra_tools=_PREVIEW_TOOLS,
                                 rewrite_follow_up=lambda query, memory: f'{memory[-1]["answer"][:350]} — {query[:140]}'
                                 ).route(question, turns, trace_id=reference[0])
+    financial = None
+    if original_connected and quick is None and not structured_tool and decision.memar_card != "profile_update":
+        prior_keys = history
+        if decision.financial_claims or parse_financial_declarations(question) or prior_keys:
+            _, financial = _transaction(request, raw, b"/v1/messages", lambda ctx: preview_financial_gate(
+                ctx["conn"], ctx["owner"], reference[1], question, prior_keys, decision))
+        if financial and not financial.get("advisory_query"):
+            with _LOCK:
+                _REPLIES.setdefault((owner, *reference), ({
+                    "kind": "arvan_staging_live_result", "contract_version": "staging.arvan_live_result.v1",
+                    "state": "READY", "outcome": "CLARIFICATION" if financial.get("clarification") else "CONVERSATIONAL",
+                    "claims": [], **financial, "financial_gate": financial,
+                }, {"question": question[:500], "answer": financial["reply"][:500], "connected": True}))
+            return {"accepted": True}
     if decision.fallback_used and question.strip(" !؟?،.‌") == "سلام":
         decision = replace(decision, action="DIRECT_REPLY", intent="GREETING_SMALLTALK", standalone_query=None,
                            reply_text="سلام، خوش آمدید! چطور می‌توانم در امور مالی کمک کنم؟")
@@ -470,9 +475,17 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
     elif decision.action == "CALL_RAG":
         if decision.fallback_used:
             tool = _QUICK_TOOLS.get(quick) or ("financial_health" if figures else None)
+            if connected and question.rstrip(" .!").endswith(("ثبت کن", "ثبتش کن", "ذخیره کن")):
+                tool = "profile_update"
         if tool == "profile_update":
-            if not updates and transport:
-                updates = model_profile_update(question, model, transport)
+            if not updates:
+                updates = {}
+                for claim in decision.financial_claims:
+                    event = claim_to_event(claim)
+                    if claim.ownership == "self" and event and event.kind in {
+                        "monthly_income", "monthly_expenses", "monthly_installments", "emergency_fund"
+                    }:
+                        updates[event.kind] = (event.amount, False)
 
             def propose(ctx):
                 snapshot = latest_snapshot(ctx["conn"], ctx["owner"])
@@ -512,13 +525,15 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
                     explained = True
         elif transport:
             # Use the original text so a rewrite cannot turn a hypothetical into a personal claim.
-            reply = _knowledge_reply(transport, model, question, example_income_budget(question) if hypothetical else None)
+            reply = _knowledge_reply(transport, model, decision.advisory_query or question, example_income_budget(question) if hypothetical else None)
         else:
             reply = _MODEL_UNAVAILABLE if os.getenv("PHASE4_PREVIEW_LLM_KEY") else _KNOWLEDGE_UNAVAILABLE
     mode = (structured_tool if structured_tool else
             "router_no_llm_key" if not os.getenv("PHASE4_PREVIEW_LLM_KEY") else
             "router_llm_fallback" if decision.fallback_used else "preview_llm")
     reply = reply[:4000]
+    if financial:
+        reply = (financial["reply"] + "\n\n" + reply)[:4000]
     with _LOCK:
         if proposal and (owner, *reference) not in _REPLIES:
             _PROPOSALS[owner, proposal["id"]] = proposal
@@ -528,6 +543,8 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
             "kind": "arvan_staging_live_result", "contract_version": "staging.arvan_live_result.v1",
             "state": "READY", "outcome": "CLARIFICATION" if decision.action == "CLARIFY" else "CONVERSATIONAL",
             "claims": [], "reply": reply, "ui_cards": project_ui_cards(cards), "cards": cards,
+            **({"financial_gate": financial, "widgets": financial.get("widgets", []),
+                "advisory_query": financial.get("advisory_query")} if financial else {}),
             "route": {"action": decision.action, "intent": decision.intent, "fallback_used": decision.fallback_used, "tool": tool},
             "metadata": {"mode": mode, "model_explanation": explained},
         }, {"question": question[:500], "answer": reply[:500], "connected": connected}))

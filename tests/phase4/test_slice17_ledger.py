@@ -83,7 +83,7 @@ def test_multibank_sms_and_ambiguous_transfer():
 def database(postgres):
     postgres.execute(_BASELINE)
     postgres.execute("INSERT INTO auth_l1.owners VALUES ('owner-two')")
-    assert run_migrations(postgres).applied[-1] == "034_phase4_transaction_ledger.sql"
+    assert "034_phase4_transaction_ledger.sql" in run_migrations(postgres).applied
     return postgres
 
 

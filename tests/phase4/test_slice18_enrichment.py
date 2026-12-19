@@ -32,7 +32,7 @@ def actor(conn, owner):
 
 def test_scientific_gate_and_bank(database):
     conn = database
-    assert MIGRATIONS[-1] == "035_phase4_enrichment_and_qa_bank.sql"
+    assert "035_phase4_enrichment_and_qa_bank.sql" in MIGRATIONS
     actor(conn, "owner-one")
     for table in ("unanswered_questions_queue", "enrichment_drafts"):
         assert conn.execute(

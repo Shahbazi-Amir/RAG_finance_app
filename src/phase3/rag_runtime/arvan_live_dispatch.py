@@ -1,6 +1,7 @@
 """Single-process, bounded staging dispatch with durable owner-scoped answers."""
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
+from dataclasses import replace
 import hashlib
 import json
 import logging
@@ -417,6 +418,7 @@ class ArvanLiveDispatch:
         self.attempt_ids = {}
         self.attempt_deadlines = {}
         self.attempt_cards = {}
+        self.attempt_financial = {}
         self.cache = None
         self.semantic_cache = None
         self.relevance_enabled = False
@@ -600,6 +602,9 @@ class ArvanLiveDispatch:
     def _save_ready(self, key, binding, message_id, result, metadata):
         with self.lock:
             cards = self.attempt_cards.get(key)
+            financial = self.attempt_financial.get(key)
+        if financial:
+            result = {**result, "financial_gate": financial}
         if cards:
             result = {**result, "ui_cards": cards}
         with self._measure(binding, "save_ms"):
@@ -642,7 +647,7 @@ class ArvanLiveDispatch:
         watchdog.start()
 
     def enqueue(self, permit, binding, question, message_id=None, turns=(), *,
-                on_complete=None, slot=None, context_loader=None, presentation_loader=None):
+                on_complete=None, slot=None, context_loader=None, presentation_loader=None, financial_gate=None):
         if (not isinstance(permit, CommittedDispatchPermit)
                 or binding.attempt_id != permit.binding.engine_request_id
                 or binding.attempt_request_id != permit.binding.product_request_id
@@ -675,7 +680,7 @@ class ArvanLiveDispatch:
         try:
             if self.orchestrator is not None:
                 self._submit(self.routing, self._orchestrate, key, binding, message_id, question, turns,
-                             context_loader, presentation_loader)
+                             context_loader, presentation_loader, financial_gate)
                 return
             contextual = is_follow_up(question) and (bool(turns) or not _has_financial_cue(question))
             reply = conversational_reply(question)
@@ -701,7 +706,7 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied() from None
 
     def _orchestrate(self, key, binding, message_id, question, turns, context_loader=None,
-                     presentation_loader=None):
+                     presentation_loader=None, financial_gate=None):
         try:
             summary, local_reply, style = "", None, ""
             hypothetical = is_hypothetical(question)
@@ -721,17 +726,40 @@ class ArvanLiveDispatch:
                     summary = context_loader(binding.owner_user_id)
                 except Exception:
                     logging.getLogger(__name__).warning("PHASE4_CHAT_CONTEXT_UNAVAILABLE")
-            cache_checked = bool(self.cache) and not turns and not summary and not style and local_reply is None
+            cache_checked = financial_gate is None and bool(self.cache) and not turns and not summary and not style and local_reply is None
             if cache_checked:
                 query = " ".join(question.split())
                 if self._complete_from_cache(key, binding, message_id, query, turns,
                                              self._shared_query(query, turns)):
                     return
             decision = (self.orchestrator.route(question, turns, trace_id=binding.attempt_trace_id)
-                        if local_reply is None else None)
+                        if local_reply is None or financial_gate is not None else None)
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
+            if financial_gate is not None:
+                financial = financial_gate(decision)
+                if financial:
+                    with self.lock:
+                        if key not in self.attempt_ids:
+                            return
+                        self.attempt_financial[key] = financial
+                    if financial.get("advisory_query") and decision.intent != "INVESTMENT_SIGNAL_GUARDRAIL":
+                        decision = replace(decision, action="CALL_RAG", intent="FINANCIAL_KB",
+                                           standalone_query=financial["advisory_query"], retrieval_queries=())
+                        # Owner-specific mixed turns cannot enter the shared answer cache.
+                        summary = summary or "درخواست مالی شخصی در همین نوبت بررسی شد."
+                    else:
+                        result = {"state": "READY", "outcome": "CLARIFICATION" if financial.get("clarification") else "CONVERSATIONAL",
+                                  "claims": [], "reply": financial["reply"] + (
+                                      "\n\n" + decision.reply_text if decision.safety_flag == "NO_SIGNAL" and decision.reply_text else ""),
+                                  "widgets": financial.get("widgets", [])}
+                        if self.store:
+                            self._save_ready(key, binding, message_id, result, {"cache_hit": False})
+                        self._finish(key, result)
+                        return
+                elif local_reply is not None:
+                    decision = None
             if decision is not None and decision.action == "CALL_RAG":
                 canonical = semantic_key(
                     question, decision.standalone_query, decision.retrieval_queries, decision.intent,
@@ -1081,6 +1109,9 @@ class ArvanLiveDispatch:
                 result = self._result("CANCELLED")
                 review_reason = error_kind = provider_http_status = None
             cards = self.attempt_cards.pop(key, None)
+            financial = self.attempt_financial.pop(key, None)
+            if financial:
+                result = {**result, "financial_gate": financial}
             if cards and result["state"] == "READY":
                 result = {**result, "ui_cards": cards}
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
@@ -1142,6 +1173,7 @@ class ArvanLiveDispatch:
                 watchdog.cancel()
             self.attempt_deadlines.clear()
             self.attempt_cards.clear()
+            self.attempt_financial.clear()
             if self.expiry is not None:
                 self.expiry.cancel()
         self.generation.shutdown(wait=False, cancel_futures=True)

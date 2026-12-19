@@ -1079,6 +1079,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
     admitted_owner = None
     queued = False
     billing_enabled = False
+    financial_gate_enabled = False
     binding = None
     message_id = None
     turns = ()
@@ -1086,7 +1087,7 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
     def committed_operation():
         nonlocal proof
         def reserve(ctx):
-            nonlocal admitted_owner, binding, message_id, turns, billing_enabled
+            nonlocal admitted_owner, binding, message_id, turns, billing_enabled, financial_gate_enabled
             owner = ctx["owner"]
             slot = (owner, payload["requested_conversation_id"] or payload["client_message_id"])
             if not service.reserve_slot(slot):
@@ -1125,6 +1126,8 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
                 "attempt_trace_id": attempt["attempt_trace_id"],
             })
             billing_enabled = billing_service.reserve_chat_question(conn, message_id)
+            financial_gate_enabled = conn.execute(
+                "SELECT to_regclass('coach_l1.coach_turn_receipts') IS NOT NULL AS ready").fetchone()["ready"]
             if service.quota is not None:
                 service.quota.reserve(owner, ctx["account_keys"], payload)
             return receipt, permit
@@ -1157,10 +1160,20 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
             # PG status remains durable when the staging result store is down.
             logging.getLogger(__name__).warning("ARVAN_TERMINAL_RESULT_WRITE_DENIED")
 
+    def apply_financial_gate(decision):
+        from src.phase4.orchestrator.cleo import financial_gate_for_message
+        with _conn("history") as conn, conn.transaction():
+            if not auth_session.admit_session_fenced(
+                    conn, proof.session_ref, proof.owner_id, proof.epoch, proof.generation):
+                raise TrustRejected()
+            return financial_gate_for_message(conn, proof.owner_id, binding.resolved_conversation_id,
+                                              message_id, payload["question"], decision)
+
     def enqueue(permit, question):
         nonlocal queued
         service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result,
-                        slot=admitted_owner, presentation_loader=_assessment_chat_presentation)
+                        slot=admitted_owner, presentation_loader=_assessment_chat_presentation,
+                        financial_gate=apply_financial_gate if financial_gate_enabled else None)
         queued = True
 
     try:

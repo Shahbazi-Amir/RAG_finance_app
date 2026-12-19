@@ -49,7 +49,9 @@ class FinancialDatabase:
         query = " ".join(query.split())
         now = datetime.now(timezone.utc)
         record = None
-        if query.startswith("SELECT set_config"):
+        if query.startswith(("SELECT to_regprocedure(", "SELECT to_regclass(")):
+            record = {"ready": False}
+        elif query.startswith("SELECT set_config"):
             self.owners_read.append(params[0])
         elif query.startswith("INSERT INTO coach_l1.financial_snapshots"):
             owner, income, expenses, installments, reserve, unit, version, metrics = params
