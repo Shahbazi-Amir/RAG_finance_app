@@ -7,7 +7,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
-from src.phase4.enrichment import service, draft_generator
+from src.phase4.enrichment import service, draft_generator, reindex
 from src.phase4.billing.meter import connection_meter, meter_context
 from src.phase4.billing.service import PlanQuotaExceeded
 
@@ -27,13 +27,21 @@ def build_enrichment_router(signed, history_errors, history_error):
 
                 def action(ctx):
                     query = request.query_params
-                    if len(query.multi_items()) != len(query) or (query and operation != "bank"):
+                    if len(query.multi_items()) != len(query) or (query and operation not in ("bank", "sync_list")):
                         raise ValueError()
                     if method == "GET" and raw:
                         raise ValueError()
                     if operation == "bank":
                         return service.bank(ctx["conn"], dict(query))
+                    if operation == "sync_list":
+                        if not query.keys() <= {"offset"}:
+                            raise ValueError()
+                        return reindex.list_sync(ctx["conn"], offset=int(query.get("offset", 0)))
                     payload = json.loads(raw) if raw else {}
+                    if operation == "sync_item":
+                        if payload != {}:
+                            raise ValueError()
+                        return reindex.sync_item(ctx["conn"], item_id)
                     if operation == "generate":
                         if not isinstance(payload, dict) or set(payload) != {"question"}:
                             raise ValueError()
@@ -75,7 +83,10 @@ def build_enrichment_router(signed, history_errors, history_error):
         ("POST", "/drafts/{item_id}/approve", "approve"),
         ("POST", "/drafts/{item_id}/publish", "publish"),
         ("POST", "/drafts/{item_id}/rollback", "rollback"),
+        ("POST", "/drafts/{item_id}/unpublish", "rollback"),
         ("GET", "/drafts/{item_id}/export", "export"),
+        ("GET", "/index-sync", "sync_list"),
+        ("POST", "/drafts/{item_id}/sync", "sync_item"),
     ):
         register(method, prefix + suffix, operation)
     register("GET", "/v1/qa-bank", "bank")

@@ -32,6 +32,7 @@ MIGRATIONS = (
     "036_phase4_consultation_audio_and_assessment_hub.sql",
     "037_phase4_plans_billing_and_support.sql",
     "038_phase4_metering_and_payment_provider.sql",
+    "039_phase4_enrichment_index_sync.sql",
 )
 _POLICIES = {
     "transaction_ledger": ("owner_only", "history_app", True),
@@ -163,7 +164,7 @@ def _verify(conn, assessment):
 
 
 def run_migrations(conn, directory=MIGRATION_DIR):
-    """Apply 018–038 exactly once per checksum, then verify within the same transaction."""
+    """Apply 018–039 exactly once per checksum, then verify within the same transaction."""
     patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
     _, _, assessment = load_configuration()
     applied, existing = [], []

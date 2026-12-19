@@ -32,7 +32,7 @@ def actor(conn, owner):
 def test_rls_meter_and_plan_limits(database):
     conn = database
     actor(conn, "owner-one")
-    assert MIGRATIONS[-1] == "038_phase4_metering_and_payment_provider.sql"
+    assert "038_phase4_metering_and_payment_provider.sql" in MIGRATIONS
     assert len(service.state(conn, "plans")) == 5
     for table in ("subscription_plans", "owner_subscriptions", "usage_meters", "usage_events", "payment_orders", "support_tickets"):
         flags = conn.execute("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=%s::regclass",
