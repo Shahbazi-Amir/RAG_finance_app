@@ -256,7 +256,7 @@ export function OnboardingWizard({csrf,auto,onComplete,dialogRef,conversationId}
   const key=useRef('');
   const [step,setStep]=useState(0);
   const [concern,setConcern]=useState('');
-  const [values,setValues]=useState<string[]>(['','','','']);
+  const [values,setValues]=useState<string[]>(['','','','0']);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   useEffect(()=>{
@@ -266,17 +266,18 @@ export function OnboardingWizard({csrf,auto,onComplete,dialogRef,conversationId}
     }
   },[auto,dialogRef]);
   const index=step-1;
-  const ready=step===0?Boolean(concern):amountInToman(values[index],'toman')!==null;
+  const amount=(position:number)=>amountInToman(values[position].trim()||(position===3?'0':''),'toman');
+  const ready=step===0?Boolean(concern):amount(index)!==null;
   async function advance(){
     if(!ready||busy)return;
     if(step<4){setStep(step+1);return;}
     setError('');setBusy(true);
     try{
-      const profile=Object.fromEntries(fields.map(([field],position)=>[field,amountInToman(values[position],'toman')!.toString()]));
+      const profile=Object.fromEntries(fields.map(([field],position)=>[field,amount(position)!.toString()]));
       const result=await requestCoachTurn({question:'سنجش سریع ۹۰ثانیه‌ای',idempotency_key:key.current||=crypto.randomUUID(),
         tool:'onboarding',concern,profile:{...profile,currency_input_unit:'toman'},conversation_id:conversationId},csrf);
       if(!result)throw new Error('Missing onboarding response');
-      dialogRef.current?.close();setStep(0);setConcern('');setValues(['','','','']);key.current='';
+      dialogRef.current?.close();setStep(0);setConcern('');setValues(['','','','0']);key.current='';
       window.dispatchEvent(new Event('coach-context-updated'));
       onComplete(result);
     }catch(cause){setError(cause instanceof HistoryFailure?failureLabel(cause):persianError(cause));}
@@ -294,11 +295,12 @@ export function OnboardingWizard({csrf,auto,onComplete,dialogRef,conversationId}
       </>:<CurrencyInput spellOut key={step} label={fields[index][1]+' به تومان'} value={values[index]} onChange={value=>{
         setValues(previous=>previous.map((item,position)=>index===position?value:item));key.current='';
       }}/>}
+      {step===4&&<p className="text-sm text-muted">اگر صندوق اضطراری ندارید، صفر وارد کنید. مقدار خالی نیز صفر ثبت می‌شود.</p>}
       {error&&<p role="alert" className="m-0 text-red-700">{error}</p>}
     </div>
     <ModalActions>
       {step>0&&<Button variant="outline" onClick={()=>setStep(step-1)} disabled={busy}>قبلی</Button>}
-      <Button onClick={()=>void advance()} disabled={!ready||busy}>{step<4?'ادامه':busy?'در حال ثبت…':'ثبت و مشاهدهٔ نتیجه'}</Button>
+      <Button className="min-h-11! whitespace-normal" onClick={()=>void advance()} disabled={!ready||busy}>{step<4?'ادامه':busy?'در حال ثبت…':'ثبت و مشاهدهٔ نتیجه'}</Button>
     </ModalActions>
   </UnifiedModal>;
 }

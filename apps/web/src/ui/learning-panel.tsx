@@ -98,8 +98,6 @@ function LearningPreferencesCard({csrf}:{csrf:string}){
 
 function CourseVideo({source,title}:{source:string|null;title:string}){
   const frame=useRef<HTMLDivElement>(null);
-  const media=useRef<HTMLVideoElement>(null);
-  const [started,setStarted]=useState(false);
   const [error,setError]=useState('');
   let url:URL|undefined;
   try{if(source){const candidate=new URL(source);if(candidate.protocol==='https:'&&!candidate.username&&!candidate.password)url=candidate;}}
@@ -123,35 +121,27 @@ function CourseVideo({source,title}:{source:string|null;title:string}){
     }catch{setError('باز کردن تمام‌صفحه در این مرورگر ممکن نشد.');}
   }
   const direct=Boolean(url&&!aparat);
-  const playable=Boolean(id)||direct;
-  function play(){
-    setStarted(true);
-    if(media.current)void media.current.play().catch(()=>{
-      setError('ویدیو پخش نشد. از کنترل پخش ویدیو دوباره تلاش کنید.');
-    });
-  }
-  return <Card className="mx-auto w-full max-w-72 rounded-2xl p-1.5 shadow-md sm:max-w-[34rem]">
-    <div className="course-video relative grid aspect-video min-w-0 overflow-hidden rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 text-white fullscreen:h-full fullscreen:place-items-center fullscreen:rounded-none" ref={frame}>
-      {id&&started&&<iframe title={title} src={'https://www.aparat.com/video/video/embed/videohash/'+id+'/vt/frame'}
+  return <Card className="w-full min-w-0 max-w-none rounded-2xl p-1.5 shadow-md">
+    <div className="course-video relative grid w-full aspect-video min-w-0 overflow-hidden rounded-xl bg-gradient-to-br from-slate-900 via-slate-800 to-blue-950 text-white fullscreen:h-full fullscreen:place-items-center fullscreen:rounded-none" ref={frame}>
+      {id?<iframe title={title} src={'https://www.aparat.com/video/video/embed/videohash/'+id+'/vt/frame'}
         className="aspect-video h-full max-h-dvh w-full border-0"
-        referrerPolicy="no-referrer" allow="fullscreen" allowFullScreen/>}
-      {direct&&<video ref={media} controls={started} preload="metadata" src={url?.href} aria-label={title} playsInline
-        className={cn('aspect-video h-full max-h-dvh w-full object-contain',!started&&'invisible')}/>}
-      {!started&&<div className="absolute inset-0 grid place-content-center justify-items-center gap-1 px-9 pb-3 text-center sm:gap-2">
-        <Button size="icon" variant="outline" aria-label="پخش ویدیو" disabled={!playable} onClick={play}
-          className="size-12 rounded-full border-white/35 bg-white/15 text-white backdrop-blur-sm hover:bg-white/25 disabled:opacity-70 sm:size-14">
-          <Play className="fill-current" strokeWidth={1.85} aria-hidden="true"/>
-        </Button>
-        <p className="m-0 text-sm font-semibold text-white sm:text-base">{title}</p>
-        {!playable&&<p className="m-0 text-xs text-blue-100">ویدیو هنوز منتشر نشده است.</p>}
-      </div>}
-      <Button variant="outline" size="icon" className={cn('absolute end-2 bottom-2 border-white/35 bg-slate-950/45 text-white hover:bg-slate-950/75',direct&&started&&'bottom-14')}
+        referrerPolicy="no-referrer" allow="fullscreen" allowFullScreen/>:
+        direct?<video controls preload="metadata" src={url?.href} aria-label={title} playsInline
+          onError={()=>setError('ویدیو پخش نشد. آدرس ویدیو را بررسی کنید.')}
+          className="aspect-video h-full max-h-dvh w-full object-contain"/>:
+          source?<p role="alert" className="absolute inset-0 grid place-content-center px-6 text-center text-white">آدرس ویدیو معتبر نیست.</p>:
+          <div className="absolute inset-0 grid place-content-center justify-items-center gap-2 px-6 text-center">
+            <Play size={42} strokeWidth={1.85} aria-hidden="true"/>
+            <p className="m-0 text-sm font-semibold text-white sm:text-base">{title}</p>
+            <p className="m-0 text-xs text-blue-100">ویدیو هنوز منتشر نشده است.</p>
+          </div>}
+      <Button variant="outline" size="icon" className={cn('absolute end-2 top-2 border-white/35 bg-slate-950/45 text-white hover:bg-slate-950/75')}
         aria-label="تمام‌صفحه" aria-pressed={fullscreen} title={fullscreen?'خروج از تمام‌صفحه':'تمام‌صفحه'}
         onClick={()=>void toggleFullscreen()}>
         {fullscreen?<Minimize strokeWidth={1.85} aria-hidden="true"/>:<Icon name="fullscreen"/>}
       </Button>
     </div>
-    {url&&id&&started&&<Button asChild variant="link"><a href={url.href} target="_blank" rel="noreferrer">تماشا در آپارات</a></Button>}
+    {url&&id&&<Button asChild variant="link"><a href={url.href} target="_blank" rel="noreferrer">تماشا در آپارات</a></Button>}
     {error&&<p role="alert">{error}</p>}
   </Card>;
 }

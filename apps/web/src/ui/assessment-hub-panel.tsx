@@ -9,6 +9,7 @@ import {Badge} from '../components/ui/badge';
 import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
 import {assessmentHubApi,type AssessmentHubPage,type HubPack,type HubStatus,type ChatAssessmentState} from '../history/client';
 import {persianError} from './persian-errors';
+import {UnifiedModal} from './unified-modal';
 
 const statusLabels:Record<HubStatus,string>={draft:'در حال تکمیل',submitted:'تکمیل‌شده',not_started:'شروع نشده'};
 const selectClass=panelStyles.select;
@@ -81,20 +82,20 @@ export function AssessmentHubPanel({onOpen,onChat}:{onOpen:(pack:string)=>void;o
   </section>;
 }
 
-export function ChatAssessmentCard({csrf,requestedPack,onOpen,onComplete}:{
-  csrf:string;requestedPack?:string;onOpen:(pack:string)=>void;onComplete:()=>void;
+export function ChatAssessmentCard({csrf,requestedPack,onOpen,onComplete,onClose}:{
+  csrf:string;requestedPack?:string;onOpen:(pack:string)=>void;onComplete:()=>void;onClose?:()=>void;
 }){
   const [state,setState]=useState<ChatAssessmentState|null>(null);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const started=useRef<string|undefined>(undefined);
-  const card=useRef<HTMLDivElement>(null);
+  const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{
     // A selected pack arrives only after the user explicitly chose the chat action.
     if(requestedPack&&started.current!==requestedPack){
       started.current=requestedPack;
       void begin(requestedPack);
-      card.current?.scrollIntoView({block:'nearest'});
+      if(!dialog.current?.open)dialog.current?.showModal();
     }
   },[requestedPack]);
   // Starting is a write; the explicit action chooses the pack and resumes the shared attempt.
@@ -123,9 +124,9 @@ export function ChatAssessmentCard({csrf,requestedPack,onOpen,onComplete}:{
     }catch(cause){setError(persianError(cause));}
     finally{setBusy(false);}
   }
-  return <div ref={card}><Card dir="rtl" className="my-3">
-    <CardHeader><CardTitle className="flex items-center gap-2"><ClipboardList size={18}/>آزمون در چت</CardTitle></CardHeader>
-    <CardContent className={panelStyles.cardContent}>
+  if(!requestedPack)return null;
+  return <UnifiedModal ref={dialog} title="آزمون در چت" onClose={onClose}>
+    <div className={panelStyles.cardContent}>
       {!state?<Button disabled={busy} onClick={()=>void begin(requestedPack)}>{requestedPack?'شروع یا ادامهٔ آزمون انتخاب‌شده':'شروع یا ادامهٔ آزمون پیشنهادی'}</Button>:
         state.status==='submitted'?<p role="status">آزمون تکمیل شد و نتیجه در بخش آزمون‌ها ثبت شد.</p>:
           state.next_question&&<>
@@ -134,8 +135,8 @@ export function ChatAssessmentCard({csrf,requestedPack,onOpen,onComplete}:{
               {Object.entries(state.next_question.choices??{}).map(([value,label])=><Button variant="outline" disabled={busy} key={value} onClick={()=>void answer(value)}>{label}</Button>)}
             </div>
           </>}
-      {state&&<Button variant="outline" disabled={busy} onClick={()=>onOpen(state.pack_code)}>{state.status==='submitted'?'مشاهدهٔ نتیجه در آزمون‌ها':'ادامه در بخش آزمون‌ها'}</Button>}
+      {state&&<Button variant="outline" disabled={busy} onClick={()=>{dialog.current?.close();onOpen(state.pack_code);}}>{state.status==='submitted'?'مشاهدهٔ نتیجه در آزمون‌ها':'ادامه در بخش آزمون‌ها'}</Button>}
       {error&&<div role="alert" className="grid gap-2"><p>{error}</p>{state&&<Button variant="outline" disabled={busy} onClick={()=>void begin(state.pack_code)}>بارگیری آخرین وضعیت آزمون</Button>}</div>}
-    </CardContent>
-  </Card></div>;
+    </div>
+  </UnifiedModal>;
 }

@@ -13,7 +13,7 @@ import {sourceCredits,confidenceLabel} from './source-metadata';
 import RetrievedSourcesPanel from './retrieved-sources-panel';
 import ActiveSessions,{type ActiveSessionsHandle} from './active-sessions';
 import SupportContent from './support-content';
-import {BillingPanel,BillingUsageSummary} from './billing-panel';
+import {BillingPanel,BillingUsageSummary,BillingUsagePopover} from './billing-panel';
 import {UnifiedModal} from './unified-modal';
 import ModalShell from './modal-shell';
 import {CopyMessage,FolderMenu,sendOnEnter} from './chat-controls';
@@ -1632,7 +1632,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             setConversationMenu(null);
             openCoachTab('chat',()=>setSelected(c.id),undefined,true);
           }}>
-          <span className="nav-thread-text">{c.pinnedAt&&<span className="conversation-pin" aria-label="سنجاق‌شده">◆ </span>}{c.title??'گفت‌وگو'}</span>
+          <span className="nav-thread-text whitespace-normal! wrap-anywhere! overflow-visible! text-clip!">{c.pinnedAt&&<span className="conversation-pin" aria-label="سنجاق‌شده">◆ </span>}{c.title??'گفت‌وگو'}</span>
         </button>
         {logoutCsrf&&<button type="button" className="conversation-more"
           aria-label={'گزینه‌های '+(c.title??'گفت‌وگو')} aria-haspopup="menu"
@@ -1653,7 +1653,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       aria-label="فهرست گفتگوها">
       <button type="button" className="history-mobile-close" aria-label="بستن فهرست"
         onClick={()=>setMobileOpen(false)}><Icon name="collapse"/></button>
-      <div className="rail-content">
+      <div className="rail-content flex-1! min-h-0 gap-2! overflow-y-auto! overflow-x-hidden!">
         <div className="history-brand"><span className="advisor-mark" aria-hidden="true"><i/><i/><i/></span>
           <strong className="rail-label">دستیار هوشمند مالی</strong>
           <Button variant="outline" size="icon" className="rail-collapse" aria-label={sidebarCollapsed?'باز کردن سایدبار':'جمع کردن سایدبار'}
@@ -1665,7 +1665,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             <Icon name="plus"/><span className="rail-label">گفت‌وگوی تازه</span>
           </button>
         </div>
-        <div className="history-sidebar-scroll">
+        <div className="history-sidebar-scroll flex-none! h-[clamp(10rem,28dvh,18rem)]! min-w-0 pb-2">
         {logoutCsrf&&<details open className="conversation-folders">
           <summary className="nav-section-title">پوشه‌ها</summary>
           <button type="button" className="secondary" onClick={()=>{
@@ -1677,7 +1677,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
                 aria-controls={'folder-'+folder.id} onClick={()=>{
                   const open=!openFolders[folder.id];setOpenFolders(old=>({...old,[folder.id]:open}));
                   if(open)void loadFolder(folder.id);
-                }}><span className="nav-thread-text">{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</span></button>
+                }}><span className="nav-thread-text whitespace-normal! wrap-anywhere! overflow-visible! text-clip!">{openFolders[folder.id]?'▾':'◂'} {folder.name} ({folder.activeCount.toLocaleString('fa-IR')})</span></button>
               <button type="button" className="conversation-more"
                 aria-label={'گزینه‌های پوشهٔ '+folder.name} aria-haspopup="menu"
                 aria-expanded={folderMenu?.folder.id===folder.id} onClick={event=>{
@@ -1703,7 +1703,7 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           {pendingDrafts.map(draft=><button type="button" key={draft}
             className={'nav-thread'+(selected===draft?' is-current':'')}
             onClick={()=>openCoachTab('chat',()=>setSelected(draft))}>
-            <span className="nav-thread-text">پرسش در انتظار ثبت سروری</span>
+            <span className="nav-thread-text whitespace-normal! wrap-anywhere! overflow-visible! text-clip!">پرسش در انتظار ثبت سروری</span>
           </button>)}
         </div>}
         <p role="status" data-testid="history-state" className="history-state">
@@ -1719,12 +1719,14 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         </nav>
         </div>
         </div>
-        <CoachNavigation tabs={coachNavTabs} active={navigationActive} onNavigate={openCoachTab} score={context?.score} learning={context?.learning} onCourseNavigate={href=>openCoachTab('learning',undefined,href)}/>
+        <CoachNavigation tabs={coachNavTabs} active={navigationActive} onNavigate={openCoachTab} compact={sidebarCollapsed&&!focus&&!mobileOpen}
+          onBranchNavigate={tab=>openCoachTab(tab,undefined,undefined,mobileOpen)} score={context?.score} learning={context?.learning} onCourseNavigate={href=>openCoachTab('learning',undefined,href)}/>
       </div>
       <div className="history-sidebar-bottom">
         {logoutCsrf&&listState==='ready'&&<ActiveSessions csrf={logoutCsrf} ref={sessionsDialog}/>}
         {logoutCsrf&&!sessionInvalidated?<>
-          <button type="button" className="account-trigger" data-testid="sidebar-account" aria-label="حساب کاربری" title="حساب کاربری" ref={accountTrigger}
+          <div className="flex min-w-0 flex-wrap items-center gap-1">
+          <button type="button" className="account-trigger min-w-11! flex-1 w-auto!" data-testid="sidebar-account" aria-label="حساب کاربری" title="حساب کاربری" ref={accountTrigger}
             aria-haspopup="menu" aria-expanded={accountMenu!==null}
             onClick={event=>{
               const rect=event.currentTarget.getBoundingClientRect();
@@ -1733,6 +1735,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
               });
             }}><Icon name="account"/>
             <span className="account-identity rail-label">حساب کاربری</span></button>
+          {canLoadAccess&&<BillingUsagePopover refreshKey={billingTitle} onManage={()=>openCoachTab('billing')}/>}
+          </div>
           <ModalShell ref={logoutDialog} aria-labelledby="product-logout-title" dir="rtl">
             <h2 id="product-logout-title">از حساب کاربری خارج می‌شوید؟</h2>
             <form action="/api/auth/logout" method="post" onSubmit={()=>{
@@ -1777,6 +1781,10 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
       <button type="button" role="menuitem" data-testid="sidebar-logout"
         onClick={()=>accountAction(()=>logoutDialog.current?.showModal())}>خروج از حساب کاربری</button>
     </div>}
+    {canUseCoach&&logoutCsrf&&chatAssessmentPack&&<ChatAssessmentCard key={chatAssessmentPack}
+      csrf={logoutCsrf} requestedPack={chatAssessmentPack} onClose={()=>setChatAssessmentPack(undefined)}
+      onOpen={pack=>openCoachTab('assessment',()=>setCoachTarget(pack))}
+      onComplete={()=>{setAssessmentRevision(value=>value+1);setActionsRevision(value=>value+1);}}/>}
     <UnifiedModal ref={planDialog} title="پلن و مصرف" onClose={()=>setPlanOpen(false)}>
       {planOpen&&(canLoadAccess&&logoutCsrf?<BillingPanel csrf={logoutCsrf} onUsage={value=>{if(!lost.current)setBillingTitle(value.plan.title);}}/>:
         <p>برای مشاهدهٔ پلن، وارد حساب کاربری شوید.</p>)}
@@ -2084,9 +2092,6 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
           </article><CopyMessage text={activeCoachPending.question}/></div>}
           {activeCoachPending.stopping?<p role="status" className="history-note">در حال تأیید توقف…</p>:<ResponseWaiting started={activeCoachPending.started} stageSeconds={responseDisplay.stageSeconds}/>}
         </div>}
-        {currentCoachTab==='chat'&&canUseCoach&&logoutCsrf&&<ChatAssessmentCard key={chatAssessmentPack??'recommended'}
-          csrf={logoutCsrf} requestedPack={chatAssessmentPack} onOpen={pack=>openCoachTab('assessment',()=>setCoachTarget(pack))}
-          onComplete={()=>{setAssessmentRevision(value=>value+1);setActionsRevision(value=>value+1);}}/>}
         {messagesFor?.more&&<button type="button" className="secondary"
           data-testid="more-messages"
           onClick={()=>void loadThread(selected,true,messagesFor.next)}>

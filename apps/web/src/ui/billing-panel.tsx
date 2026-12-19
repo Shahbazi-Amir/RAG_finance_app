@@ -4,6 +4,7 @@ import {panelStyles} from './panel-slots';
 
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {Check,PenLine,Wallet} from 'lucide-react';
+import {Popover} from 'radix-ui';
 import {Button} from '../components/ui/button';
 import {Badge} from '../components/ui/badge';
 import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
@@ -60,6 +61,41 @@ export function BillingPlanCard({plan,activeTier,busy,onUpgrade}:{plan:BillingPl
     <ul className="grid gap-1 text-sm">{plan.modules.map(module=><li key={module} className="flex items-center gap-1"><Check className="shrink-0 text-progress" size={16}/>{moduleLabels[module]??module}</li>)}</ul>
     {plan.tier>activeTier&&<Button disabled={busy} aria-label={'ارتقای پلن به '+plan.title} onClick={onUpgrade}>ارتقای پلن</Button>}
   </article></Card>;
+}
+
+export function BillingUsagePopover({onManage,refreshKey}:{onManage:()=>void;refreshKey:string}){
+  const [open,setOpen]=useState(false);
+  const [usage,setUsage]=useState<BillingUsage|null>(null);
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    const controller=new AbortController();
+    setError('');
+    void billingApi.usage(controller.signal).then(result=>{
+      if(!controller.signal.aborted)setUsage(result);
+    }).catch(cause=>{if(!controller.signal.aborted)setError(persianError(cause));});
+    return ()=>controller.abort();
+  },[open,refreshKey]);
+  const remaining=(used:number,limit:number)=>limit>0?Math.max(0,Math.min(100,100*(limit-used)/limit)):0;
+  const percent=usage?Math.round(Math.min(remaining(usage.questions,usage.plan.question_limit),remaining(usage.tokens,usage.plan.token_limit))):null;
+  return <Popover.Root open={open} onOpenChange={setOpen}>
+    <Popover.Trigger asChild><Button variant="ghost" size="icon" className="size-11 shrink-0" aria-label="مصرف و پلن"
+      title="مصرف و پلن">
+      <svg viewBox="0 0 36 36" className="size-8! shrink-0" aria-hidden="true">
+        <circle cx="18" cy="18" r="13" fill="none" stroke="currentColor" strokeOpacity=".2" strokeWidth="3"/>
+        {percent!==null&&<circle cx="18" cy="18" r="13" fill="none" stroke="currentColor" strokeWidth="3"
+          pathLength="100" strokeDasharray={percent+' 100'} strokeLinecap="round" transform="rotate(-90 18 18)" className="text-primary"/>}
+        <text x="18" y="21" textAnchor="middle" fill="currentColor" fontSize="9">{percent===null?'—':number.format(percent)}</text>
+      </svg>
+    </Button></Popover.Trigger>
+    <Popover.Portal><Popover.Content side="top" align="end" sideOffset={8} collisionPadding={12} dir="rtl"
+      className="z-[70] grid w-64 max-w-[calc(100vw-24px)] gap-2 rounded-xl border border-border bg-surface p-3 text-sm text-foreground shadow-lg outline-none">
+      <strong>پلن و مصرف ماهانه</strong>
+      {usage?<><span>{usage.plan.title}</span><p>{number.format(percent??0)}٪ از سهمیهٔ محدودکننده باقی مانده است.</p></>:
+        <p role="status">{error||'در حال بارگیری…'}</p>}
+      {error&&usage&&<p role="alert" className="text-xs text-muted">بازخوانی مصرف انجام نشد.</p>}
+      <Button variant="outline" onClick={()=>{setOpen(false);onManage();}}>مدیریت پلن و مصرف</Button>
+    </Popover.Content></Popover.Portal>
+  </Popover.Root>;
 }
 
 export function BillingUsageSummary({onUsage}:{onUsage?:(usage:BillingUsage)=>void}){

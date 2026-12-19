@@ -21,22 +21,24 @@ import {Card,CardContent,CardHeader,CardTitle} from '../components/ui/card';
 import {Input} from '../components/ui/input';
 import {Progress} from '../components/ui/progress';
 import {Tabs,TabsContent,TabsList,TabsTrigger} from '../components/ui/tabs';
-import {Activity,ArrowDownLeft,ArrowUpRight,CalendarCheck,Check,ClipboardList,FileUp,HeartPulse,Layers,Plus,Sparkles,Target,Wallet} from 'lucide-react';
+import {Accordion,AccordionItem,AccordionTrigger,AccordionContent} from '../components/ui/accordion';
+import {BookOpen,Activity,ArrowDownLeft,ArrowUpRight,CalendarCheck,Check,ClipboardList,FileUp,HeartPulse,Layers,Plus,Sparkles,Target,Wallet} from 'lucide-react';
 import type {TaskUpdate} from './cleo';
 import {Icon,academyHref} from './shell-icons';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
-import {panelSlots,panelKeys,panelTitle,panelEnabled,panelFlags,navigationPanels,panelStyles,type PanelKey,type PanelSection} from './panel-slots';
+import {panelSlots,panelKeys,panelTitle,panelEnabled,panelFlags,navigationPanels,panelParents,panelChildren,panelStyles,type PanelKey,type PanelSection} from './panel-slots';
 export {BidiText} from './answer-markdown';
 
 export const coachTabs=Object.fromEntries(panelKeys.map(key=>[key,panelTitle(key)])) as Record<PanelKey,string>;
 export type CoachTab=PanelKey;
 type NavigationProps={tabs:CoachTab[];active:CoachTab;onNavigate:(tab:CoachTab)=>void};
 
-export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate,onOpenMore,drawerId,drawerOpen=false}:NavigationProps&{
+export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate,onOpenMore,drawerId,drawerOpen=false,onBranchNavigate,compact=false}:NavigationProps&{
   score?:number;learning?:CourseProgress[];mobile?:boolean;onCourseNavigate?:(href:string)=>void;
-  onOpenMore?:()=>void;drawerId?:string;drawerOpen?:boolean;
+  onOpenMore?:()=>void;drawerId?:string;drawerOpen?:boolean;onBranchNavigate?:(tab:CoachTab)=>void;compact?:boolean;
 }){
   const [courseCode,setCourseCode]=useState('');
+  const [expanded,setExpanded]=useState('');
   useEffect(()=>{
     if(active!=='learning'||mobile)return;
     const sync=()=>setCourseCode(location.hash.split('/')[1]??'');
@@ -45,6 +47,10 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
     return ()=>window.removeEventListener('hashchange',sync);
   },[active,mobile]);
   const activeCourse=learning?.find(course=>course.code===courseCode);
+  useEffect(()=>{
+    const parent=panelParents[active]??(['profile','assessment','learning'].includes(active)?active:undefined);
+    if(parent)setExpanded(parent);
+  },[active]);
   const activeStyle='border border-transparent text-start transition-none aria-[current=page]:border-blue-200/75 aria-[current=page]:bg-blue-50/90 aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
   const mobileTabs=navigationPanels(tabs,true);
   if(mobile)return <nav className="mobile-nav" aria-label="ناوبری اصلی">
@@ -60,37 +66,65 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
       <Icon name="menu"/>بیشتر
     </Button>}
   </nav>;
-  const railTabs=navigationPanels(tabs);
-  return <nav className="rail-nav" aria-label="ناوبری مالی">
-    {railTabs.map(tab=>{const Glyph=panelSlots[tab].icon;return <div key={tab} className="rail-destination">
-      <Button variant="ghost" className={panelStyles.navButton}
-        aria-current={active===tab&&(tab!=='learning'||!activeCourse)?'page':undefined} aria-label={coachTabs[tab]}
-        title={coachTabs[tab]} onClick={()=>onNavigate(tab)}>
-        <span className="text-primary shrink-0"><Glyph aria-hidden="true" size={18} strokeWidth={1.85}/></span>
-        <span className="rail-label min-w-0 flex-1 leading-snug wrap-anywhere">{coachTabs[tab]}</span>
-        {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0" aria-label="امتیاز سلامت">
-          <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
-        </Badge>}
-        {tab==='learning'&&learning&&<Badge variant="outline" className="rail-label shrink-0" aria-label="تعداد دوره‌ها">{number.format(learning.length)}</Badge>}
-      </Button>
-      {tab==='learning'&&learning&&<div className="rail-course-list ms-4 grid min-w-0 gap-1 border-s border-border ps-2">
-        {learning.map(course=>{
-          const href=academyHref(course.code);
-          return <Button asChild key={course.code} variant="ghost" className={'w-full justify-between px-2 '+activeStyle}>
-            <a href={href} aria-current={active==='learning'&&activeCourse===course?'page':undefined}
-              onClick={event=>{
-                if(!onCourseNavigate||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
-                event.preventDefault();
-                onCourseNavigate(href);
-              }}>
-              <span className="min-w-0 wrap-anywhere leading-snug">{course.title}</span>
-              <Badge variant="success" className="shrink-0 rounded-full bg-emerald-50 text-emerald-800"><bdi dir="ltr">{number.format(course.progress)}٪</bdi></Badge>
-            </a>
-          </Button>;
-        })}
-      </div>}
-    </div>;})}
+  const railTabs=navigationPanels(tabs).filter(tab=>!panelParents[tab]);
+  function label(tab:CoachTab){
+    const Glyph=panelSlots[tab].icon;
+    return <>
+      <span className="text-primary shrink-0"><Glyph aria-hidden="true" size={18} strokeWidth={1.85}/></span>
+      <span className="rail-label min-w-0 flex-1 leading-snug wrap-anywhere">{coachTabs[tab]}</span>
+      {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0" aria-label="امتیاز سلامت">
+        <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
+      </Badge>}
+    </>;
+  }
+  return <nav className="rail-nav min-w-0" aria-label="بخش‌های سامانه">
+    <Accordion type="single" collapsible value={expanded} onValueChange={setExpanded} className="grid min-w-0 gap-1">
+      {railTabs.map(tab=>{
+        const children=panelChildren(tab,tabs);
+        const courses=tab==='learning'?(learning??[]):[];
+        const branch=children.length>0||tab==='learning';
+        const selected=active===tab&&(tab!=='learning'||!activeCourse);
+        if(!branch)return <div key={tab} className="rail-destination">
+          <Button variant="ghost" className={panelStyles.navButton} aria-current={selected?'page':undefined}
+            aria-label={coachTabs[tab]} title={coachTabs[tab]} onClick={()=>onNavigate(tab)}>{label(tab)}</Button>
+        </div>;
+        return <AccordionItem key={tab} value={tab} className="min-w-0 border-0">
+          <div className="rail-destination">
+            <AccordionTrigger className={panelStyles.navButton+' font-medium [&>svg:last-child]:size-4 '+(compact?'justify-center px-1 [&>svg:last-child]:hidden':'')}
+              aria-current={selected?'page':undefined} aria-label={coachTabs[tab]} title={coachTabs[tab]}
+              onClick={()=>(onBranchNavigate??onNavigate)(tab)}>{label(tab)}</AccordionTrigger>
+          </div>
+          <AccordionContent className="rail-course-list ms-3 grid min-w-0 gap-1 border-s border-border ps-2 pb-1">
+            {children.map(child=>{
+              const Glyph=panelSlots[child].icon;
+              return <Button key={child} variant="ghost" className={panelStyles.navButton}
+                aria-current={active===child?'page':undefined} onClick={()=>onNavigate(child)}>
+                <Glyph size={17} strokeWidth={1.85} className="shrink-0 text-primary" aria-hidden="true"/>
+                <span className="min-w-0 wrap-anywhere">{coachTabs[child]}</span>
+              </Button>;
+            })}
+            {courses.map(course=>{
+              const href=academyHref(course.code);
+              const name=course.code==='financial'?'سواد مالی':(course.code==='coach'||course.title.includes('مربی'))?'تربیت مربی':course.title;
+              return <Button asChild key={course.code} variant="ghost" className={panelStyles.navButton}>
+                <a href={href} aria-current={active==='learning'&&activeCourse===course?'page':undefined}
+                  onClick={event=>{
+                    if(!onCourseNavigate||event.button!==0||event.metaKey||event.ctrlKey||event.shiftKey||event.altKey)return;
+                    event.preventDefault();onCourseNavigate(href);
+                  }}>
+                  <BookOpen size={17} strokeWidth={1.85} className="shrink-0 text-primary" aria-hidden="true"/>
+                  <span className="min-w-0 flex-1 wrap-anywhere leading-snug">{name}</span>
+                  <Badge variant="success" className="shrink-0 rounded-full bg-emerald-50 text-emerald-800"><bdi dir="ltr">{number.format(course.progress)}٪</bdi></Badge>
+                </a>
+              </Button>;
+            })}
+            {tab==='learning'&&!courses.length&&<p className="px-2 text-sm text-muted">در حال بارگیری دوره‌ها…</p>}
+          </AccordionContent>
+        </AccordionItem>;
+      })}
+    </Accordion>
   </nav>;
+
 }
 
 type ContextTask=ActionTask&{created_at:string;completed_at:string|null};
@@ -154,7 +188,7 @@ export function CoachContextStrip({context,onNavigate,onOnboarding}:{
       <HeartPulse className="text-emerald-700" aria-hidden="true" strokeWidth={1.85}/>
       <span>سلامت مالی · <bdi dir="ltr">{context?.score?.toLocaleString('fa-IR')??'—'}</bdi></span>
     </Button>
-    <Button variant="outline" className={chip+' order-last sm:order-none'} onClick={()=>onNavigate(priority.tab)} title={priority.title}>
+    <Button variant="outline" className={chip+' order-last sm:order-none'} onClick={()=>onNavigate('actions')} title={priority.title}>
       <Target className="text-amber-700" aria-hidden="true" strokeWidth={1.85}/>
       <span className="min-w-0 wrap-anywhere">اولویت فعلی · <BidiText text={priority.title}/></span>
     </Button>
@@ -163,7 +197,7 @@ export function CoachContextStrip({context,onNavigate,onOnboarding}:{
       <span>اقدام‌های هفته · {completed?.toLocaleString('fa-IR')??'—'} از {weekly?.length.toLocaleString('fa-IR')??'—'}</span>
     </Button>
     {onOnboarding&&<Button variant="outline" className={chip} onClick={onOnboarding}>
-      <Sparkles className="text-primary" aria-hidden="true"/> <span className="sr-only sm:not-sr-only">سنجش سریع ۹۰ثانیه‌ای</span>
+      <Sparkles className="text-primary" aria-hidden="true"/> <span>بررسی وضعیت</span>
     </Button>}
   </div>;
 }
@@ -181,7 +215,7 @@ export function ChatWelcome({context,onPrompt,onOnboarding}:{
       context?.score!==undefined?[['health','سلامت مالی من','وضعیت سلامت مالی من را بررسی کن.']]:[]),
   ];
   return <section className="chat-welcome">
-    <h2>به مربی هوشمند مالی خوش آمدید</h2>
+    <h2>به دستیار هوشمند مالی خوش آمدید</h2>
     {onOnboarding&&<Button variant="outline" onClick={onOnboarding}>سنجش سریع ۹۰ثانیه‌ای</Button>}
     <div className="coach-controls">{suggestions.map(([choice,label,prompt])=><button key={choice}
       type="button" className="coach-chip" onClick={()=>onPrompt(prompt,choice)}>{label}</button>)}</div>
