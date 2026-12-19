@@ -8,7 +8,7 @@ const script=await readFile(new URL(
   import.meta.url,
 ),'utf8');
 
-function render(hrefs,{lang='fa',login=true}={}){
+function render(hrefs,{lang='fa',login=true,resetInput=null}={}){
   const disclosures=[];
   const form={
     querySelectorAll:()=>hrefs.map(href=>({href})),
@@ -17,7 +17,7 @@ function render(hrefs,{lang='fa',login=true}={}){
   const page=new URL('https://idp.example.test/realms/sandbox/login-actions/authenticate');
   const document={
     documentElement:{lang},
-    getElementById:id=>login&&id==='kc-form-login'?form:null,
+    getElementById:id=>id==='kc-reset-password-form'&&resetInput?{querySelector:()=>resetInput}:login&&id==='kc-form-login'?form:null,
     createElement:tag=>({tag,children:[],append(...elements){this.children.push(...elements);}}),
     addEventListener:(event,callback)=>{
       assert.equal(event,'DOMContentLoaded');
@@ -42,4 +42,10 @@ test('disabled recovery keeps the localized support disclosure and trusts no for
 
 test('no support disclosure is injected on pages without the login form',()=>{
   assert.deepEqual(render([],{login:false}),[]);
+});
+
+test('native recovery form uses a bounded email input without a second recovery action',()=>{
+  const input={};
+  assert.deepEqual(render([],{login:false,resetInput:input}),[]);
+  assert.deepEqual(input,{type:'email',required:true,maxLength:254,autocomplete:'email'});
 });

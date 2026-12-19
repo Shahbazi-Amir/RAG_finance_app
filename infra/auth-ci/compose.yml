@@ -24,7 +24,10 @@ services:
     tmpfs:
       - /tmp:rw,noexec,nosuid,size=64m
   keycloak:
-    image: quay.io/keycloak/keycloak:26.8.2
+    image: auth-idp-keycloak-recovery:ci
+    pull_policy: never
+    volumes:
+      - ../arvan-staging/themes/moshaver-mali:/opt/keycloak/themes/moshaver-mali:ro
     command:
       - start-dev
       - --hostname=http://keycloak:8080

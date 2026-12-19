@@ -1,10 +1,18 @@
 name: Auth IDP isolated Keycloak candidate evaluation
 on:
+  workflow_dispatch:
+    inputs:
+      historical_transition:
+        description: Run the historical fail-closed controlled-reset experiment
+        type: boolean
+        default: false
   push:
     branches: [phase4/main, agent/auth-idp-ci, agent/idp-reauth-proof, agent/idp-reset-boundary, agent/idp-controlled-reset]
     paths:
       - 'infra/auth-ci/**'
       - 'infra/phase4/keycloak_recovery.py'
+      - 'infra/phase4/keycloak-recovery-provider/**'
+      - 'infra/arvan-staging/themes/moshaver-mali/**'
       - 'tests/phase3/integration/auth_idp/**'
       - '.github/workflows/auth-idp.yml'
   pull_request:
@@ -13,6 +21,8 @@ on:
     paths:
       - 'infra/auth-ci/**'
       - 'infra/phase4/keycloak_recovery.py'
+      - 'infra/phase4/keycloak-recovery-provider/**'
+      - 'infra/arvan-staging/themes/moshaver-mali/**'
       - 'tests/phase3/integration/auth_idp/**'
       - '.github/workflows/auth-idp.yml'
 permissions:
@@ -22,8 +32,9 @@ concurrency:
   cancel-in-progress: true
 jobs:
   isolated-idp:
+    name: ${{ ((github.event_name == 'workflow_dispatch' && inputs.historical_transition) || (github.event_name != 'workflow_dispatch' && github.ref_name != 'phase4/main')) && 'controlled-reset-transition' || 'isolated-idp' }}
     if: >-
-      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.event_name == 'pull_request' &&
        (github.event.pull_request.head.ref == 'agent/auth-idp-ci' ||
         (github.event.pull_request.head.ref == 'agent/idp-reauth-proof' ||
@@ -36,6 +47,7 @@ jobs:
       CI: 'true'
       COMPOSE_PROJECT_NAME: authidpci
       PYTHONDONTWRITEBYTECODE: '1'
+      IDP_TEST_MODE: ${{ ((github.event_name == 'workflow_dispatch' && inputs.historical_transition) || (github.event_name != 'workflow_dispatch' && github.ref_name != 'phase4/main')) && 'transition' || 'native' }}
     steps:
       - name: Checkout exact revision without persisted credentials
         uses: actions/checkout@v6
@@ -50,6 +62,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --pull -f infra/auth-ci/Dockerfile.test-runner -t auth-idp-runner:ci infra/auth-ci
+          docker build --pull -t auth-idp-keycloak-recovery:ci infra/phase4/keycloak-recovery-provider
       - name: Generate ephemeral credentials (never echo or commit)
         run: |
           set -euo pipefail
@@ -108,9 +121,11 @@ jobs:
             --user "$(id -u):$(id -g)" \
             --network authidpci_authisolated --network-alias idp-logout-receiver \
             -e CI=true -e COMPOSE_PROJECT_NAME=authidpci \
-            -e RUNNER_TEMP=/run -e IDP_ENV_FILE=/run/idp.env -e IDP_REPORT=/evidence/report.json \
+            -e RUNNER_TEMP=/run -e IDP_ENV_FILE=/run/idp.env -e IDP_TEST_MODE -e IDP_REPORT=/evidence/report.json \
             -v "$GITHUB_WORKSPACE/tests/phase3/integration/auth_idp:/suite:ro" \
             -v "$RUNNER_TEMP/idp-ci.env:/run/idp.env:ro" \
+            -e PYTHONPATH=/run/p4 \
+            -v "$GITHUB_WORKSPACE/infra/phase4/keycloak_recovery.py:/run/p4/keycloak_recovery.py:ro" \
             -v "$RUNNER_TEMP/phase4-recovery.json:/run/phase4-recovery.json:ro" \
             -v "$RUNNER_TEMP/auth-idp-evidence:/evidence" \
             auth-idp-runner:ci python /suite/evaluate.py
@@ -134,10 +149,10 @@ jobs:
           retention-days: 3
 
   # Independent hosted runner and disposable identity DB/network.
-  # This job can be green while isolated-idp remains correctly red.
+  # The legacy controlled-reset transition verdict remains independent of native recovery.
   clean-bootstrap-idp:
     if: >-
-      github.event_name == 'push' ||
+      github.event_name == 'workflow_dispatch' || github.event_name == 'push' ||
       (github.event_name == 'pull_request' &&
        (github.event.pull_request.head.ref == 'agent/auth-idp-ci' ||
         (github.event.pull_request.head.ref == 'agent/idp-reauth-proof' ||
@@ -164,6 +179,7 @@ jobs:
         run: |
           set -euo pipefail
           docker build --pull -f infra/auth-ci/Dockerfile.test-runner -t auth-idp-runner:ci infra/auth-ci
+          docker build --pull -t auth-idp-keycloak-recovery:ci infra/phase4/keycloak-recovery-provider
       - name: Generate ephemeral credentials (never echo or commit)
         run: |
           set -euo pipefail
@@ -225,6 +241,8 @@ jobs:
             -e RUNNER_TEMP=/run -e IDP_ENV_FILE=/run/idp.env -e IDP_TEST_MODE=clean -e IDP_REPORT=/evidence/clean_bootstrap.json \
             -v "$GITHUB_WORKSPACE/tests/phase3/integration/auth_idp:/suite:ro" \
             -v "$RUNNER_TEMP/idp-ci.env:/run/idp.env:ro" \
+            -e PYTHONPATH=/run/p4 \
+            -v "$GITHUB_WORKSPACE/infra/phase4/keycloak_recovery.py:/run/p4/keycloak_recovery.py:ro" \
             -v "$RUNNER_TEMP/phase4-recovery.json:/run/phase4-recovery.json:ro" \
             -v "$RUNNER_TEMP/auth-idp-evidence:/evidence" \
             auth-idp-runner:ci python /suite/evaluate.py

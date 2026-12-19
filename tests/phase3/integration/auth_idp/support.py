@@ -22,6 +22,8 @@ from urllib.parse import parse_qs, urlencode, urlparse, urlsplit
 import jwt
 import requests
 
+from keycloak_recovery import configure_recovery, smtp_public_matches
+
 BASE = "http://keycloak:8080"
 MAIL = "http://mailpit:8025"
 CALLBACK = "http://127.0.0.1:8765/callback"
@@ -65,6 +67,7 @@ def discovery() -> dict:
     return value
 
 
+
 class Admin:
     def __init__(self):
         creds = credentials()
@@ -81,7 +84,8 @@ class Admin:
     def create_realm(self) -> None:
         require_ci()
         recovery = json.loads((Path(os.environ["RUNNER_TEMP"]) / "phase4-recovery.json").read_text())
-        assert recovery.keys() == {"smtpServer", "resetPasswordAllowed", "actionTokenGeneratedByUserLifespan"}
+        assert recovery.keys() == {"smtpServer", "resetPasswordAllowed", "actionTokenGeneratedByUserLifespan", "recoveryPolicy"}
+        policy = recovery.pop("recoveryPolicy")
         smtp = recovery["smtpServer"]
         assert ((smtp["host"], smtp["port"], smtp["auth"], smtp["ssl"], smtp["starttls"])
                 == ("mailpit", "1025", "false", "false", "false")), "ISOLATED_SMTP_ONLY"
@@ -104,14 +108,16 @@ class Admin:
             "otpPolicyType": "totp", "otpPolicyAlgorithm": "HmacSHA1",
             "otpPolicyDigits": 6, "otpPolicyPeriod": 30,
             **recovery,
+            "resetPasswordAllowed": False,
         }
         expect_response(request("POST", BASE + "/admin/realms",
             headers={"Authorization": "Bearer " + self.token}, json=data), 201)
         r = self.call("GET", "")
         state = r.json()
         assert state["verifyEmail"] is True and state["bruteForceProtected"] is True
-        assert state["resetPasswordAllowed"] is True and state["actionTokenGeneratedByUserLifespan"] == 180
-        assert all(state["smtpServer"].get(key) == value for key, value in smtp.items()), "SMTP_POLICY_MISMATCH"
+        assert state["resetPasswordAllowed"] is False
+        assert smtp_public_matches(smtp, state["smtpServer"]), "SMTP_POLICY_MISMATCH"
+        configure_recovery(self, policy)
         assert state["registrationEmailAsUsername"] is True
         assert "length(12)" in state["passwordPolicy"]
 
@@ -160,12 +166,12 @@ class Admin:
                   json=[role], expected=204)
         return uid
 
-    def create_policy_probe(self, email: str, password: str) -> str:
+    def create_policy_probe(self, email: str, password: str, *, email_verified=True) -> str:
         # Third disposable synthetic account only for behavioral lockout.
         # Password-policy form testing uses an already proven mail recipient.
         self.call("POST", "/users", json={
             "username": email, "email": email, "enabled": True,
-            "emailVerified": True, "firstName": "Synthetic",
+            "emailVerified": email_verified, "firstName": "Synthetic",
             "lastName": "Policy", "requiredActions": [],
             "credentials": [{"type": "password", "temporary": False, "value": password}]
         }, expected=201)

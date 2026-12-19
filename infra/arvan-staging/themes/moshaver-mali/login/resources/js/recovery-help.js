@@ -1,4 +1,12 @@
 document.addEventListener('DOMContentLoaded', () => {
+  const reset = document.getElementById('kc-reset-password-form');
+  const email = reset?.querySelector('input[name="username"]');
+  if (email) {
+    email.type = 'email';
+    email.required = true;
+    email.maxLength = 254;
+    email.autocomplete = 'email';
+  }
   const form = document.getElementById('kc-form-login');
   if (!form) return;
   const nativeReset = [...form.querySelectorAll('a[href]')].some((link) => {

@@ -46,6 +46,7 @@ The OTP manager case proves this configured actor cannot bypass 2FA on tested lo
 ## Exact CI commands
 
 docker build -f infra/auth-ci/Dockerfile.test-runner -t auth-idp-runner:ci infra/auth-ci
+docker build -t auth-idp-keycloak-recovery:ci infra/phase4/keycloak-recovery-provider
 
 docker compose --env-file $RUNNER_TEMP/idp-ci.env -f infra/auth-ci/compose.yml up -d
 python tests/phase3/integration/auth_idp/network_guard.py
@@ -771,3 +772,25 @@ https://github.com/keycloak/keycloak/blob/26.8.2/js/libs/keycloak-admin-client/s
 Standard resource/permission REST and specific-resource UUID semantics:
 https://www.keycloak.org/docs-api/26.8.0/rest-api/index.html
 and https://www.keycloak.org/docs/26.8.0/server_admin/ .
+
+
+## Native recovery scope (phase4/main, 2026-12-19)
+
+The historical [55c7de2 run](https://github.com/Shahbazi-Amir/RAG_finance_app/actions/runs/50274074006)
+failed at `RC-adversarial-bypass-final-denial`. Its sanitized artifact records
+in-flight form bypass (including after logout-all), realm-wide manage-users
+authority, and unverified FGAP readback associations. The legacy transition
+probe is retained without changing its fail-closed verdict. On phase4/main,
+isolated-idp uses the native mode; the historical mode remains available via
+the explicit workflow_dispatch historical_transition option or the legacy branches.
+The independent clean-bootstrap lane is unchanged in scope.
+
+The derived Keycloak image compiles the eligibility-only authenticator against
+the pinned runtime jars and runs its Java policy test during build. The native
+flow is installed before activating the disposable realm's reset switch. The
+runner mounts the policy helper read-only and compares only stable SMTP
+transport fields. The verified, unknown and unverified cases compare HTTP
+outcomes and localized public feedback and observe Mailpit delivery. The
+production policy plan keeps recovery disabled pending destination proof and
+trusted product-session revocation. No actual Chrome/Keycloak run on the new
+revision or production SMTP delivery is claimed.

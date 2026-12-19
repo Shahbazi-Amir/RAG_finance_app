@@ -353,19 +353,36 @@ async def request_password_reset(browser, email: str):
     await expect(page.locator("#kc-reset-password-form")).to_be_visible(timeout=10000)
     await page.locator('#kc-reset-password-form input[name="username"]').fill(email)
     CURRENT = "reset-request-submit"
-    await page.locator('#kc-reset-password-form #kc-form-buttons, #kc-reset-password-form button[type="submit"], #kc-reset-password-form input[type="submit"]').first.click()
-    await expect(page.get_by_text("You should receive an email shortly with further instructions.",
-                                 exact=True)).to_be_visible(timeout=10000)
-    return flow, context, page
+    async with page.expect_navigation(wait_until="domcontentloaded") as navigation:
+        await page.locator('#kc-reset-password-form button[type="submit"], #kc-reset-password-form input[type="submit"]').first.click()
+    response = await navigation.value
+    assert response is not None and response.status == 200, "RESET_PUBLIC_HTTP_STATUS"
+    await expect(page.locator("#kc-form-login")).to_be_visible(timeout=10000)
+    feedback = page.locator('[role="alert"]:visible, .alert-success:visible, .pf-m-success:visible').first
+    await expect(feedback).to_be_visible(timeout=10000)
+    message = " ".join((await feedback.inner_text()).split())
+    assert message and email.casefold() not in message.casefold(), "RESET_PUBLIC_MESSAGE_INVALID"
+    return flow, context, page, message
 
 
 async def reset_password(browser, cb, email: str, old: str, new: str):
     global CURRENT
     old_messages = mail_ids()
-    _, unknown, _ = await request_password_reset(browser, f"unknown-{secrets.token_hex(8)}@example.test")
+    _, unknown, _, unknown_message = await request_password_reset(browser, f"unknown-{secrets.token_hex(8)}@example.test")
     await unknown.close()
+    await asyncio.sleep(.5)
     assert mail_ids() == old_messages, "UNKNOWN_ACCOUNT_RECEIVED_RESET_MAIL"
-    flow, context, page = await request_password_reset(browser, email)
+    unverified_email = f"unverified-{secrets.token_hex(8)}@example.test"
+    probe_admin = Admin()
+    probe_admin.create_policy_probe(unverified_email, "Ux9!" + secrets.token_urlsafe(18), email_verified=False)
+    assert probe_admin.user(unverified_email)["emailVerified"] is False
+    _, unverified, _, unverified_message = await request_password_reset(browser, unverified_email)
+    await unverified.close()
+    await asyncio.sleep(.5)
+    assert mail_ids() == old_messages, "UNVERIFIED_ACCOUNT_RECEIVED_RESET_MAIL"
+    flow, context, page, known_message = await request_password_reset(browser, email)
+    assert unknown_message == unverified_message == known_message, "RESET_PUBLIC_MESSAGE_MISMATCH"
+    case("IDP-06A-verified-email-and-enumeration-gate")
     CURRENT = "reset-smtp-email"
     _, message = await email_after(email, old_messages)
     link = action_url(message)
@@ -394,6 +411,7 @@ async def reset_password(browser, cb, email: str, old: str, new: str):
     while not cb.server.inbox.empty():
         original_callback = cb.server.inbox.get_nowait()
         assert original_callback.get("state") == [flow["state"]], "UNEXPECTED_RESET_CALLBACK_ORIGIN"
+        assert not original_callback.get("code"), "RESET_FORCE_LOGIN_BYPASSED"
     CURRENT = "reset-old-password-negative"
     await login(browser, cb, email, old, expect_failure=True)
     case("IDP-07-old-password-denied-after-reset")
@@ -1107,8 +1125,11 @@ async def run(browser, cb):
     await bnd_idp_02b(browser, cb, sys.modules[__name__])
     # BND-IDP-02C ONLY after every existing IDP-01/02A/02B regression;
     # entirely separate synthetic realm within the same isolated CI.
-    from controlled_reset import run as bnd_idp_02c
-    await bnd_idp_02c(sys.modules[__name__],browser,cb)
+    if os.environ.get("IDP_TEST_MODE", "transition") == "transition":
+        from controlled_reset import run as bnd_idp_02c
+        await bnd_idp_02c(sys.modules[__name__],browser,cb)
+    else:
+        RESULTS["historical_controlled_reset_transition"] = "SEPARATE_GATE_NOT_EVALUATED"
 
     # Never confuse action-password reset with revocation of all access JWTs.
     RESULTS["reset_limit"] = "Reset effects on preexisting browser SSO, old refresh, UserInfo and locally signed JWT are separately measured under after_password_reset; product BFF revocation remains out of scope."
@@ -1126,7 +1147,8 @@ def safe_report(success: bool):
     path.write_text(json.dumps({
         "mission": "AGENT-API-AUTH-IDP-01",
         "evaluation_mode": "CLEAN_BOOTSTRAP_CONTROLLED_RESET"
-                 if mode=="clean" else "TRANSITION_WITH_PREEXISTING_FLOWS",
+                 if mode=="clean" else ("NATIVE_VERIFIED_EMAIL_RECOVERY" if mode=="native"
+                                            else "TRANSITION_WITH_PREEXISTING_FLOWS"),
         "candidate": "Keycloak 26.8.2",
         "identity_database": "PostgreSQL 17.11 (separate, disposable)",
         "smtp": "Mailpit v1.32.0 (Docker internal, only capture)",
@@ -1144,7 +1166,7 @@ async def main():
     global CURRENT
     require_ci()
     mode=os.environ.get("IDP_TEST_MODE","transition")
-    assert mode in ("transition","clean"),"INVALID_IDP_TEST_MODE"
+    assert mode in ("transition","clean","native"),"INVALID_IDP_TEST_MODE"
     if mode=="clean":
         # Standalone CI job; does NOT run, skip, or replace historical
         # transition tests in the independent original isolated-idp job.
