@@ -1,5 +1,5 @@
 import {BookOpen,BookOpenCheck,ChartNoAxesColumn,ClipboardList,CreditCard,Headphones,LibraryBig,ListTodo,
-  MessageCircle,ShieldCheck,Stethoscope,UsersRound,Wallet,type LucideIcon} from 'lucide-react';
+  MessageCircle,Sparkles,ShieldCheck,Stethoscope,UsersRound,Wallet,type LucideIcon} from 'lucide-react';
 
 export type PanelFlags={learning:boolean;worksheets:boolean};
 const enabled=(value:string|undefined)=>value!=='0'&&value!=='false';
@@ -16,6 +16,7 @@ type Slot={title:string;mobileTitle:string;icon:LucideIcon;surface:Surface;acces
 // reuse their existing entry points rather than creating duplicate screens.
 export const panelSlots={
   chat:{title:'دستیار هوشمند مالی',mobileTitle:'دستیار',icon:MessageCircle,surface:'chat',access:'public',primary:true},
+  coach:{title:'مربی هوشمند',mobileTitle:'مربی',icon:Sparkles,surface:'panel',access:'public'},
   profile:{title:'داشبورد مالی من',mobileTitle:'داشبورد',icon:ChartNoAxesColumn,surface:'panel',access:'public',primary:true},
   ledger:{title:'دفتر ریزتراکنش',mobileTitle:'دفتر',icon:Wallet,surface:'panel',access:'authenticated'},
   assessment:{title:'آزمون‌ها و ارزیابی',mobileTitle:'آزمون',icon:ClipboardList,surface:'panel',access:'public',primary:true},
@@ -65,10 +66,17 @@ export function availablePanels(access:PanelAccess,flags:PanelFlags=panelFlags):
 
 export function navigationPanels(available:readonly PanelKey[],mobile=false,flags:PanelFlags=panelFlags):PanelKey[]{
   return panelKeys.filter(key=>available.includes(key)&&panelEnabled(key,flags)&&
-    (mobile?(panelSlots[key] as Slot).primary===true:panelSlots[key].surface!=='account'));
+    (mobile?(panelSlots[key] as Slot).primary===true:panelSlots[key].surface!=='account'&&key!=='chat'&&key!=='qa-bank'));
 }
 
-export const panelParents:Partial<Record<PanelKey,PanelKey>>={ledger:'profile','qa-bank':'assessment'};
+export const featuredAssessments=[
+  {key:'quick',title:'سنجش سریع ۹۰ثانیه‌ای'},
+  {key:'memar_wheel_24',title:'آزمون سلامت مالی (۲۴ سؤال)'},
+  {key:'memar_risk_allocation',title:'آزمون ریسک‌پذیری سرمایه‌گذاری'},
+] as const;
+export type FeaturedAssessment=typeof featuredAssessments[number]['key'];
+
+export const panelParents:Partial<Record<PanelKey,PanelKey>>={ledger:'profile'};
 export function panelChildren(key:PanelKey,available:readonly PanelKey[]){
   return navigationPanels(available).filter(child=>panelParents[child]===key);
 }

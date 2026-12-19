@@ -22,14 +22,14 @@ type Checklist={kind:'action_checklist';tasks:Task[]};
 type Source={title:string;locator:string;direct_author:string|null;editorial_supervision:string|null};
 type Quiz={kind:'micro_quiz';title:string;tip:string;question:string;options:string[];correct:number;
   explanation:string;lesson:[string,string,string];source:Source|null};
-type Delta={kind:'snapshot_delta';event_type:string;source:'chat'|'sms';previous_toman:string;new_toman:string;
+type Delta={kind:'snapshot_delta';event_type:string;label?:string;source:'chat'|'sms';previous_toman:string;new_toman:string;
   score_before:number|null;score_after:number|null;score_change:number|null};
 type Clarification={kind:'clarification';options:string[]};
 export type Widget=Health|Checklist|Quiz|Delta|Clarification;
 export type CoachReply={reply:string;widgets:Widget[];needs_snapshot?:boolean;history?:{conversation_id:string;message_id:string}};
 export type CoachTool='health'|'actions'|'lesson';
 export type CoachCommand={question:string;idempotency_key:string;tool?:CoachTool|'onboarding';lesson?:string[];
-  connected?:boolean;profile?:Record<string,string>;concern?:string;conversation_id?:string|null};
+  connected?:boolean;profile?:Record<string,string>;concern?:string;conversation_id?:string|null;clarification_message_id?:string};
 
 const fa=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 const eventLabels:Record<string,string>={
@@ -65,7 +65,7 @@ function validWidget(value:unknown):value is Widget{
     case 'clarification':
       return Array.isArray(value.options)&&value.options.length>0&&value.options.length<=4&&value.options.every(text);
     case 'snapshot_delta':
-      return typeof value.event_type==='string'&&Object.hasOwn(eventLabels,value.event_type)&&
+      return typeof value.event_type==='string'&&Object.hasOwn(eventLabels,value.event_type)&&(value.label===undefined||text(value.label))&&
         (value.source==='chat'||value.source==='sms')&&amount(value.previous_toman)&&amount(value.new_toman)&&
         [value.score_before,value.score_after].every(item=>item===null||score(item))&&
         (value.score_change===null||finite(value.score_change)&&Number.isInteger(value.score_change)&&Math.abs(value.score_change)<=100);
@@ -77,7 +77,7 @@ export function decodeCoachReply(value:unknown):CoachReply|null{
   const history=value.history;
   const validId=(id:unknown):id is string=>typeof id==='string'&&/^[A-Za-z0-9_-]{1,64}$/.test(id);
   if(history!==undefined&&(!object(history)||!validId(history.conversation_id)||!validId(history.message_id)))return null;
-  return {reply:value.reply,widgets:Array.isArray(value.widgets)?value.widgets.slice(0,4).filter(validWidget):[],
+  return {reply:value.reply,widgets:Array.isArray(value.widgets)?value.widgets.filter(validWidget):[],
     needs_snapshot:value.needs_snapshot===true,
     ...(object(history)?{history:{conversation_id:history.conversation_id as string,message_id:history.message_id as string}}:{})};
 }
@@ -231,10 +231,10 @@ export function CoachWidgets({widgets,csrf,onNavigate,onClarify}:{widgets:Widget
         <Button variant="outline" onClick={()=>onNavigate('actions')}>برنامه اقدام</Button></div>
     </>:widget.kind==='action_checklist'?<ActionChecklist widget={widget} csrf={csrf}/>:
       widget.kind==='micro_quiz'?<MicroQuiz widget={widget}/>:widget.kind==='clarification'?
-      <div className="flex flex-wrap gap-2">{widget.options.map(option=><Button key={option} variant="outline"
+      <div className="flex flex-wrap gap-2">{widget.options.map(option=><Button key={option} type="button" variant="outline"
         className="min-h-11 h-auto max-w-full whitespace-normal text-start" disabled={!onClarify} onClick={()=>onClarify?.(option)}>{option}</Button>)}</div>:
       <>
-        <h3 className="m-0 flex items-center gap-2 font-semibold"><Check size={18} className="text-emerald-700" aria-hidden="true"/> {eventLabels[widget.event_type]}</h3>
+        <h3 className="m-0 flex items-center gap-2 font-semibold"><Check size={18} className="text-emerald-700" aria-hidden="true"/> {widget.label??eventLabels[widget.event_type]}</h3>
         <dl className="my-2 grid gap-2 text-sm sm:grid-cols-2">
           <div><dt className="text-muted">مقدار قبلی</dt><dd className="m-0">{money(widget.previous_toman)}</dd></div>
           <div><dt className="text-muted">مقدار جدید</dt><dd className="m-0 font-semibold">{money(widget.new_toman)}</dd></div>

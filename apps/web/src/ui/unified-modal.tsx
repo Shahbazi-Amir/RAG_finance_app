@@ -3,6 +3,8 @@
 import {createContext,useCallback,useContext,useId,useState,type ReactNode,type Ref} from 'react';
 import {createPortal} from 'react-dom';
 import ModalShell from './modal-shell';
+import {Button} from '../components/ui/button';
+import {Minimize2} from 'lucide-react';
 
 const Footer=createContext<HTMLDivElement|null>(null);
 
@@ -28,9 +30,11 @@ export function UnifiedModal({title,children,ref,footerRef,onClose}:{
       const field=event.target;
       if(field instanceof HTMLInputElement||field instanceof HTMLSelectElement||field instanceof HTMLTextAreaElement)field.setCustomValidity('');
     }}>
-    <header className="unified-modal-header">
+    <header className="unified-modal-header flex-wrap gap-2">
       <h2 id={heading}>{title}</h2>
-      <form method="dialog"><button type="submit" className="secondary" aria-label="بستن پنجره">بستن</button></form>
+      <form method="dialog"><Button type="submit" variant="outline" className="min-h-11 whitespace-normal">
+        <Minimize2 size={16} strokeWidth={1.85} aria-hidden="true"/> خروج از حالت تمرکز
+      </Button></form>
     </header>
     <div className="unified-modal-body"><Footer.Provider value={footer}>{children}</Footer.Provider></div>
     <footer className="unified-modal-footer" ref={bindFooter}/>

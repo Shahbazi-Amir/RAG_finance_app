@@ -26,19 +26,20 @@ import {BookOpen,Activity,ArrowDownLeft,ArrowUpRight,CalendarCheck,Check,Clipboa
 import type {TaskUpdate} from './cleo';
 import {Icon,academyHref} from './shell-icons';
 import {RadarWheelChart,type RadarResult} from './RadarWheelChart';
-import {panelSlots,panelKeys,panelTitle,panelEnabled,panelFlags,navigationPanels,panelParents,panelChildren,panelStyles,type PanelKey,type PanelSection} from './panel-slots';
+import {panelSlots,panelKeys,panelTitle,panelEnabled,panelFlags,navigationPanels,panelParents,panelChildren,panelStyles,featuredAssessments,type FeaturedAssessment,type PanelKey,type PanelSection} from './panel-slots';
 export {BidiText} from './answer-markdown';
 
 export const coachTabs=Object.fromEntries(panelKeys.map(key=>[key,panelTitle(key)])) as Record<PanelKey,string>;
 export type CoachTab=PanelKey;
 type NavigationProps={tabs:CoachTab[];active:CoachTab;onNavigate:(tab:CoachTab)=>void};
 
-export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate,onOpenMore,drawerId,drawerOpen=false,onBranchNavigate,compact=false}:NavigationProps&{
+export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=false,onCourseNavigate,onOpenMore,drawerId,drawerOpen=false,onBranchNavigate,compact=false,onFeaturedAssessment,activeAssessment}:NavigationProps&{
   score?:number;learning?:CourseProgress[];mobile?:boolean;onCourseNavigate?:(href:string)=>void;
   onOpenMore?:()=>void;drawerId?:string;drawerOpen?:boolean;onBranchNavigate?:(tab:CoachTab)=>void;compact?:boolean;
+  onFeaturedAssessment?:(key:FeaturedAssessment)=>void;activeAssessment?:string;
 }){
   const [courseCode,setCourseCode]=useState('');
-  const [expanded,setExpanded]=useState('');
+  const [expanded,setExpanded]=useState<string[]>([]);
   useEffect(()=>{
     if(active!=='learning'||mobile)return;
     const sync=()=>setCourseCode(location.hash.split('/')[1]??'');
@@ -48,8 +49,8 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
   },[active,mobile]);
   const activeCourse=learning?.find(course=>course.code===courseCode);
   useEffect(()=>{
-    const parent=panelParents[active]??(['profile','assessment','learning'].includes(active)?active:undefined);
-    if(parent)setExpanded(parent);
+    const parent=panelParents[active];
+    if(parent)setExpanded(current=>current.includes(parent)?current:[...current,parent]);
   },[active]);
   const activeStyle='border border-transparent text-start transition-none aria-[current=page]:border-blue-200/75 aria-[current=page]:bg-blue-50/90 aria-[current=page]:font-semibold aria-[current=page]:text-blue-700';
   const mobileTabs=navigationPanels(tabs,true);
@@ -67,30 +68,31 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
     </Button>}
   </nav>;
   const railTabs=navigationPanels(tabs).filter(tab=>!panelParents[tab]);
+  const rootButton=panelStyles.navButton+' h-11! min-h-11 gap-1.5! px-2! text-sm! font-medium! whitespace-nowrap!';
   function label(tab:CoachTab){
     const Glyph=panelSlots[tab].icon;
     return <>
       <span className="text-primary shrink-0"><Glyph aria-hidden="true" size={18} strokeWidth={1.85}/></span>
-      <span className="rail-label min-w-0 flex-1 leading-snug wrap-anywhere">{coachTabs[tab]}</span>
-      {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0" aria-label="امتیاز سلامت">
+      <span className="rail-label whitespace-nowrap! min-w-0 flex-1 leading-snug text-sm! font-medium!">{coachTabs[tab]}</span>
+      {tab==='profile'&&<Badge variant="outline" className="rail-label shrink-0 px-1 text-[10px]" aria-label="امتیاز سلامت">
         <bdi dir="ltr">{score?.toLocaleString('fa-IR')??'—'}</bdi>
       </Badge>}
     </>;
   }
-  return <nav className="rail-nav min-w-0" aria-label="بخش‌های سامانه">
-    <Accordion type="single" collapsible value={expanded} onValueChange={setExpanded} className="grid min-w-0 gap-1">
+  return <nav className="rail-nav min-w-0 flex! flex-col justify-start! shrink-0" aria-label="بخش‌های سامانه">
+    <Accordion type="multiple" value={expanded} onValueChange={setExpanded} className="grid min-w-0 content-start items-start gap-1">
       {railTabs.map(tab=>{
         const children=panelChildren(tab,tabs);
         const courses=tab==='learning'?(learning??[]):[];
-        const branch=children.length>0||tab==='learning';
+        const branch=children.length>0||tab==='learning'||tab==='assessment'&&Boolean(onFeaturedAssessment);
         const selected=active===tab&&(tab!=='learning'||!activeCourse);
         if(!branch)return <div key={tab} className="rail-destination">
-          <Button variant="ghost" className={panelStyles.navButton} aria-current={selected?'page':undefined}
+          <Button variant="ghost" className={rootButton} aria-current={selected?'page':undefined}
             aria-label={coachTabs[tab]} title={coachTabs[tab]} onClick={()=>onNavigate(tab)}>{label(tab)}</Button>
         </div>;
         return <AccordionItem key={tab} value={tab} className="min-w-0 border-0">
           <div className="rail-destination">
-            <AccordionTrigger className={panelStyles.navButton+' font-medium [&>svg:last-child]:size-4 '+(compact?'justify-center px-1 [&>svg:last-child]:hidden':'')}
+            <AccordionTrigger className={rootButton+' [&>svg:last-child]:size-4 [&>svg:last-child]:shrink-0 '+(compact?'justify-center px-1 [&>svg:last-child]:hidden':'')}
               aria-current={selected?'page':undefined} aria-label={coachTabs[tab]} title={coachTabs[tab]}
               onClick={()=>(onBranchNavigate??onNavigate)(tab)}>{label(tab)}</AccordionTrigger>
           </div>
@@ -103,6 +105,13 @@ export function CoachNavigation({tabs,active,onNavigate,score,learning,mobile=fa
                 <span className="min-w-0 wrap-anywhere">{coachTabs[child]}</span>
               </Button>;
             })}
+            {tab==='assessment'&&onFeaturedAssessment&&featuredAssessments.map(item=><Button key={item.key}
+              variant="ghost" className={panelStyles.navButton+' h-auto! min-h-11 whitespace-normal text-sm'}
+              aria-current={active==='assessment'&&activeAssessment===item.key?'page':undefined}
+              onClick={()=>onFeaturedAssessment(item.key)}>
+              <ClipboardList size={17} strokeWidth={1.85} className="shrink-0 text-primary" aria-hidden="true"/>
+              <span className="min-w-0 text-start wrap-anywhere">{item.title}</span>
+            </Button>)}
             {courses.map(course=>{
               const href=academyHref(course.code);
               const name=course.code==='financial'?'سواد مالی':(course.code==='coach'||course.title.includes('مربی'))?'تربیت مربی':course.title;
@@ -174,8 +183,8 @@ export function useCoachContext(identity:string|undefined,tab:CoachTab,revision:
   return identity&&context?.identity===identity?context:undefined;
 }
 
-export function CoachContextStrip({context,onNavigate,onOnboarding}:{
-  context:ReturnType<typeof useCoachContext>;onNavigate:(tab:CoachTab)=>void;onOnboarding?:()=>void;
+export function CoachContextStrip({context,onNavigate,onPriority}:{
+  context:ReturnType<typeof useCoachContext>;onNavigate:(tab:CoachTab)=>void;onPriority?:()=>void;onOnboarding?:()=>void;
 }){
   const tasks=context?.tasks;
   const priority=context?.priority??firstPriority;
@@ -188,7 +197,7 @@ export function CoachContextStrip({context,onNavigate,onOnboarding}:{
       <HeartPulse className="text-emerald-700" aria-hidden="true" strokeWidth={1.85}/>
       <span>سلامت مالی · <bdi dir="ltr">{context?.score?.toLocaleString('fa-IR')??'—'}</bdi></span>
     </Button>
-    <Button variant="outline" className={chip+' order-last sm:order-none'} onClick={()=>onNavigate('actions')} title={priority.title}>
+    <Button variant="outline" className={chip+' order-last sm:order-none'} onClick={onPriority??(()=>{onNavigate('assessment');requestAnimationFrame(()=>document.getElementById('assessment-priority')?.scrollIntoView({block:'start'}));})} title={priority.title}>
       <Target className="text-amber-700" aria-hidden="true" strokeWidth={1.85}/>
       <span className="min-w-0 wrap-anywhere">اولویت فعلی · <BidiText text={priority.title}/></span>
     </Button>
@@ -196,9 +205,9 @@ export function CoachContextStrip({context,onNavigate,onOnboarding}:{
       <CalendarCheck className="text-blue-700" aria-hidden="true" strokeWidth={1.85}/>
       <span>اقدام‌های هفته · {completed?.toLocaleString('fa-IR')??'—'} از {weekly?.length.toLocaleString('fa-IR')??'—'}</span>
     </Button>
-    {onOnboarding&&<Button variant="outline" className={chip} onClick={onOnboarding}>
+    <Button variant="outline" className={chip} onClick={()=>onNavigate('profile')}>
       <Sparkles className="text-primary" aria-hidden="true"/> <span>بررسی وضعیت</span>
-    </Button>}
+    </Button>
   </div>;
 }
 
@@ -698,12 +707,12 @@ function ProfileAnalysis({csrf,profile,metrics}:{csrf:string;profile?:ProfileDat
 
 export type AssessmentExitGuard={current:((leave:()=>void)=>void)|null};
 
-function AssessmentPanel({csrf,exitGuard,initialPack,onChatAssessment}:{csrf:string;exitGuard?:AssessmentExitGuard;initialPack?:string;onChatAssessment?:(pack:string)=>void}){
+function AssessmentPanel({csrf,exitGuard,initialPack,onChatAssessment,priorityTitle}:{csrf:string;exitGuard?:AssessmentExitGuard;initialPack?:string;onChatAssessment?:(pack:string)=>void;priorityTitle?:string}){
   const [packs,setPacks]=useState<PackCard[]>([]);
   const [analytics,setAnalytics]=useState<ProfileData['analytics']>();
   const report=useRef<HTMLDialogElement>(null);
   const pageStart=useRef<HTMLElement|null>(null);
-  const [selection,setSelection]=useState(initialPack??'');
+  const [selection,setSelection]=useState(initialPack==='priority'?'':initialPack??'');
   const localGuard=useRef<AssessmentExitGuard['current']>(null);
   const guard=exitGuard??localGuard;
   const [error,setError]=useState('');
@@ -722,8 +731,11 @@ function AssessmentPanel({csrf,exitGuard,initialPack,onChatAssessment}:{csrf:str
   const latest=submittedPack(packs);
   useLayoutEffect(()=>{
     const panel=pageStart.current?.closest('.coach-scroll');
-    if(panel)panel.scrollTop=0;
-  },[selection]);
+    if(panel){
+      if(!selection&&initialPack==='priority')document.getElementById('assessment-priority')?.scrollIntoView({block:'start'});
+      else panel.scrollTop=0;
+    }
+  },[selection,initialPack,loading]);
   if(selection)return <section className="assessment-wizard" ref={pageStart}>
     <Button variant="outline" onClick={()=>{const leave=()=>setSelection('');if(guard.current)guard.current(leave);else leave();}}>بازگشت به آزمون‌ها</Button>
     <PackAttempt key={selection} csrf={csrf} pack={selection} exitGuard={guard} onLeave={()=>setSelection('')}
@@ -749,19 +761,22 @@ function AssessmentPanel({csrf,exitGuard,initialPack,onChatAssessment}:{csrf:str
       <PackResult score={latest.latest_result} title={packTitle(latest.pack_code,latest.title)}
         job={latest.pack_code===jobCode} fullReport/>
     </UnifiedModal>}
-    <Card className="mb-3 rounded-2xl p-4">
+    <Card id="assessment-priority" className="mb-3 rounded-2xl p-4 scroll-mt-3">
       <CardTitle className="flex items-center gap-2"><Layers size={19} aria-hidden="true" strokeWidth={1.85} className="text-primary"/> پلکان توانمندی مالی</CardTitle>
       <CapabilityStages analytics={analytics}/>
+      {priorityTitle&&<p className="mt-2 text-sm"><strong>اولویت فعلی:</strong> {priorityTitle}</p>}
     </Card>
     <Tabs defaultValue="financial">
-      <TabsList aria-label="نوع آزمون" className="mb-1 border border-border bg-surface">
+      <TabsList aria-label="نوع آزمون" className="mb-1 h-auto max-w-full flex-wrap justify-start border border-border bg-surface">
         <TabsTrigger className="border-0 bg-transparent" value="financial">ارزیابی‌های مالی</TabsTrigger>
         {panelFlags.learning&&<TabsTrigger className="border-0 bg-transparent" value="courses">آزمون‌های دوره‌ها</TabsTrigger>}
+        <TabsTrigger className="border-0 bg-transparent" value="qa-bank">بانک سؤالات</TabsTrigger>
       </TabsList>
       <TabsContent value="financial">
         <AssessmentHubPanel onOpen={setSelection} onChat={onChatAssessment}/>
       </TabsContent>
       {panelFlags.learning&&<TabsContent value="courses"><CourseAssessmentCatalog/></TabsContent>}
+      <TabsContent value="qa-bank"><QaBankPanel/></TabsContent>
     </Tabs>
   </>;
 }
@@ -1075,17 +1090,18 @@ function ActionsPanel({csrf,initialWorksheet}:{csrf:string;initialWorksheet?:str
   </>;
 }
 
-export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountName,onLessonLink,onChatAssessment}:{
+export function CoachPanel({section,csrf,exitGuard,hasAssessment,target,accountName,onLessonLink,onChatAssessment,priorityTitle}:{
   section:CoachSection;csrf?:string;exitGuard?:AssessmentExitGuard;hasAssessment?:boolean;target?:string;
-  accountName?:string;onLessonLink:(link:LearningLink)=>void;onChatAssessment?:(pack:string)=>void;
+  accountName?:string;priorityTitle?:string;onLessonLink:(link:LearningLink)=>void;onChatAssessment?:(pack:string)=>void;
 }){
   if(!panelEnabled(section))return null;
+  if(section==='coach')return <section className="grid gap-3"><h2 className="font-bold">مربی هوشمند</h2><p>این بخش در حال آماده‌سازی است</p></section>;
   if(!csrf)return <p>برای استفاده از این بخش <a href="/login">وارد حساب شوید</a>.</p>;
   if(section==='qa-bank')return <QaBankPanel/>;
   if(section==='enrichment')return <EnrichmentPanel csrf={csrf}/>;
   if(section==='ledger')return <LedgerPanel csrf={csrf} initiallyExpanded/>;
   if(section==='profile')return <ProfilePanel csrf={csrf} hasAssessment={hasAssessment}/>;
-  if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target} onChatAssessment={onChatAssessment}/>;
+  if(section==='assessment')return <AssessmentPanel csrf={csrf} exitGuard={exitGuard} initialPack={target} onChatAssessment={onChatAssessment} priorityTitle={priorityTitle}/>;
   if(section==='learning')return <LearningPanel csrf={csrf} accountName={accountName} onLink={onLessonLink}/>;
   return <ActionsPanel csrf={csrf} initialWorksheet={target}/>;
 }

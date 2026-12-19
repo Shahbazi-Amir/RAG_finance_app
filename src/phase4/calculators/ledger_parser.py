@@ -2,6 +2,7 @@
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
 
 from .chat_profile import _AMOUNT, _normalized_command, parse_profile_update
 from .currency import MAX_TOMAN, normalize_toman
@@ -10,7 +11,8 @@ from .currency import MAX_TOMAN, normalize_toman
 @dataclass(frozen=True)
 class LedgerEvent:
     kind: str
-    amount: int
+    amount: int | None
+    essential: bool = False
 
 
 _DEPOSIT = re.compile(
@@ -35,7 +37,7 @@ _WORDS = dict(zip(
 _SCALES = {"هزار": 1000, "میلیون": 1000000, "میلیارد": 1000000000}
 _LABELS = {
     "monthly_income": r"درآمد|حقوق|دریافتی|واریزی حقوق",
-    "monthly_expenses": r"هزینه ها|هزینه|خرج|اجاره|مخارج|خرج ماهانه",
+    "monthly_expenses": r"هزینه های اصلی|هزینه های ضروری|هزینه ها|هزینه|خرج|اجاره|مخارج|خرج ماهانه",
     "monthly_installments": r"قسط|اقساط",
     "debt": r"بدهی|بدهکار|قرض|مقروض|وام",
     "emergency_fund": r"موجودی صندوق اضطراری|صندوق اضطراری|ذخیره",
@@ -100,6 +102,15 @@ def parse_financial_declaration(text: str) -> LedgerEvent | None:
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or any(c in text for c in '؟?"«»\n؛،'):
         return None
     sentence = " ".join(_normalized_command(text).strip(" .! ").split())
+    installment = re.fullmatch(r"(?:بدهی(?: من|م)?|قرض(?: من|م)?) (.*?) ?قسطی(?: است| هست|ه)?", sentence)
+    installment = installment or re.fullmatch(r"(?:بدهی|قرض) قسطی دارم(?: (.+))?", sentence)
+    if installment:
+        raw = (installment[1] or "").strip()
+        amount = parse_colloquial_amount(raw) if raw else None
+        if not raw or amount is not None:
+            return LedgerEvent("debt_installment", amount)
+    if re.fullmatch(r"(?:قرض|وام|بدهی) دارم|بدهکارم|مقروضم", sentence):
+        return LedgerEvent("debt", None)
     for pattern in (rf"(?P<amount>{_AMOUNT_WORD}) {_NEED}", rf"{_NEED} (?P<amount>{_AMOUNT_WORD})"):
         match = re.fullmatch(pattern, sentence)
         if match and (amount := parse_colloquial_amount(match["amount"])) is not None:
@@ -112,16 +123,62 @@ def parse_financial_declaration(text: str) -> LedgerEvent | None:
             reverse = re.fullmatch(rf"(?P<amount>{_AMOUNT_WORD}) (?:بدهکارم|مقروضم|قرض دارم|وام دارم)", sentence)
             if reverse and (amount := parse_colloquial_amount(reverse["amount"])) is not None:
                 return LedgerEvent("debt", amount)
-        match = re.fullmatch(rf"(?P<label>{personal})(?: (?:شد|رسید به|به|برابر))?[: ]+(?P<amount>{_AMOUNT_WORD}){_END}", sentence)
+        match = re.fullmatch(rf"(?P<label>{personal})(?: (?:هم|شد|رسید به|به|برابر))?[: ]+(?P<amount>{_AMOUNT_WORD}){_END}", sentence)
         if not match:
             continue
         if kind != "debt" and " من" in match["label"] and sentence.endswith(" شد"):
             continue
         amount = parse_colloquial_amount(match["amount"])
         if amount is not None:
-            field = "monthly_installments" if kind == "debt" and "ماهانه" in match["label"] else kind
-            return LedgerEvent(field, amount)
+            field = kind
+            return LedgerEvent(field, amount, essential=field == "monthly_expenses" and bool(re.match(r"هزینه های (?:اصلی|ضروری)", match["label"])))
     return None
+
+
+
+def parse_financial_declarations(text: str) -> tuple[LedgerEvent, ...]:
+    """Segment a fully financial first-person message, including unpunctuated declarations.
+
+    Every non-connector token must belong to a valid declaration. This avoids
+    extracting personal updates from questions, hypothetical examples or quotes.
+    """
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or any(c in text for c in '؟?"«»'):
+        return ()
+    if re.search(r"(?:ثبت|ذخیره)(?:ش)?\s*کن[.! ]*$", text):
+        return ()
+    sentence = _normalized_command(text)
+    sentence = re.sub(r"(?<!\d),|,(?!\d)|[،؛;\n]|(?<!\d)\.(?!\d)", " | ", sentence)
+    tokens = sentence.strip(" .! ").split()
+    if tokens and tokens[0] in {"ببین", "ببینید", "خب", "خوب"}:
+        tokens = tokens[1:]
+        if tokens and tokens[0] == "|":
+            tokens = tokens[1:]
+
+    @lru_cache(maxsize=None)
+    def segment(start):
+        if start == len(tokens):
+            return ()
+        if tokens[start] in {"و", "|"}:
+            if not start:
+                return None
+            while start < len(tokens) and tokens[start] in {"و", "|"}:
+                start += 1
+            return segment(start)
+        # A declaration is short; prefer the longest valid amount so 'صد و بیست'
+        # stays together. The complete remainder must also be understood.
+        for end in range(min(len(tokens), start + 40), start, -1):
+            candidate = tokens[start:end]
+            if "|" in candidate or candidate[-1] == "و":
+                continue
+            event = parse_financial_declaration(" ".join(candidate))
+            if event is None:
+                continue
+            tail = segment(end)
+            if tail is not None:
+                return (event, *tail)
+        return None
+
+    return segment(0) or ()
 
 
 def parse_ledger_event(text: str, source: str) -> LedgerEvent | None:
@@ -151,7 +208,7 @@ def parse_ledger_event(text: str, source: str) -> LedgerEvent | None:
             return None
         return LedgerEvent("reserve_deposit", amount) if amount > 0 else None
     declaration = parse_financial_declaration(text)
-    if declaration and declaration.kind not in {"debt", "need", "savings_balance"}:
+    if declaration and declaration.kind not in {"debt", "debt_installment", "need", "savings_balance"}:
         return declaration
     # Formal profile updates and imperative deposits remain reviewable proposals.
     if re.search(r"\bمن\b", sentence):

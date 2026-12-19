@@ -135,10 +135,10 @@ function CourseVideo({source,title}:{source:string|null;title:string}){
             <p className="m-0 text-sm font-semibold text-white sm:text-base">{title}</p>
             <p className="m-0 text-xs text-blue-100">ویدیو هنوز منتشر نشده است.</p>
           </div>}
-      <Button variant="outline" size="icon" className={cn('absolute end-2 top-2 border-white/35 bg-slate-950/45 text-white hover:bg-slate-950/75')}
-        aria-label="تمام‌صفحه" aria-pressed={fullscreen} title={fullscreen?'خروج از تمام‌صفحه':'تمام‌صفحه'}
+      <Button variant="outline" size={fullscreen?'default':'icon'} className={cn('absolute end-2 top-2 z-10 min-h-11 border-white/35 bg-slate-950/75 text-white hover:bg-slate-950/90')}
+        aria-label={fullscreen?'خروج از حالت تمرکز':'تمام‌صفحه'} aria-pressed={fullscreen} title={fullscreen?'خروج از حالت تمرکز':'تمام‌صفحه'}
         onClick={()=>void toggleFullscreen()}>
-        {fullscreen?<Minimize strokeWidth={1.85} aria-hidden="true"/>:<Icon name="fullscreen"/>}
+        {fullscreen?<><Minimize strokeWidth={1.85} aria-hidden="true"/> خروج از حالت تمرکز</>:<Icon name="fullscreen"/>}
       </Button>
     </div>
     {url&&id&&<Button asChild variant="link"><a href={url.href} target="_blank" rel="noreferrer">تماشا در آپارات</a></Button>}

@@ -9,10 +9,10 @@ from functools import lru_cache
 from src.phase4.actions.service import create_actions, list_actions
 from src.phase4.assessments.courses import CATALOG
 from src.phase4.calculators.chat_profile import profile_payload
-from src.phase4.calculators.currency import MAX_TOMAN, normalize_toman
+from src.phase4.calculators.currency import MAX_TOMAN, normalize_toman, format_toman
 from src.phase4.calculators.health import monthly_surplus
 from src.phase4.calculators.ledger_parser import (
-    LedgerEvent, parse_ledger_event, parse_financial_declaration, parse_colloquial_amount,
+    LedgerEvent, parse_ledger_event, parse_financial_declaration, parse_financial_declarations, parse_colloquial_amount,
 )
 from src.phase4.calculators.chat_profile import _normalized_command
 from src.phase4.domain.validator import load_configuration
@@ -92,7 +92,7 @@ def _micro_quiz(snapshot, target):
     raise ValueError("unknown lesson")
 
 
-def ingest_event(conn, owner, payload, *, resolved_event=None):
+def ingest_event(conn, owner, payload, *, resolved_event=None, mode="replace", essential_value=None):
     if not isinstance(payload, dict) or set(payload) != {"source", "text", "idempotency_key"}:
         raise ValueError("invalid event fields")
     source, text, key = (payload[field] for field in ("source", "text", "idempotency_key"))
@@ -131,7 +131,7 @@ def ingest_event(conn, owner, payload, *, resolved_event=None):
     else:
         field = "emergency_fund" if event.kind == "reserve_deposit" else event.kind
         debts = memar_summary(conn, owner)["profile"]["debts_json"] if field == "monthly_installments" else []
-        if debts and any(debt["title"] != "کل بدهی ثبت‌شده در چت" for debt in debts):
+        if debts and resolved_event is None and any(debt["title"] != "کل بدهی ثبت‌شده در چت" for debt in debts):
             return {"reply": "اقساط شما ردیف‌بندی شده‌اند. مبلغ قسط را در بخش بودجه و ترازنامهٔ داشبورد ویرایش کنید.",
                     "widgets": []}
         old_amount = before[field+"_toman"]
@@ -139,10 +139,13 @@ def ingest_event(conn, owner, payload, *, resolved_event=None):
         if not 0 <= new_amount <= MAX_TOMAN:
             raise ValueError("financial event total out of range")
         payload = profile_payload(before, {field: new_amount})
-        if resolved_event and field == "monthly_expenses":
-            payload["monthly_needs_amount"] = str(new_amount)
+        if resolved_event and resolved_event.essential and field == "monthly_expenses":
+            payload["monthly_needs_amount"] = str(new_amount if essential_value is None else essential_value)
         if debts:
-            payload["debts_json"] = [{**debts[0], "monthly_installment": str(new_amount)}]
+            if resolved_event is None:
+                payload["debts_json"] = [{**debts[0], "monthly_installment": str(new_amount)}]
+            else:
+                payload["debts_json"] = _aggregate_installments(debts, old_amount, new_amount, mode)
         after = save_snapshot(conn, owner, payload)
         widget.update(previous_toman=str(old_amount), new_toman=str(after[field+"_toman"]))
         reply = "تغییر مالی در پرونده ثبت شد. مقدار قبلی و جدید و تغییر امتیاز در کارت آمده است."
@@ -158,105 +161,287 @@ def ingest_event(conn, owner, payload, *, resolved_event=None):
     return result
 
 
-_CLARIFICATION_OPTIONS = {
-    "debt": ["کل بدهی", "قسط ماهانه"],
-    "need": ["هزینه ضروری ماهانه", "بدهی و قرض", "هدف پس‌انداز و خرید آینده"],
-    "installment": ["بدون قسط"],
+_DEBT_PURPOSES = ["قرض شخصی", "وام بانکی", "بدهی خرید و چک", "قسطی است"]
+_CONFLICT_OPTIONS = [
+    "جایگزین مقدار قبلی شود (بازنویسی)",
+    "به مقدار قبلی اضافه شود",
+    "انصراف / ویرایش دستی در داشبورد",
+]
+_FIELD_LABELS = {
+    "monthly_income": "درآمد ماهانه", "monthly_expenses": "هزینه ماهانه",
+    "monthly_installments": "مجموع اقساط ماهانه", "emergency_fund": "صندوق اضطراری",
+    "savings_balance": "موجودی صندوق پس‌انداز", "savings_goal": "هدف پس‌انداز و خرید آینده",
 }
+_GOAL_PREFIX = "هدف خرید و پس‌انداز ثبت‌شده در چت: "
+_AGGREGATE_INSTALLMENTS = "اقساط ماهانه ثبت‌شده در چت"
 
 
-def _clarification(kind, amount):
-    prompts = {
-        "debt": "این مبلغ را به‌عنوان کل بدهی ثبت کنم یا قسط ماهانه؟ اگر کل بدهی است، قسط ماهانه‌اش چقدر است؟",
-        "need": "این مبلغ را در کدام بخش ثبت کنم؟",
-        "installment": "قسط ماهانهٔ این بدهی چقدر است؟ اگر قسط ندارد، گزینهٔ بدون قسط را انتخاب کنید.",
-    }
-    return {"reply": prompts[kind], "widgets": [
-        {"kind": "clarification", "options": _CLARIFICATION_OPTIONS[kind]},
-    ], "clarification": {"kind": kind, "amount": amount}}
+def _debt_title(purpose):
+    return "بدهی بابت " + purpose
 
 
-def _save_detailed_declaration(conn, owner, event, installment=None):
-    owner_lock(conn, owner)
-    before = latest_snapshot(conn, owner)
-    if before is None:
-        return {"reply": "ابتدا سنجش سریع را تکمیل کنید تا بتوانیم مبلغ را در پرونده ثبت کنیم.",
-                "widgets": [], "needs_snapshot": True}
-    profile = memar_summary(conn, owner)["profile"]
-    kind, amount = event.kind, event.amount
+def _debt_row(debts, title):
+    return next((row for row in debts if row["title"] == title), None)
+
+
+def _new_debt(title):
+    return {"title": title, "balance": "0", "monthly_installment": "0"}
+
+
+def _aggregate_installments(debts, old, new, mode):
+    """Preserve balances and other debt metadata when the user confirms an aggregate edit."""
+    active = [row for row in debts if int(row["monthly_installment"])]
+    if mode == "replace" and len(active) == 1:
+        active[0]["monthly_installment"] = str(new)
+        return debts
+    aggregate = _debt_row(debts, _AGGREGATE_INSTALLMENTS)
+    if aggregate is None:
+        aggregate = _new_debt(_AGGREGATE_INSTALLMENTS)
+        debts.append(aggregate)
+    if mode == "replace":
+        for row in debts:
+            row["monthly_installment"] = "0"
+        aggregate["monthly_installment"] = str(new)
+    else:
+        aggregate["monthly_installment"] = str(int(aggregate["monthly_installment"]) + new - old)
+    return debts
+
+
+def _task_label(task):
+    if task["kind"] == "monthly_expenses" and task.get("essential"):
+        return "هزینه ضروری ماهانه"
+    if task["kind"] == "debt_balance":
+        return _debt_title(task["purpose"])
+    if task["kind"] == "debt_installment_amount":
+        return "قسط ماهانهٔ " + _debt_title(task["purpose"])
+    return _FIELD_LABELS.get(task["kind"], task["kind"])
+
+
+def _old_amount(task, snapshot, profile):
+    kind = task["kind"]
+    if kind in _FIELDS:
+        old = int(snapshot[kind + "_toman"])
+        if kind == "monthly_expenses" and task.get("essential"):
+            return old or int(profile["monthly_needs_amount"])
+        return old
     if kind == "savings_balance":
-        old = int(profile["savings_fund_balance"])
-        profile["savings_fund_balance"] = str(amount)
+        return int(profile["savings_fund_balance"])
+    if kind == "savings_goal":
+        goals = profile["funds_meta_json"].get("savings", {}).get("goals", [])
+        return next((int(goal[len(_GOAL_PREFIX):-len(" تومان")]) for goal in goals
+                     if re.fullmatch(re.escape(_GOAL_PREFIX) + r"[0-9]+ تومان", goal)), 0)
+    if kind in {"debt_balance", "debt_installment_amount"}:
+        row = _debt_row(profile["debts_json"], _debt_title(task["purpose"]))
+        field = "balance" if kind == "debt_balance" else "monthly_installment"
+        return int(row[field]) if row else 0
+    raise ValueError("invalid financial field")
+
+
+def _save_detailed_task(conn, owner, task, value, old, before, profile):
+    kind = task["kind"]
+    if kind == "savings_balance":
+        profile["savings_fund_balance"] = str(value)
     elif kind == "savings_goal":
-        meta = profile["funds_meta_json"]
-        savings = meta.setdefault("savings", {})
+        savings = profile["funds_meta_json"].setdefault("savings", {})
         goals = savings.setdefault("goals", [])
-        prefix = "هدف خرید و پس‌انداز ثبت‌شده در چت: "
-        old = next((int(goal[len(prefix):-len(" تومان")]) for goal in goals
-                    if re.fullmatch(re.escape(prefix) + r"[0-9]+ تومان", goal)), 0)
-        savings["goals"] = [goal for goal in goals if not goal.startswith(prefix)] + [f"{prefix}{amount} تومان"]
+        savings["goals"] = [goal for goal in goals if not goal.startswith(_GOAL_PREFIX)] + [f"{_GOAL_PREFIX}{value} تومان"]
     else:
         debts = profile["debts_json"]
-        title = "کل بدهی ثبت‌شده در چت"
-        if any(debt["title"] != title for debt in debts):
-            return {"reply": "بدهی‌های شما ردیف‌بندی شده‌اند. لطفاً کل بدهی و اقساط را در بخش بودجه و ترازنامهٔ داشبورد ویرایش کنید.",
-                    "widgets": []}
-        old = sum(int(debt["balance"]) for debt in debts)
-        profile["debts_json"] = [{"title": title, "balance": str(amount), "monthly_installment": str(installment)}]
+        if not debts and before["monthly_installments_toman"]:
+            # An unrelated debt must not erase the existing legacy installment total.
+            legacy = _new_debt(_AGGREGATE_INSTALLMENTS)
+            legacy["monthly_installment"] = str(before["monthly_installments_toman"])
+            debts.append(legacy)
+        title = _debt_title(task["purpose"])
+        row = _debt_row(debts, title)
+        if row is None:
+            row = _new_debt(title)
+            debts.append(row)
+        field = "balance" if kind == "debt_balance" else "monthly_installment"
+        row[field] = str(value)
     after = save_snapshot(conn, owner, profile)
     score_before, score_after = (snapshot["computed_metrics"]["score"] for snapshot in (before, after))
-    widget = {"kind": "snapshot_delta", "event_type": kind, "source": "chat",
-              "previous_toman": str(old), "new_toman": str(amount),
+    widget = {"kind": "snapshot_delta",
+              "event_type": {"debt_balance": "total_debt", "debt_installment_amount": "monthly_installments"}.get(kind, kind),
+              "label": _task_label(task), "source": "chat",
+              "previous_toman": str(old), "new_toman": str(value),
               "score_before": score_before, "score_after": score_after, "score_change": score_after-score_before}
-    widgets = [widget]
-    if kind == "total_debt":
-        widgets.append({**widget, "event_type": "monthly_installments",
-                        "previous_toman": str(before["monthly_installments_toman"]),
-                        "new_toman": str(after["monthly_installments_toman"])})
-    return {"reply": "تغییر مالی در پرونده ثبت شد.", "widgets": widgets}
+    return {"reply": _task_label(task) + " ثبت شد.", "widgets": [widget]}
+
+
+def _clarification_prompt(task, remaining):
+    kind, amount = task["kind"], task.get("amount")
+    amount_text = format_toman(amount) if amount is not None else "این بدهی"
+    if kind == "debt":
+        reply = f"بدهی {amount_text} بابت چیست؟" if amount is not None else "این بدهی بابت چیست؟"
+        options = _DEBT_PURPOSES
+    elif kind == "need":
+        reply = f"مبلغ {amount_text} را در کدام بخش ثبت کنم؟"
+        options = ["هزینه ضروری ماهانه", "بدهی و قرض", "هدف پس‌انداز و خرید آینده"]
+    elif kind == "debt_amount":
+        reply = f"مبلغ {_debt_title(task['purpose'])} چقدر است؟"
+        options = [_CONFLICT_OPTIONS[2]]
+    elif kind == "installment":
+        reply = f"قسط ماهانهٔ {_debt_title(task.get('purpose', 'تعهد قسطی'))} چقدر است؟"
+        options = ["بدون قسط", _CONFLICT_OPTIONS[2]]
+    else:
+        event = task["event"]
+        reply = (f"{_task_label(event)} قبلاً {format_toman(task['old'])} ثبت شده است. "
+                 f"مبلغ جدید {format_toman(event['amount'])} است. چگونه ثبت شود؟")
+        if event["kind"] == "monthly_installments":
+            reply += " در صورت بازنویسی، مجموع اقساط ثبت می‌شود و در صورت نیاز ردیف‌های اقساط تجمیع می‌شوند."
+        if event.get("essential") and task.get("old_needs") not in {None, 0, task["old"]}:
+            reply += f" مبلغ ضروری ثبت‌شده در بودجه نیز {format_toman(task['old_needs'])} است."
+        options = _CONFLICT_OPTIONS
+    return {"reply": reply, "widgets": [{"kind": "clarification", "options": options}],
+            "clarification": {**task, "remaining": remaining}}
+
+
+def _process_financial_tasks(conn, owner, question, key, tasks, *, notice=""):
+    """Register clear zero-base items and retain every unresolved item in the receipt."""
+    owner_lock(conn, owner)
+    expanded = []
+    for task in tasks:
+        if task["kind"] != "debt_installment":
+            expanded.append(task)
+            continue
+        purpose = "تعهد قسطی"
+        if task["amount"] is not None:
+            expanded.append({"kind": "debt_balance", "amount": task["amount"], "purpose": purpose})
+        expanded.append({"kind": "installment", "amount": task["amount"], "purpose": purpose})
+    tasks = expanded
+    replies = [notice] if notice else []
+    widgets, waiting = [], []
+    needs_snapshot = False
+    for index, task in enumerate(tasks):
+        if task["kind"] in {"debt", "need", "debt_amount", "installment", "conflict"}:
+            waiting.append(task)
+            continue
+        before = latest_snapshot(conn, owner)
+        if before is None:
+            needs_snapshot = True
+            waiting.append(task)
+            continue
+        profile = memar_summary(conn, owner)["profile"]
+        old = _old_amount(task, before, profile)
+        mode = task.get("mode")
+        old_needs = int(profile["monthly_needs_amount"]) if task.get("essential") else None
+        conflict = {"kind": "conflict", "amount": task["amount"], "old": old, "old_needs": old_needs,
+                    "event": {k: v for k, v in task.items() if k not in {"mode", "confirmed_old", "confirmed_needs"}}}
+        if (mode is None and (old or old_needs)) or (
+            mode is not None and (old != task.get("confirmed_old") or old_needs != task.get("confirmed_needs"))
+        ):
+            waiting.append(conflict)
+            continue
+        value = old + task["amount"] if mode == "add" else task["amount"]
+        essential_value = (old_needs + task["amount"] if mode == "add" and old_needs else value) if task.get("essential") else None
+        if not 0 <= value <= MAX_TOMAN or essential_value is not None and not 0 <= essential_value <= MAX_TOMAN:
+            waiting.append(conflict)
+            replies.append("جمع این دو مبلغ از محدودهٔ قابل ثبت بیشتر است.")
+            continue
+        if task["kind"] in _FIELDS:
+            event_key = key if len(tasks) == 1 else "coach-" + sha256(f"{key}:{index}".encode()).hexdigest()
+            result = ingest_event(conn, owner, {"source": "chat", "text": question, "idempotency_key": event_key},
+                                  resolved_event=LedgerEvent(task["kind"], value, essential=task.get("essential", False)), mode=mode or "replace", essential_value=essential_value)
+        else:
+            result = _save_detailed_task(conn, owner, task, value, old, before, profile)
+        if result["widgets"] and essential_value is not None and (old_needs != before["monthly_expenses_toman"] or essential_value != value):
+            result["widgets"].append({**result["widgets"][0], "label": "هزینه ضروری ماهانه در بودجه",
+                                      "previous_toman": str(old_needs), "new_toman": str(essential_value)})
+        recorded = essential_value if essential_value is not None else value
+        replies.append(f"{_task_label(task)}: {format_toman(recorded)} ثبت شد." if result["widgets"] else result["reply"])
+        widgets.extend(result["widgets"])
+    if needs_snapshot:
+        return {"reply": "برای ثبت مبالغ روشن، ابتدا سنجش سریع را تکمیل کنید.", "widgets": widgets,
+                "needs_snapshot": True, "clarification": {"kind": "await_snapshot", "remaining": waiting}}
+    if len(" ".join(replies)) > 3000:
+        replies = ["مبالغ روشن ثبت شدند؛ مقدار هر قلم در کارت‌های زیر آمده است."]
+    if waiting:
+        first = waiting[0]
+        if first["kind"] == "conflict":
+            before = latest_snapshot(conn, owner)
+            profile = memar_summary(conn, owner)["profile"]
+            first = {**first, "old": _old_amount(first["event"], before, profile),
+                     "old_needs": int(profile["monthly_needs_amount"]) if first["event"].get("essential") else None}
+        prompt = _clarification_prompt(first, waiting[1:])
+        return {**prompt, "reply": " ".join([*replies, prompt["reply"]]), "widgets": [*widgets, *prompt["widgets"]]}
+    return {"reply": " ".join(replies) or "درخواست ثبت بررسی شد.", "widgets": widgets}
 
 
 def _resolve_clarification(conn, owner, question, key, pending):
     choice = " ".join(_normalized_command(question).strip(" .! ").split())
     choice = re.sub(r"^به عنوان | (?:است|هست|ثبت کن|ثبتش کن)$", "", choice)
-    kind, amount = pending["kind"], pending["amount"]
-    if kind == "installment":
-        parsed = parse_financial_declaration(question)
-        installment = 0 if choice in {"بدون قسط", "قسط ندارد", "ندارد"} else parse_colloquial_amount(question)
-        if parsed and parsed.kind == "monthly_installments":
-            installment = parsed.amount
-        elif installment is None:
-            match = re.fullmatch(r"(?:قسط|اقساط) ماهانه(?: اش|اش)? (.+)", choice)
-            if match:
-                installment = parse_colloquial_amount(match[1])
-        if installment is not None:
-            return _save_detailed_declaration(conn, owner, LedgerEvent("total_debt", amount), installment)
+    choice = {"قرض شخصیه": "قرض شخصی", "قرض شخصی است": "قرض شخصی",
+              "وام بانکیه": "وام بانکی", "وام بانکی است": "وام بانکی",
+              "چک": "بدهی خرید و چک", "بدهی خرید": "بدهی خرید و چک",
+              "قسطیه": "قسطی است"}.get(choice, choice)
+    kind, amount = pending["kind"], pending.get("amount")
+    remaining = pending.get("remaining", [])
+    tasks, notice = None, ""
+    if kind == "conflict":
+        if choice in {_CONFLICT_OPTIONS[0], "بازنویسی", "جایگزین", "جایگزین شود"}:
+            tasks = [{**pending["event"], "mode": "replace", "confirmed_old": pending["old"], "confirmed_needs": pending.get("old_needs")}]
+        elif choice in {_CONFLICT_OPTIONS[1], "اضافه شود", "اضافه کن", "جمع"}:
+            tasks = [{**pending["event"], "mode": "add", "confirmed_old": pending["old"], "confirmed_needs": pending.get("old_needs")}]
+        elif choice in {_CONFLICT_OPTIONS[2], "انصراف", "ویرایش دستی"}:
+            tasks, notice = [], "این تغییر لغو شد؛ می‌توانید مبلغ را در داشبورد ویرایش کنید."
     elif kind == "debt":
-        if choice in {"کل بدهی", "کل قرض", "بدهی کل", "کل بدهی ثبت کن"}:
-            return _clarification("installment", amount)
-        if choice in {"قسط ماهانه", "قسط", "اقساط", "اقساط ماهانه"}:
-            event = LedgerEvent("monthly_installments", amount)
-            return ingest_event(conn, owner, {"source": "chat", "text": question, "idempotency_key": key}, resolved_event=event)
+        if choice in _DEBT_PURPOSES or choice == "قسطی":
+            purpose = "تعهد قسطی" if choice in {"قسطی است", "قسطی"} else choice
+            tasks = []
+            if amount is not None:
+                tasks.append({"kind": "debt_balance", "amount": amount, "purpose": purpose})
+            elif purpose != "تعهد قسطی":
+                tasks.append({"kind": "debt_amount", "purpose": purpose, "amount": None})
+            if purpose == "تعهد قسطی":
+                tasks.append({"kind": "installment", "amount": amount, "purpose": purpose})
+        elif choice in {"قسط ماهانه", "قسط", "اقساط", "اقساط ماهانه"} and amount is not None:
+            # Previously displayed quick replies remain usable after the upgrade.
+            tasks = [{"kind": "monthly_installments", "amount": amount}]
+        elif choice in {"کل بدهی", "کل قرض", "بدهی کل"}:
+            tasks = [{"kind": "debt", "amount": amount}]
+    elif kind in {"installment", "debt_amount"}:
+        if choice in {_CONFLICT_OPTIONS[2], "انصراف", "ویرایش دستی"}:
+            tasks, notice = [], "ثبت این مبلغ لغو شد."
+        else:
+            value = parse_colloquial_amount(question)
+            if kind == "installment":
+                parsed = parse_financial_declaration(question)
+                if choice in {"بدون قسط", "قسط ندارد", "ندارد"}:
+                    value = 0
+                elif parsed and parsed.kind == "monthly_installments":
+                    value = parsed.amount
+                elif value is None:
+                    match = re.fullmatch(r"(?:قسط|اقساط) ماهانه(?: اش|اش)? (.+)", choice)
+                    if match:
+                        value = parse_colloquial_amount(match[1])
+            if value is not None:
+                purpose = pending.get("purpose", "تعهد قسطی")
+                tasks = [{"kind": "debt_installment_amount" if kind == "installment" else "debt_balance",
+                          "purpose": purpose, "amount": value}]
+                if kind == "installment" and "purpose" not in pending and amount is not None:
+                    tasks.insert(0, {"kind": "debt_balance", "purpose": purpose, "amount": amount})
     elif kind == "need":
         if choice in {"هزینه ضروری ماهانه", "هزینه ماهانه", "هزینه", "خرج"}:
-            event = LedgerEvent("monthly_expenses", amount)
-            return ingest_event(conn, owner, {"source": "chat", "text": question, "idempotency_key": key}, resolved_event=event)
-        if choice in {"بدهی و قرض", "بدهی", "قرض"}:
-            return _clarification("debt", amount)
-        if choice in {"هدف پس انداز و خرید آینده", "هدف پس انداز", "خرید آینده", "پس انداز"}:
-            return _save_detailed_declaration(conn, owner, LedgerEvent("savings_goal", amount))
-    return None
+            tasks = [{"kind": "monthly_expenses", "amount": amount, "essential": True}]
+        elif choice in {"بدهی و قرض", "بدهی", "قرض"}:
+            tasks = [{"kind": "debt", "amount": amount}]
+        elif choice in {"هدف پس انداز و خرید آینده", "هدف پس انداز", "خرید آینده", "پس انداز"}:
+            tasks = [{"kind": "savings_goal", "amount": amount}]
+    if tasks is None:
+        return None
+    return _process_financial_tasks(conn, owner, question, key, [*tasks, *remaining], notice=notice)
 
 
 def _pending_clarification(conn, owner, conversation_id):
     # The latest actual user message must be the clarification; unrelated turns expire it.
     row = conn.execute(
-        """SELECT r.result FROM history_l1.messages m
+        """SELECT r.result, m.id FROM history_l1.messages m
            LEFT JOIN coach_l1.coach_turn_receipts r ON r.owner_id=m.owner_id AND r.message_id=m.id
            WHERE m.owner_id=%s AND m.conversation_id=%s AND m.role='user'
            ORDER BY m.created_at DESC,m.id DESC LIMIT 1""", (owner, conversation_id),
     ).fetchone()
-    return (row["result"] or {}).get("clarification") if row else None
+    return ((row["result"] or {}).get("clarification"), row["id"]) if row else (None, None)
 
 
 def coach_turn(conn, owner, payload, *, pending=None):
@@ -277,13 +462,24 @@ def coach_turn(conn, owner, payload, *, pending=None):
             resolved = _resolve_clarification(conn, owner, question, key, pending)
             if resolved is not None:
                 return resolved
-        declaration = parse_financial_declaration(question)
-        if declaration and declaration.kind in {"debt", "need"}:
-            return _clarification(declaration.kind, declaration.amount)
-        if declaration and declaration.kind == "savings_balance":
-            return _save_detailed_declaration(conn, owner, declaration)
-        if parse_ledger_event(question, "chat"):
+        declarations = parse_financial_declarations(question)
+        if declarations:
+            tasks = [{"kind": event.kind, "amount": event.amount, "essential": event.essential} for event in declarations]
+            if pending:
+                # A new financial declaration must not discard an earlier unresolved item.
+                previous_tasks = [] if pending["kind"] == "await_snapshot" else [{k: v for k, v in pending.items() if k != "remaining"}]
+                tasks = [*tasks, *previous_tasks, *pending.get("remaining", [])]
+            return _process_financial_tasks(conn, owner, question, key, tasks)
+        event = parse_ledger_event(question, "chat")
+        if event and event.kind == "reserve_deposit":
             return ingest_event(conn, owner, {"source": "chat", "text": question, "idempotency_key": key})
+        if event:
+            return _process_financial_tasks(conn, owner, question, key, [{"kind": event.kind, "amount": event.amount}])
+        if pending and pending["kind"] != "await_snapshot":
+            if _normalized_command(question).strip(" .! ") == "انصراف":
+                return _process_financial_tasks(conn, owner, question, key, pending.get("remaining", []), notice="ثبت این قلم لغو شد.")
+            prompt = _clarification_prompt({k: v for k, v in pending.items() if k != "remaining"}, pending.get("remaining", []))
+            return {**prompt, "reply": "برای ادامهٔ ثبت، لطفاً پاسخ این پرسش را مشخص کنید یا بنویسید انصراف. " + prompt["reply"]}
         return None
     if tool == "onboarding":
         profile, concern = payload.get("profile"), payload.get("concern")
@@ -309,6 +505,9 @@ def coach_turn(conn, owner, payload, *, pending=None):
         if installment_changed:
             reply += " برای اقساط، مجموع ردیف‌های ثبت‌شدهٔ بدهی در داشبورد مبنا قرار گرفت."
         result = {"reply": reply, "widgets": [health_widget(snapshot), checklist_widget(tasks, _CONCERNS[concern])]}
+        if pending and pending["kind"] == "await_snapshot":
+            resumed = _process_financial_tasks(conn, owner, question, "resume-"+sha256(key.encode()).hexdigest(), pending["remaining"])
+            result = {**resumed, "reply": reply + " " + resumed["reply"], "widgets": [*result["widgets"], *resumed["widgets"]]}
         conn.execute(
             """INSERT INTO coach_l1.financial_events
                (owner_id,source,idempotency_key,kind,amount_toman,snapshot_id,request_digest,result)
@@ -383,10 +582,24 @@ def coach_turn_with_receipt(conn, owner, payload):
 
     if linked and conversation_id is not None:
         _active_conversation(conn, owner, conversation_id)
-    command = {field: value for field, value in payload.items() if field != "conversation_id"}
+    reference = payload.get("clarification_message_id")
+    if reference is not None and (not isinstance(reference, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", reference)):
+        raise ValueError("invalid clarification reference")
+    command = {field: value for field, value in payload.items() if field not in {"conversation_id", "clarification_message_id"}}
     owner_lock(conn, owner)
-    pending = _pending_clarification(conn, owner, conversation_id) if conversation_id else None
-    result = coach_turn(conn, owner, command, pending=pending)
+    pending, pending_message = _pending_clarification(conn, owner, conversation_id) if conversation_id else (None, None)
+    if reference and (reference != pending_message or not pending):
+        result = {"reply": "این گزینه مربوط به پاسخ قبلی است. لطفاً از آخرین پاسخ ابهام‌زدایی استفاده کنید.", "widgets": []}
+        if pending and pending["kind"] != "await_snapshot":
+            prompt = _clarification_prompt({k: v for k, v in pending.items() if k != "remaining"}, pending.get("remaining", []))
+            result = {**prompt, "reply": result["reply"] + " " + prompt["reply"]}
+    else:
+        result = coach_turn(conn, owner, command, pending=pending)
+        if reference and result is None:
+            result = {"reply": "این انتخاب برای پرسش فعلی معتبر نیست. لطفاً یکی از گزینه‌های نمایش‌داده‌شده را انتخاب کنید.", "widgets": []}
+            if pending and pending["kind"] != "await_snapshot":
+                prompt = _clarification_prompt({k: v for k, v in pending.items() if k != "remaining"}, pending.get("remaining", []))
+                result = {**prompt, "reply": result["reply"] + " " + prompt["reply"]}
     message_id = None
     if linked and result is not None:
         from src.phase3.storage.postgres.repository import send_t1, uid
