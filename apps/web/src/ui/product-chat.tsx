@@ -1429,7 +1429,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
         <div className="message-with-copy message-with-copy--assistant">
           <article className="history-answer">
             <p><BidiText text={turn.result.reply}/></p>
-            <CoachWidgets widgets={turn.result.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}/>
+            <CoachWidgets widgets={turn.result.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}
+              onClarify={canSend&&!coachBusy&&!busy&&localTurns.at(-1)?.id===turn.id?reply=>void submitCoach(reply):undefined}/>
           </article>
           <CopyMessage text={turn.result.reply}/>
         </div>
@@ -2041,7 +2042,8 @@ export default function ProductChat({logoutCsrf,recoverExpiredSession=false,acco
             </div>
             {m.role==='user'&&coachAnswer&&<div className="message-with-copy message-with-copy--assistant">
               <article className="history-answer"><p><BidiText text={coachAnswer.reply}/></p>
-                <CoachWidgets widgets={coachAnswer.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}/>
+                <CoachWidgets widgets={coachAnswer.widgets} csrf={logoutCsrf??''} onNavigate={openCoachTab}
+                  onClarify={canSend&&!coachBusy&&!busy&&!hasNewerTurn&&!messagesFor?.more&&m.id===lastUser?.id?reply=>void submitCoach(reply):undefined}/>
               </article><CopyMessage text={coachAnswer.reply}/>
             </div>}
             {m.role==='user'&&!coachAnswer&&liveMode&&(locallyStoppedMessages.has(m.id)

@@ -24,7 +24,8 @@ type Quiz={kind:'micro_quiz';title:string;tip:string;question:string;options:str
   explanation:string;lesson:[string,string,string];source:Source|null};
 type Delta={kind:'snapshot_delta';event_type:string;source:'chat'|'sms';previous_toman:string;new_toman:string;
   score_before:number|null;score_after:number|null;score_change:number|null};
-export type Widget=Health|Checklist|Quiz|Delta;
+type Clarification={kind:'clarification';options:string[]};
+export type Widget=Health|Checklist|Quiz|Delta|Clarification;
 export type CoachReply={reply:string;widgets:Widget[];needs_snapshot?:boolean;history?:{conversation_id:string;message_id:string}};
 export type CoachTool='health'|'actions'|'lesson';
 export type CoachCommand={question:string;idempotency_key:string;tool?:CoachTool|'onboarding';lesson?:string[];
@@ -33,6 +34,7 @@ export type CoachCommand={question:string;idempotency_key:string;tool?:CoachTool
 const fa=new Intl.NumberFormat('fa-IR',{maximumFractionDigits:2});
 const eventLabels:Record<string,string>={
   monthly_income:'درآمد ماهانه',monthly_expenses:'هزینهٔ ماهانه',monthly_installments:'اقساط ماهانه',
+  total_debt:'کل بدهی',savings_balance:'موجودی صندوق پس‌انداز',savings_goal:'هدف خرید و پس‌انداز',
   emergency_fund:'صندوق اضطراری',reserve_deposit:'افزایش صندوق اضطراری',credit:'واریز بانکی',debit:'برداشت بانکی',
 };
 const codes=/^[a-z][a-z0-9-]{0,63}$/;
@@ -60,6 +62,8 @@ function validWidget(value:unknown):value is Widget{
         value.lesson.every(item=>typeof item==='string'&&codes.test(item))&&
         (value.source===null||object(value.source)&&text(value.source.title)&&text(value.source.locator)&&
          [value.source.direct_author,value.source.editorial_supervision].every(item=>item===null||text(item)));
+    case 'clarification':
+      return Array.isArray(value.options)&&value.options.length>0&&value.options.length<=4&&value.options.every(text);
     case 'snapshot_delta':
       return typeof value.event_type==='string'&&Object.hasOwn(eventLabels,value.event_type)&&
         (value.source==='chat'||value.source==='sms')&&amount(value.previous_toman)&&amount(value.new_toman)&&
@@ -211,7 +215,7 @@ function MicroQuiz({widget}:{widget:Quiz}){
   </>;
 }
 
-export function CoachWidgets({widgets,csrf,onNavigate}:{widgets:Widget[];csrf:string;onNavigate:(tab:'profile'|'actions')=>void}){
+export function CoachWidgets({widgets,csrf,onNavigate,onClarify}:{widgets:Widget[];csrf:string;onClarify?:(reply:string)=>void;onNavigate:(tab:'profile'|'actions')=>void}){
   if(!widgets.length)return null;
   return <div className="mt-3 grid gap-2.5">{widgets.map((widget,index)=><Card key={widget.kind+index}
     data-widget={widget.kind} className={cn('rounded-2xl p-3 sm:p-4',widget.kind==='micro_quiz'&&'border-amber-200 bg-amber-50/35')}>
@@ -226,7 +230,9 @@ export function CoachWidgets({widgets,csrf,onNavigate}:{widgets:Widget[];csrf:st
       <div className="flex flex-wrap gap-2"><Button variant="outline" onClick={()=>onNavigate('profile')}>ویرایش در داشبورد</Button>
         <Button variant="outline" onClick={()=>onNavigate('actions')}>برنامه اقدام</Button></div>
     </>:widget.kind==='action_checklist'?<ActionChecklist widget={widget} csrf={csrf}/>:
-      widget.kind==='micro_quiz'?<MicroQuiz widget={widget}/>:
+      widget.kind==='micro_quiz'?<MicroQuiz widget={widget}/>:widget.kind==='clarification'?
+      <div className="flex flex-wrap gap-2">{widget.options.map(option=><Button key={option} variant="outline"
+        className="min-h-11 h-auto max-w-full whitespace-normal text-start" disabled={!onClarify} onClick={()=>onClarify?.(option)}>{option}</Button>)}</div>:
       <>
         <h3 className="m-0 flex items-center gap-2 font-semibold"><Check size={18} className="text-emerald-700" aria-hidden="true"/> {eventLabels[widget.event_type]}</h3>
         <dl className="my-2 grid gap-2 text-sm sm:grid-cols-2">

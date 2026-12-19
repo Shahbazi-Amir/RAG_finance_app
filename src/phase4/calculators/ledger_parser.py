@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 
 from .chat_profile import _AMOUNT, _normalized_command, parse_profile_update
-from .currency import normalize_toman
+from .currency import MAX_TOMAN, normalize_toman
 
 
 @dataclass(frozen=True)
@@ -25,6 +25,103 @@ _SMS = re.compile(
     rf"(?P<amount>[0-9۰-۹٠-٩][0-9۰-۹٠-٩,٬ ]*)\s*(?:ریال|﷼|IRR)", re.IGNORECASE,
 )
 _SMS_METADATA = re.compile(r"(?:بانک|مانده|موجودی|حساب|کارت|شماره|تاریخ|زمان|ساعت|پیگیری|شناسه)\b")
+
+
+# Strict whole-sentence declarations, never keyword routing of general questions.
+_WORDS = dict(zip(
+    "صفر یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده چهارده پانزده شانزده هفده هجده نوزده بیست سی چهل پنجاه شصت هفتاد هشتاد نود صد دویست سیصد چهارصد پانصد ششصد هفتصد هشتصد نهصد".split(),
+    [*range(21), *range(30, 100, 10), *range(100, 1000, 100)],
+))
+_SCALES = {"هزار": 1000, "میلیون": 1000000, "میلیارد": 1000000000}
+_LABELS = {
+    "monthly_income": r"درآمد|حقوق|دریافتی|واریزی حقوق",
+    "monthly_expenses": r"هزینه ها|هزینه|خرج|اجاره|مخارج|خرج ماهانه",
+    "monthly_installments": r"قسط|اقساط",
+    "debt": r"بدهی|بدهکار|قرض|مقروض|وام",
+    "emergency_fund": r"موجودی صندوق اضطراری|صندوق اضطراری|ذخیره",
+    "savings_balance": r"پس انداز",
+}
+_PERSONAL = r"(?: من| ام|ام|م)"
+_NEED = r"(?:لازم دارم|نیاز دارم|باید بخرم|پول لازمم|پول لازم دارم)"
+_END = r"(?: (?:است|هست|شد|شده|تومان است))?"
+_AMOUNT_WORD = r"[\w۰-۹٠-٩.,٬٫ ]+"
+
+
+def parse_colloquial_amount(text: str) -> int | None:
+    raw = " ".join(_normalized_command(text).strip(" .! ").split())
+    raw = re.sub(r" (?:است|هست|شد|شده)$", "", raw)
+    raw = re.sub(r"(?<=\d)\s*م(?=\s|$)", " میلیون", raw)
+    try:
+        value = normalize_toman(raw)
+        return value if 0 <= value <= MAX_TOMAN else None
+    except ValueError:
+        pass
+    unit = "toman"
+    if raw.endswith((" تومان", " ریال")):
+        raw, suffix = raw.rsplit(" ", 1)
+        unit = "rial" if suffix == "ریال" else "toman"
+    tokens = raw.split()
+    if not tokens:
+        return None
+    total = group = previous_word = 0
+    last_scale = MAX_TOMAN
+    expect_word = True
+    for token in tokens:
+        if token == "و":
+            if expect_word:
+                return None
+            expect_word = True
+            continue
+        if token in _SCALES:
+            scale = _SCALES[token]
+            if expect_word or not group or scale >= last_scale:
+                return None
+            total += group * scale
+            group = previous_word = 0
+            last_scale = scale
+        elif token in _WORDS:
+            number = _WORDS[token]
+            if not expect_word or (previous_word and number >= previous_word):
+                return None
+            group += number
+            previous_word = number
+        else:
+            return None
+        expect_word = False
+    if expect_word:
+        return None
+    try:
+        return normalize_toman(total + group, unit)
+    except ValueError:
+        return None
+
+
+def parse_financial_declaration(text: str) -> LedgerEvent | None:
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or any(c in text for c in '؟?"«»\n؛،'):
+        return None
+    sentence = " ".join(_normalized_command(text).strip(" .! ").split())
+    for pattern in (rf"(?P<amount>{_AMOUNT_WORD}) {_NEED}", rf"{_NEED} (?P<amount>{_AMOUNT_WORD})"):
+        match = re.fullmatch(pattern, sentence)
+        if match and (amount := parse_colloquial_amount(match["amount"])) is not None:
+            return LedgerEvent("need", amount)
+    for kind, labels in _LABELS.items():
+        # Keep existing formal '... من ... شد' proposals in their review flow.
+        personal = rf"(?:{labels})(?: ماهانه)?{_PERSONAL}(?: ماهانه)?"
+        if kind == "debt":
+            personal = rf"(?:{personal}|(?:قرض|وام|بدهی) دارم|بدهی|قرض)"
+            reverse = re.fullmatch(rf"(?P<amount>{_AMOUNT_WORD}) (?:بدهکارم|مقروضم|قرض دارم|وام دارم)", sentence)
+            if reverse and (amount := parse_colloquial_amount(reverse["amount"])) is not None:
+                return LedgerEvent("debt", amount)
+        match = re.fullmatch(rf"(?P<label>{personal})(?: (?:شد|رسید به|به|برابر))?[: ]+(?P<amount>{_AMOUNT_WORD}){_END}", sentence)
+        if not match:
+            continue
+        if kind != "debt" and " من" in match["label"] and sentence.endswith(" شد"):
+            continue
+        amount = parse_colloquial_amount(match["amount"])
+        if amount is not None:
+            field = "monthly_installments" if kind == "debt" and "ماهانه" in match["label"] else kind
+            return LedgerEvent(field, amount)
+    return None
 
 
 def parse_ledger_event(text: str, source: str) -> LedgerEvent | None:
@@ -53,6 +150,9 @@ def parse_ledger_event(text: str, source: str) -> LedgerEvent | None:
         except ValueError:
             return None
         return LedgerEvent("reserve_deposit", amount) if amount > 0 else None
+    declaration = parse_financial_declaration(text)
+    if declaration and declaration.kind not in {"debt", "need", "savings_balance"}:
+        return declaration
     # Formal profile updates and imperative deposits remain reviewable proposals.
     if re.search(r"\bمن\b", sentence):
         return None
