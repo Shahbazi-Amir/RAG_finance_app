@@ -1,5 +1,5 @@
 """Bounded provider calls and usage checks for the Arvan generation path."""
-from contextlib import contextmanager
+from contextlib import contextmanager, ExitStack
 from contextvars import ContextVar
 import json
 import logging
@@ -14,6 +14,24 @@ RETRY_TIMEOUT_SECONDS = 20
 ARVAN_ANSWER_MODEL = "Gemini-2.5-Flash-lite"
 _REQUEST_CONTEXT = ContextVar("provider_request_context", default=None)
 _LOG = logging.getLogger(__name__)
+_GENERATION = ContextVar("metered_generation", default=None)
+
+
+@contextmanager
+def metered_generation(stage, source, turns):
+    from src.phase4.billing.meter import admitted_call
+    with ExitStack() as stack:
+        payload = {"source": source, "turns": turns}
+        state = {"record": None, "close": stack.close}
+        def begin():
+            state["record"] = stack.enter_context(admitted_call(stage, payload))
+        token = _GENERATION.set(state)
+        try:
+            yield begin, payload
+        finally:
+            _GENERATION.reset(token)
+
+
 _FINISH_REASONS = frozenset({"stop", "length", "content_filter", "tool_calls",
                              "function_call", "insufficient_system_resource"})
 NON_REASONING_REVIEW = "PROVIDER_NON_REASONING_UNVERIFIED"
@@ -37,6 +55,14 @@ class InvalidProviderResponse(ValueError):
 
 
 def decode_provider_completion(raw):
+    if (generation := _GENERATION.get()) is not None and generation["record"] is not None:
+        try:
+            envelope = json.loads(raw)
+        except (ValueError, TypeError):
+            envelope = {"invalid_response": raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw}
+        generation["record"](envelope)
+        generation["record"] = None
+        generation["close"]()
     if not raw.strip():
         raise InvalidProviderResponse(PROVIDER_BODY_EMPTY)
     try:

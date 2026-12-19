@@ -1,11 +1,12 @@
-"""Payment bridge adapter. Sandbox never performs network or money movement."""
+"""Payment adapters with explicit isolation of real and sandbox orders."""
 
 from dataclasses import dataclass
-import json
 import os
 from secrets import token_urlsafe
-from urllib.parse import urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from typing import Protocol
+from urllib.parse import urlsplit, urlencode
+
+import httpx
 
 
 class GatewayUnavailable(RuntimeError):
@@ -24,85 +25,109 @@ class Verification:
     reference: str | None = None
 
 
+class PaymentGatewayAdapter(Protocol):
+    mode: str
+    provider: str
+
+    def request_payment(self, order) -> Checkout: ...
+    def verify_payment(self, order, authority, outcome) -> Verification: ...
+
+
 class SandboxGateway:
     mode = "sandbox"
+    provider = "offline_sandbox"
 
-    def start(self, order):
+    def request_payment(self, order):
         return Checkout(token_urlsafe(32), None)
 
-    def verify(self, order, authority, outcome):
+    def verify_payment(self, order, authority, outcome):
         if authority != order["authority"] or outcome not in ("verified", "failed", "cancelled"):
             raise ValueError("Invalid sandbox callback")
         return Verification(outcome, "sandbox-" + order["id"] if outcome == "verified" else None)
 
 
-class _NoRedirect(HTTPRedirectHandler):
-    def redirect_request(self, *args, **kwargs):
-        return None
+class ZarinpalGateway:
+    def __init__(self, merchant, callback_url, *, sandbox, timeout=10, transport=None):
+        parsed = urlsplit(callback_url or "")
+        if (not merchant or parsed.scheme != "https" or not parsed.hostname
+                or parsed.username or parsed.password or parsed.fragment or not 0 < timeout <= 60):
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        self.merchant = merchant
+        self.callback_url = callback_url
+        self.mode = "sandbox" if sandbox else "gateway"
+        self.provider = "zarinpal_sandbox" if sandbox else "zarinpal_production"
+        self.base = "https://sandbox.zarinpal.com" if sandbox else "https://payment.zarinpal.com"
+        self.timeout = timeout
+        self.transport = transport
 
-
-def _https(value):
-    if not isinstance(value, str) or not value:
+    def _request(self, operation, order, **fields):
+        amount = order["amount_toman"]
+        if type(amount) is not int or amount <= 0:
+            raise ValueError("Invalid payment amount")
+        try:
+            with httpx.Client(timeout=self.timeout, transport=self.transport, follow_redirects=False) as client:
+                response = client.post(self.base + "/pg/v4/payment/" + operation + ".json", json={
+                    "merchant_id": self.merchant, "amount": amount, **fields,
+                })
+                # Zarinpal returns business errors in JSON, including HTTP 4xx.
+                if response.status_code >= 500 or response.is_redirect:
+                    raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+                data = response.json()
+            result = data.get("data")
+            if isinstance(result, dict) and type(result.get("code")) is int:
+                return result
+            errors = data.get("errors")
+            if isinstance(errors, dict) and type(errors.get("code")) is int:
+                return errors
+        except (httpx.HTTPError, ValueError, TypeError, AttributeError):
+            pass
         raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+
+    def request_payment(self, order):
+        separator = "&" if urlsplit(self.callback_url).query else "?"
+        result = self._request("request", order, currency="IRT",
+                               description="Finance subscription " + order["plan_code"],
+                               callback_url=self.callback_url + separator + urlencode({"order_id": order["id"]}))
+        authority = result.get("authority")
+        if (result["code"] != 100 or not isinstance(authority, str)
+                or not authority.isascii() or not authority.isalnum() or len(authority) > 256):
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        return Checkout(authority, self.base + "/pg/StartPay/" + authority)
+
+    def verify_payment(self, order, authority, outcome):
+        if authority != order["authority"]:
+            raise ValueError("Invalid authority")
+        if outcome == "cancelled":
+            return Verification("cancelled")
+        # Only the gateway can confirm success. The amount is the locked order amount.
+        result = self._request("verify", order, authority=authority)
+        if result["code"] not in (100, 101):
+            return Verification("failed")
+        if "amount" in result and result["amount"] != order["amount_toman"]:
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        reference = result.get("ref_id")
+        if type(reference) is not int or reference <= 0:
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        return Verification("verified", str(reference))
+
+
+def payment_provider():
+    explicit = os.getenv("PHASE4_PAYMENT_MODE")
+    provider = os.getenv("PHASE4_PAYMENT_PROVIDER", "zarinpal")
+    if explicit is None:
+        explicit = "zarinpal_production" if os.getenv("PHASE4_PAYMENT_MERCHANT_CODE") else "offline_sandbox"
+    if explicit not in {"offline_sandbox", "zarinpal_sandbox", "zarinpal_production"} or provider not in {"zarinpal", "offline_sandbox"}:
+        raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+    return explicit
+
+
+def configured_gateway(*, transport=None):
+    provider = payment_provider()
+    if provider == "offline_sandbox":
+        return SandboxGateway()
     try:
-        parsed = urlsplit(value)
+        return ZarinpalGateway(os.getenv("PHASE4_PAYMENT_MERCHANT_CODE"), os.getenv("PHASE4_PAYMENT_CALLBACK_URL"),
+                               sandbox=provider == "zarinpal_sandbox",
+                               timeout=float(os.getenv("PHASE4_PAYMENT_TIMEOUT", "10")), transport=transport)
     except ValueError:
         raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE") from None
-    if parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password or parsed.fragment:
-        raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
-    return value
-
-
-class HttpGateway:
-    """Replaceable JSON bridge to a configured payment provider.
-
-    Start returns authority and checkout_url. Verify returns status, order_id,
-    authority, amount_toman and a unique reference for verified payments.
-    The bridge is responsible for translating the chosen provider's protocol.
-    """
-    mode = "gateway"
-
-    def __init__(self, merchant, start_url, verify_url, callback_url):
-        self.merchant = merchant
-        self.start_url = _https(start_url)
-        self.verify_url = _https(verify_url)
-        self.callback_url = _https(callback_url)
-
-    def _request(self, url, payload):
-        request = Request(url, method="POST", headers={"Content-Type": "application/json"},
-                          data=json.dumps({**payload, "merchant_code": self.merchant}).encode())
-        try:
-            with build_opener(_NoRedirect()).open(request, timeout=10) as response:
-                data = json.loads(response.read(32768))
-            if not isinstance(data, dict):
-                raise ValueError()
-            return data
-        except (OSError, ValueError, TypeError):
-            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE") from None
-
-    def start(self, order):
-        result = self._request(self.start_url, {"order_id": order["id"], "amount_toman": order["amount_toman"],
-                                               "callback_url": self.callback_url})
-        authority = result.get("authority")
-        if not isinstance(authority, str) or not 1 <= len(authority) <= 256:
-            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
-        return Checkout(authority, _https(result.get("checkout_url")))
-
-    def verify(self, order, authority, outcome):
-        result = self._request(self.verify_url, {"order_id": order["id"], "amount_toman": order["amount_toman"],
-                                                "authority": authority})
-        status, reference = result.get("status"), result.get("reference")
-        if (result.get("order_id") != order["id"] or result.get("authority") != authority
-                or type(result.get("amount_toman")) is not int or result["amount_toman"] != order["amount_toman"]
-                or status not in ("verified", "failed", "cancelled")
-                or (status == "verified" and (not isinstance(reference, str) or not 1 <= len(reference) <= 256))):
-            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
-        return Verification(status, reference if status == "verified" else None)
-
-
-def configured_gateway():
-    merchant = os.getenv("PHASE4_PAYMENT_MERCHANT_CODE")
-    if not merchant:
-        return SandboxGateway()
-    return HttpGateway(merchant, os.getenv("PHASE4_PAYMENT_START_URL"), os.getenv("PHASE4_PAYMENT_VERIFY_URL"),
-                       os.getenv("PHASE4_PAYMENT_CALLBACK_URL"))

@@ -1136,10 +1136,6 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
 
     def record_result(result, reason):
         _knowledge_gap_hook.capture(result, payload["question"])
-        if billing_enabled:
-            billing_service.record_chat_completion(
-                _conn, auth_session.admit_session_fenced, proof, getattr(service, "store", None), binding, message_id,
-            )
         if result["state"] == "READY":
             # Staging text has no verified Product provenance. Preserve the
             # current staging SQLite projection rather than creating a T3.
@@ -1171,9 +1167,20 @@ def _run_arvan_send(request, raw_body, payload, retry_message=None):
 
     def enqueue(permit, question):
         nonlocal queued
-        service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result,
-                        slot=admitted_owner, presentation_loader=_assessment_chat_presentation,
-                        financial_gate=apply_financial_gate if financial_gate_enabled else None)
+        from contextlib import contextmanager
+        from src.phase4.billing.meter import TokenUsageMeter, meter_context
+
+        @contextmanager
+        def meter_connection():
+            with _conn("history") as conn, conn.transaction():
+                conn.execute("SELECT set_config('app.owner_id',%s,true)", (proof.owner_id,))
+                yield conn
+
+        meter = TokenUsageMeter(meter_connection, binding.attempt_id) if billing_enabled else None
+        with meter_context(meter):
+            service.enqueue(permit, binding, question, message_id, turns, on_complete=record_result,
+                            slot=admitted_owner, presentation_loader=_assessment_chat_presentation,
+                            financial_gate=apply_financial_gate if financial_gate_enabled else None)
         queued = True
 
     try:
@@ -1235,6 +1242,9 @@ def session_arvan_live_result(request: Request):
             # a lookup miss or an in-memory error may precede the durable
             # terminal status that allows the user to retry.
             result = {"state": "PENDING", "outcome": None, "claims": []}
+        if result.get("failure") == "PLAN_QUOTA_EXCEEDED" and doc["status"] != "attempt_pending":
+            return JSONResponse({"code": "PLAN_QUOTA_EXCEEDED"}, 429,
+                                headers={"X-Chat-Error-Code": "QUOTA_OR_SESSION_EXPIRED"})
         return JSONResponse({
             "kind": "arvan_staging_live_result",
             "contract_version": "staging.arvan_live_result.v1",

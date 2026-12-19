@@ -12,6 +12,8 @@ from urllib import request
 from urllib.parse import urlsplit
 
 from src.phase4.ingestion.tabular_parser import extract_sheets
+from src.phase4.billing.meter import metered_call
+from src.phase4.billing.service import PlanQuotaExceeded
 
 
 _MANUAL = "استخراج خودکار تصویر غیرفعال است؛ می‌توانید مقادیر را دستی وارد و تأیید کنید یا برای بررسی به متخصص بفرستید."
@@ -47,8 +49,11 @@ def _transport(url, key, payload):
     with opener.open(req, timeout=12) as res:
         data = res.read(_MAX_RESPONSE + 1)
     if len(data) > _MAX_RESPONSE:
-        raise ValueError("Vision response is too large")
-    return json.loads(data)
+        return {"invalid_response": data.decode("utf-8", errors="replace")}
+    try:
+        return json.loads(data)
+    except ValueError:
+        return {"invalid_response": data.decode("utf-8", errors="replace")}
 
 
 def _key():
@@ -77,7 +82,7 @@ def _vision(media, mime, *, transport):
                "response_format": {"type": "json_object"},
                "messages": [{"role": "system", "content": _SYSTEM},
                             {"role": "user", "content": [{"type": "text", "text": "Extract visible values."}, part]}]}
-    response = transport(url, key, payload)
+    response = metered_call("vision", payload, lambda: transport(url, key, payload))
     content = response["choices"][0]["message"]["content"]
     if not isinstance(content, str) or len(content) > _MAX_RESPONSE:
         raise ValueError("Vision response is invalid")
@@ -137,6 +142,8 @@ def extract_media(data, mime, *, allowed, normalize, transport=None):
         try:
             payload = normalize(_vision(data, mime, transport=transport or _transport))
             return "vision_llm", payload, ["مقادیر بینایی را با اصل سند تطبیق دهید."], {"source": "vision", "unverified": True}
+        except PlanQuotaExceeded:
+            raise
         except (OSError, ValueError, TypeError, KeyError, IndexError, RecursionError):
             return "manual_fallback", {"profile": {}, "transactions": []}, [_FAILED], {"source": "manual"}
     return "manual_fallback", {"profile": {}, "transactions": []}, [_MANUAL], {"source": "manual"}

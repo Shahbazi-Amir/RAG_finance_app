@@ -128,10 +128,10 @@ def test_integrated_migrations_are_idempotent_and_verify_real_postgres(postgres,
     )
     again = run_migrations(postgres)
     assert again.applied == () and again.already_applied == MIGRATIONS
-    expected_tail = ("033_phase4_chat_preferences.sql",
-                     "034_phase4_transaction_ledger.sql", "035_phase4_enrichment_and_qa_bank.sql",
+    expected_tail = ("034_phase4_transaction_ledger.sql", "035_phase4_enrichment_and_qa_bank.sql",
                      "036_phase4_consultation_audio_and_assessment_hub.sql",
-                     "037_phase4_plans_billing_and_support.sql")
+                     "037_phase4_plans_billing_and_support.sql",
+                     "038_phase4_metering_and_payment_provider.sql")
     assert tuple(name for name, in postgres.execute(
         "SELECT name FROM coach_release.migrations ORDER BY name DESC LIMIT 5"
     ).fetchall())[::-1] == expected_tail

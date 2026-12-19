@@ -1,4 +1,6 @@
 """Single-process, bounded staging dispatch with durable owner-scoped answers."""
+from contextvars import copy_context
+from src.phase4.billing.service import PlanQuotaExceeded
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing, contextmanager
 from dataclasses import replace
@@ -488,11 +490,20 @@ class ArvanLiveDispatch:
 
         def generate(source, attempt_id, turns=(), *, review=None):
             def call(timeout, retry, check_context=lambda text: text, remaining=None):
-                with TemporaryDirectory(dir=scratch) as outputs:
+                from src.phase3.rag_runtime.provider_generation import metered_generation
+                with metered_generation("repair" if retry else "answer", source, turns) as (begin, meter_payload), TemporaryDirectory(dir=scratch) as outputs:
+                    def before_request():
+                        begin()
+                        return remaining() if remaining else timeout
+                    def capture_context(text):
+                        checked = check_context(text)
+                        meter_payload["context"] = checked
+                        meter_payload["system"] = answer_system_prompt(reasoning_retry=retry)
+                        return checked
                     return namespace["generate"](
                         root, Path(outputs), source, attempt_id, turns=turns,
                         diagnostic_root=diagnostic_root, gateway_settings=gateway_settings,
-                        provider_timeout=remaining or timeout, reasoning_retry=retry, check_context=check_context)
+                        provider_timeout=before_request, reasoning_retry=retry, check_context=capture_context)
 
             def retry(operation):
                 return generate_with_bounded_retry(
@@ -503,7 +514,7 @@ class ArvanLiveDispatch:
                 producer = retry(call)
             else:
                 producer = generate_with_relevance(call, retry, review=review, source=source,
-                                                   transport=transport, model=ARVAN_ANSWER_MODEL)
+                                                   transport=relevance_transport, model=ARVAN_ANSWER_MODEL)
             return apply_answer_link_policy(producer)
 
         state = Path(environ.get("STATE_DIRECTORY", ""))
@@ -512,10 +523,13 @@ class ArvanLiveDispatch:
         from src.phase4.orchestrator.router import Orchestrator, gateway_transport
 
         try:
-            transport = gateway_transport(*_pinned_gateway_settings(diagnostic_root, gateway_settings))
+            settings = _pinned_gateway_settings(diagnostic_root, gateway_settings)
+            transport = gateway_transport(*settings)
+            relevance_transport = gateway_transport(*settings, "relevance")
         except (ValueError, KeyError, TypeError, OSError):
             def transport(payload, timeout):
                 raise ValueError("ORCHESTRATOR_GATEWAY_UNAVAILABLE")
+            relevance_transport = transport
 
         orchestrator = Orchestrator(model=ARVAN_ANSWER_MODEL, transport=transport,
                                     rewrite_follow_up=rewrite_follow_up)
@@ -634,7 +648,7 @@ class ArvanLiveDispatch:
                 return
             target(key, binding, *args)
 
-        future = executor.submit(run)
+        future = executor.submit(copy_context().run, run)
 
         def expire():
             if future.cancel():
@@ -794,6 +808,8 @@ class ArvanLiveDispatch:
                     "cache_hit": False, "contextualized": False,
                 })
             self._finish(key, result)
+        except PlanQuotaExceeded:
+            self._finish(key, self._result("UNKNOWN"), reason="PLAN_QUOTA_EXCEEDED")
         except TimeoutError:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
         except sqlite3.Error:
@@ -1035,6 +1051,9 @@ class ArvanLiveDispatch:
         except sqlite3.Error:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
             return
+        except PlanQuotaExceeded:
+            self._finish(key, self._result("UNKNOWN"), reason="PLAN_QUOTA_EXCEEDED")
+            return
         except Exception as exc:
             reason, kind, status = generation_failure(exc)
             logging.getLogger(__name__).warning(
@@ -1189,6 +1208,7 @@ def public_terminal_result(reason):
         "LIVE_TIMEOUT": "TIMEOUT",
         "LIVE_QUEUE_TIMEOUT": "TIMEOUT",
         "LIVE_PROVIDER_ERROR": "PROVIDER_UNAVAILABLE",
+        "PLAN_QUOTA_EXCEEDED": "PLAN_QUOTA_EXCEEDED",
     }.get(reason, "TECHNICAL_ERROR")
     return {"state": "UNKNOWN", "outcome": None, "claims": [], "failure": failure}
 

@@ -32,7 +32,7 @@ def actor(conn, owner):
 def test_rls_meter_and_plan_limits(database):
     conn = database
     actor(conn, "owner-one")
-    assert MIGRATIONS[-1] == "037_phase4_plans_billing_and_support.sql"
+    assert MIGRATIONS[-1] == "038_phase4_metering_and_payment_provider.sql"
     assert len(service.state(conn, "plans")) == 5
     for table in ("subscription_plans", "owner_subscriptions", "usage_meters", "usage_events", "payment_orders", "support_tickets"):
         flags = conn.execute("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=%s::regclass",
@@ -227,3 +227,108 @@ def test_signed_billing_and_support_routes(database):
             "status": "resolved", "response": "پاسخ",
         }).status_code == 200
         assert client.get("/v1/support/tickets/"+ident, headers=user).json()["status"] == "resolved"
+
+
+def test_c_meter_provider_formats_and_replay(database):
+    from src.phase4.billing.meter import connection_meter, meter_context, metered_call
+
+    actor(database, "owner-one")
+    for _ in range(2):
+        with meter_context(connection_meter(database, "attempt-c")):
+            for stage in ("router", "relevance", "answer", "repair"):
+                result = {"usage": {"prompt_tokens": 10, "completion_tokens": 5}} if stage in ("router", "answer") else {
+                    "usageMetadata": {"totalTokenCount": 20}}
+                assert metered_call(stage, {}, lambda: result) == result
+            metered_call("vision", {"prompt": "hello"}, lambda: {"text": "world"})
+    current = service.state(database)
+    from src.phase4.billing.meter import token_count
+    estimate, estimated = token_count({"text": "world"}, {"prompt": "hello"})
+    assert estimated and current["tokens"] == 70 + estimate
+    database.execute("RESET ROLE")
+    entries = database.execute("SELECT event_key,estimated FROM coach_l1.usage_events WHERE owner_id='owner-one'").fetchall()
+    assert len(entries) == 5 and sum(entry["estimated"] for entry in entries) == 1
+    database.execute("SET ROLE history_app")
+    actor(database, "administrator")
+    service.update_plan(database, "basic", {"token_limit": current["tokens"]})
+    actor(database, "owner-one")
+    with meter_context(connection_meter(database, "blocked")), pytest.raises(service.PlanQuotaExceeded) as exc:
+        metered_call("router", {}, lambda: pytest.fail("quota must prevent transport"))
+    assert exc.value.status == 429
+
+
+@pytest.mark.parametrize("sandbox", [True, False])
+@pytest.mark.parametrize("verification_code", [100, 101])
+def test_c_zarinpal(database, sandbox, verification_code):
+    import httpx
+    from src.phase4.billing.gateway import ZarinpalGateway
+    calls = []
+
+    def transport(request):
+        import json
+        body = json.loads(request.content)
+        calls.append(body)
+        assert request.url.host == ("sandbox.zarinpal.com" if sandbox else "payment.zarinpal.com")
+        assert body["amount"] == 100000
+        if request.url.path.endswith("request.json"):
+            assert body["currency"] == "IRT"
+            return httpx.Response(200, json={"data": {"code": 100, "authority": "A123"}})
+        assert body["authority"] == "A123"
+        return httpx.Response(200, json={"data": {"code": verification_code, "ref_id": 12345}})
+
+    adapter = ZarinpalGateway("synthetic", "https://example.invalid/callback", sandbox=sandbox,
+                              transport=httpx.MockTransport(transport))
+    actor(database, "owner-one")
+    order = service.start_payment(database, "owner-one", {"request_key": str(uuid4()), "plan_code": "education"}, adapter)
+    actor(database, "owner-two")
+    with pytest.raises(service.BillingError):
+        service.verify_payment(database, order["id"], {"authority": "A123"}, adapter)
+    actor(database, "owner-one")
+    with pytest.raises(ValueError):
+        service.verify_payment(database, order["id"], {"authority": "A123", "amount": 1}, adapter)
+    result = service.verify_payment(database, order["id"], {"authority": "A123"}, adapter)
+    assert result["verification_reference"] == "12345"
+    assert result == service.verify_payment(database, order["id"], {"authority": "A123"}, adapter)
+    assert len(calls) == 2
+    assert service.state(database)["plan"]["code"] == ("education" if sandbox else "basic")
+
+
+def test_c_generation_decoder_and_router_transport_are_metered(database, monkeypatch):
+    from unittest.mock import MagicMock
+    from src.phase3.rag_runtime.provider_generation import decode_provider_completion, metered_generation
+    from src.phase4.billing.meter import connection_meter, meter_context
+    from src.phase4.orchestrator.router import gateway_transport, request
+
+    actor(database, "owner-one")
+    opener = MagicMock()
+    opener.open.return_value.__enter__.return_value.read.return_value = b'{"usage":{"total_tokens":12},"choices":[{"message":{"content":"ok"}}]}'
+    monkeypatch.setattr(request, "build_opener", lambda *args: opener)
+    with meter_context(connection_meter(database, "transport")):
+        assert gateway_transport("https://example.invalid", "synthetic")({}, 1) == "ok"
+        assert gateway_transport("https://example.invalid", "synthetic", "relevance")({}, 1) == "ok"
+        for stage in ("answer", "repair"):
+            with metered_generation(stage, {}, ()) as (begin, payload):
+                begin()
+                decode_provider_completion(b'{"usageMetadata":{"totalTokenCount":15},"choices":[{"message":{}}]}')
+    assert service.state(database)["tokens"] == 54
+
+
+def test_c_zarinpal_cancel_and_failure(database):
+    import httpx
+    from src.phase4.billing.gateway import ZarinpalGateway
+    calls = []
+
+    def transport(request):
+        calls.append(request)
+        if request.url.path.endswith("request.json"):
+            return httpx.Response(200, json={"data": {"code": 100, "authority": "A" + str(len(calls))}})
+        return httpx.Response(422, json={"errors": {"code": -51}})
+
+    adapter = ZarinpalGateway("synthetic", "https://example.invalid/callback", sandbox=True,
+                              transport=httpx.MockTransport(transport))
+    actor(database, "owner-one")
+    for status, expected in (("NOK", "cancelled"), ("OK", "failed")):
+        order = service.start_payment(database, "owner-one", {"request_key": str(uuid4()), "plan_code": "education"}, adapter)
+        result = service.verify_payment(database, order["id"], {"authority": order["authority"], "Status": status}, adapter)
+        assert result["status"] == expected
+        assert service.state(database)["plan"]["code"] == "basic"
+    assert len(calls) == 3

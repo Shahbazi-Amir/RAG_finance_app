@@ -9,6 +9,9 @@ from time import monotonic
 from urllib import request
 from unicodedata import normalize
 
+from src.phase4.billing.meter import metered_call
+from src.phase4.billing.service import PlanQuotaExceeded
+
 from .prompts import IDENTITY_REPLY, OUT_OF_SCOPE_REPLY, SYSTEM_PROMPT
 from .retrieval_plan import parse_retrieval_queries
 from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
@@ -52,7 +55,7 @@ def _publish_card_choice(question, card):
 
 
 
-def gateway_transport(endpoint, secret):
+def gateway_transport(endpoint, secret, stage="router"):
     class NoRedirect(request.HTTPRedirectHandler):
         def redirect_request(self, *args):
             return None
@@ -65,11 +68,16 @@ def gateway_transport(endpoint, secret):
             headers={"Authorization": "apikey " + secret, "Content-Type": "application/json"},
             method="POST",
         )
-        with opener.open(req, timeout=timeout) as response:
-            raw = response.read(MAX_RESPONSE_BYTES + 1)
-        if len(raw) > MAX_RESPONSE_BYTES:
-            raise ValueError("ROUTER_RESPONSE_TOO_LARGE")
-        return json.loads(raw)["choices"][0]["message"]["content"]
+        def receive():
+            with opener.open(req, timeout=timeout) as response:
+                raw = response.read(MAX_RESPONSE_BYTES + 1)
+            if len(raw) > MAX_RESPONSE_BYTES:
+                return {"invalid_response_bytes": len(raw)}
+            try:
+                return json.loads(raw)
+            except ValueError:
+                return {"invalid_response": raw.decode("utf-8", errors="replace")}
+        return metered_call(stage, payload, receive)["choices"][0]["message"]["content"]
 
     return send
 
@@ -181,6 +189,8 @@ class Orchestrator:
                     fallback = DeterministicTurnUnderstandingProvider().route(question, turns)
                     if fallback.financial_claims:
                         decision = fallback
+            except PlanQuotaExceeded:
+                raise
             except Exception:
                 decision = self._fallback(question, turns, trace_id)
         if decision.advisory_query and decision.intent != "INVESTMENT_SIGNAL_GUARDRAIL":

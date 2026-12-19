@@ -1,12 +1,15 @@
 """Signed scientific enrichment and published question bank routes."""
 
 import json
+from uuid import uuid4
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from src.phase4.enrichment import service, draft_generator
+from src.phase4.billing.meter import connection_meter, meter_context
+from src.phase4.billing.service import PlanQuotaExceeded
 
 
 def build_enrichment_router(signed, history_errors, history_error):
@@ -35,15 +38,17 @@ def build_enrichment_router(signed, history_errors, history_error):
                         if not isinstance(payload, dict) or set(payload) != {"question"}:
                             raise ValueError()
                         service.manage(ctx["conn"], "access")
-                        return payload["question"]
+                        with meter_context(connection_meter(ctx["conn"], ctx.get("request_id") or str(uuid4()))):
+                            return draft_generator.generate(payload["question"])
                     return service.manage(ctx["conn"], operation, item_id, payload)
 
                 _, result = await run_in_threadpool(
                     signed, request, bytes(raw), path.format(item_id=item_id).encode(), action,
                 )
-                if operation == "generate":
-                    result = await run_in_threadpool(draft_generator.generate, result)
                 return JSONResponse(result, 201 if operation == "create" else 200, headers)
+            except PlanQuotaExceeded as exc:
+                return JSONResponse({"code": exc.code, "usage": exc.details}, 429,
+                                    {**headers, "X-Chat-Error-Code": "QUOTA_OR_SESSION_EXPIRED"})
             except service.EnrichmentError as exc:
                 return JSONResponse({"error": exc.code}, exc.status, headers)
             except (ValueError, TypeError, RecursionError):

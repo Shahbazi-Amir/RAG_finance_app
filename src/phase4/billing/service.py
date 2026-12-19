@@ -1,10 +1,9 @@
 """Authenticated plan catalog, atomic usage and idempotent payment lifecycle."""
 
 import json
-import os
 from uuid import UUID, uuid5, NAMESPACE_URL
 
-from .gateway import SandboxGateway, configured_gateway, GatewayUnavailable
+from .gateway import configured_gateway, GatewayUnavailable, payment_provider
 
 
 class BillingError(ValueError):
@@ -32,8 +31,12 @@ def result(cursor):
     return value
 
 
+def billing_mode():
+    return "gateway" if payment_provider() == "zarinpal_production" else "sandbox"
+
+
 def state(conn, operation="current", payload=None):
-    mode = "gateway" if os.getenv("PHASE4_PAYMENT_MERCHANT_CODE") else "sandbox"
+    mode = billing_mode()
     return result(conn.execute("SELECT coach_l1.billing_state(%s,%s::jsonb) AS result",
                                (operation, json.dumps({**(payload or {}), "mode": mode}, ensure_ascii=False))))
 
@@ -98,39 +101,45 @@ def list_orders(conn):
 
 
 def start_payment(conn, owner, payload, gateway=None):
-    if not isinstance(payload, dict) or set(payload) != {"request_key", "plan_code"} or not isinstance(payload["request_key"], str):
-        raise ValueError("Invalid payment request")
-    request_key = str(UUID(payload["request_key"]))
-    if payload["plan_code"] not in ("education", "consultation", "professional", "organization"):
-        raise ValueError("Invalid plan")
-    adapter = gateway or configured_gateway()
-    order_id = str(uuid5(NAMESPACE_URL, "phase4-payment:" + owner + ":" + request_key))
-    order = _payment(conn, "start", order_id, {**payload, "request_key": request_key, "mode": adapter.mode})
-    if order["status"] != "pending" or order["authority"] is not None:
-        return order
-    if order["mode"] != adapter.mode:
-        raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
-    checkout = adapter.start(order)
-    return _payment(conn, "attach", order["id"], {"authority": checkout.authority, "checkout_url": checkout.checkout_url})
+    with conn.transaction():
+        if not isinstance(payload, dict) or set(payload) != {"request_key", "plan_code"} or not isinstance(payload["request_key"], str):
+            raise ValueError("Invalid payment request")
+        request_key = str(UUID(payload["request_key"]))
+        if payload["plan_code"] not in ("education", "consultation", "professional", "organization"):
+            raise ValueError("Invalid plan")
+        adapter = gateway or configured_gateway()
+        order_id = str(uuid5(NAMESPACE_URL, "phase4-payment:" + owner + ":" + request_key))
+        order = _payment(conn, "start", order_id, {**payload, "request_key": request_key, "mode": adapter.mode, "provider": adapter.provider})
+        if order["provider"] != adapter.provider:
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        if order["status"] != "pending" or order["authority"] is not None:
+            return order
+        if order["mode"] != adapter.mode:
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        checkout = adapter.request_payment(order)
+        return _payment(conn, "attach", order["id"], {"authority": checkout.authority, "checkout_url": checkout.checkout_url})
 
 
 def verify_payment(conn, order_id, payload, gateway=None):
-    if (not isinstance(payload, dict) or not {"authority"} <= payload.keys() <= {"authority", "outcome"}
-            or not isinstance(payload["authority"], str) or not 1 <= len(payload["authority"]) <= 256
-            or payload.get("outcome", "verified") not in ("verified", "failed", "cancelled")):
-        raise ValueError("Invalid callback")
-    order_id = str(UUID(order_id))
-    order = _payment(conn, "get", order_id)
-    if order["authority"] is None or order["authority"] != payload["authority"]:
-        raise BillingError(422, "INVALID_CALLBACK")
-    if order["status"] != "pending":
-        return order
-    adapter = gateway or (SandboxGateway() if order["mode"] == "sandbox" else configured_gateway())
-    if adapter.mode != order["mode"]:
-        raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
-    verified = adapter.verify(order, payload["authority"], payload.get("outcome", "verified"))
-    return _payment(conn, "finish", order_id, {"authority": payload["authority"], "status": verified.status,
-                                              "reference": verified.reference})
+    with conn.transaction():
+        if (not isinstance(payload, dict) or not {"authority"} <= payload.keys() <= {"authority", "outcome", "Status"}
+                or not isinstance(payload["authority"], str) or not 1 <= len(payload["authority"]) <= 256
+                or payload.get("outcome", "verified") not in ("verified", "failed", "cancelled")
+                or payload.get("Status", "OK") not in ("OK", "NOK")):
+            raise ValueError("Invalid callback")
+        order_id = str(UUID(order_id))
+        order = _payment(conn, "get", order_id)
+        if order["authority"] is None or order["authority"] != payload["authority"]:
+            raise BillingError(422, "INVALID_CALLBACK")
+        if order["status"] != "pending":
+            return order
+        adapter = gateway or configured_gateway()
+        if adapter.mode != order["mode"] or adapter.provider != order["provider"]:
+            raise GatewayUnavailable("PAYMENT_GATEWAY_UNAVAILABLE")
+        verified = adapter.verify_payment(order, payload["authority"],
+                                          "cancelled" if payload.get("Status") == "NOK" else payload.get("outcome", "verified"))
+        return _payment(conn, "finish", order_id, {"authority": payload["authority"], "status": verified.status,
+                                                  "reference": verified.reference})
 
 
 def observed_token_count(store, binding, message_id):
@@ -171,19 +180,3 @@ def record_observed_tokens(conn, attempt_id, count):
     # Actual cost can exceed the remaining allowance after generation.
     # Record that exact cost and block further admissions at the exhausted cap.
     return state(conn, "observe", {"key": "chat-tokens:" + str(attempt_id), **_amounts(0, count)})
-
-
-def record_chat_completion(connect, admit, proof, store, binding, message_id):
-    """Meter only trusted persisted producer usage in an admitted owner transaction."""
-    import logging
-    import sqlite3
-    import psycopg
-
-    try:
-        count = observed_token_count(store, binding, message_id)
-        if count:
-            with connect("history") as conn, conn.transaction():
-                if admit(conn, proof.session_ref, proof.owner_id, proof.epoch, proof.generation):
-                    record_observed_tokens(conn, binding.attempt_id, count)
-    except (psycopg.Error, sqlite3.Error, ValueError, OSError, RuntimeError):
-        logging.getLogger(__name__).warning("PHASE4_USAGE_RECORD_UNAVAILABLE")

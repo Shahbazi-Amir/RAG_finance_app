@@ -4,6 +4,7 @@ from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
 import json
+from uuid import uuid4
 import logging
 import re
 
@@ -13,6 +14,8 @@ from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from src.phase4.ingestion import service
+from src.phase4.billing.meter import connection_meter, meter_context
+from src.phase4.billing.service import PlanQuotaExceeded
 from src.phase4.ingestion.storage import MAX_MULTIPART, UploadError
 
 
@@ -95,7 +98,8 @@ def build_documents_router(signed, history_errors, history_error):
                         raise service.MissingDocument()
                     if operation == "upload":
                         file = multipart(request.headers.get("content-type", ""), body_bytes)
-                        return service.stage_upload(conn, owner, *file, cleanup)
+                        with meter_context(connection_meter(conn, ctx.get("request_id") or str(uuid4()))):
+                            return service.stage_upload(conn, owner, *file, cleanup)
                     if operation == "list":
                         return {"items": service.list_documents(conn, owner)}
                     if operation == "detail":
@@ -113,6 +117,9 @@ def build_documents_router(signed, history_errors, history_error):
                 _, result = await run_in_threadpool(signed, *args) if operation == "upload" else signed(*args)
                 committed = True
                 return response(201 if operation == "upload" else 200, result)
+            except PlanQuotaExceeded as exc:
+                return JSONResponse({"code": exc.code, "usage": exc.details}, 429,
+                                    headers={"Cache-Control": "no-store", "X-Chat-Error-Code": "QUOTA_OR_SESSION_EXPIRED"})
             except service.MissingDocument:
                 return response(404, {"error": "DOCUMENT_NOT_FOUND"})
             except service.DraftConflict:
