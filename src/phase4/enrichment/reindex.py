@@ -26,6 +26,7 @@ class UnsafeContent(ValueError):
 class EnrichmentIndexBackend(Protocol):
     def replace(self, doc_id: str, kb_version: int, points: list[dict]) -> None: ...
     def delete(self, doc_id: str) -> None: ...
+    def search(self, vector: dict, limit: int) -> list[dict]: ...
 
 
 def sparse_vector(text):
@@ -97,6 +98,17 @@ class InMemoryEnrichmentBackend:
         self.points.update({point["id"]: point for point in points})
 
 
+    def search(self, vector, limit):
+        query = dict(zip(vector["indices"], vector["values"]))
+        matches = []
+        for point in tuple(self.points.values()):
+            vector = point["vector"]["text"]
+            score = sum(query.get(index, 0) * weight for index, weight in zip(vector["indices"], vector["values"]))
+            if score > 0:
+                matches.append({"id": point["id"], "score": score, "payload": point["payload"]})
+        return sorted(matches, key=lambda match: (-match["score"], match["id"]))[:limit]
+
+
 class QdrantEnrichmentBackend:
     def __init__(self, url, collection, *, api_key=None, timeout=10, transport=None):
         parsed = urlsplit(url or "")
@@ -124,6 +136,16 @@ class QdrantEnrichmentBackend:
                 return result.get("result")
         except (httpx.HTTPError, httpx.InvalidURL, ValueError, TypeError, AttributeError, RecursionError):
             raise IndexUnavailable("INDEX_UNAVAILABLE") from None
+
+    def search(self, vector, limit):
+        result = self._request("POST", "/points/query", {
+            "query": vector, "using": "text", "limit": limit,
+            "score_threshold": 0.001, "with_payload": ["doc_id", "kb_version", "chunk_index"],
+            "with_vector": False,
+        })
+        if not isinstance(result, dict) or not isinstance(result.get("points"), list):
+            raise IndexUnavailable("INDEX_UNAVAILABLE")
+        return result["points"][:limit]
 
     def _ensure_collection(self):
         info = self._request("GET", missing=True)
@@ -163,12 +185,13 @@ class QdrantEnrichmentBackend:
         self._delete(doc_id, keep_version=kb_version)
 
 
-def configured_backend():
+def configured_backend(environ=None):
+    environ = os.environ if environ is None else environ
     try:
         return QdrantEnrichmentBackend(
-            os.getenv("PHASE4_ENRICHMENT_QDRANT_URL"), os.getenv("PHASE4_ENRICHMENT_COLLECTION"),
-            api_key=os.getenv("PHASE4_ENRICHMENT_QDRANT_KEY"),
-            timeout=float(os.getenv("PHASE4_ENRICHMENT_QDRANT_TIMEOUT", "10")))
+            environ.get("PHASE4_ENRICHMENT_QDRANT_URL"), environ.get("PHASE4_ENRICHMENT_COLLECTION"),
+            api_key=environ.get("PHASE4_ENRICHMENT_QDRANT_KEY"),
+            timeout=float(environ.get("PHASE4_ENRICHMENT_QDRANT_TIMEOUT", "10")))
     except ValueError:
         raise IndexUnavailable("INDEX_UNAVAILABLE") from None
 

@@ -105,13 +105,29 @@
 - مقصد تازهٔ تولید به بکاپِ دارای خط‌مبنای کامل ۰۱۷ نیاز دارد. قالب دایرکتوری معتبر شامل `bundle.json` با `{"mode":"production"}`، `roles.sql` بازبینی‌شدهٔ نقش‌ها، `product.dump` و `keycloak.dump` از نوع custom، `qdrant.tar` از ریشهٔ والیوم، `sqlite.tar` از SQLite سازگار، `images/*.tar` در صورت نیاز و `SHA256SUMS` برای تمام فایل‌هاست. فایل نقش‌ها باید برای خوشهٔ تازه تهیه شود و نقش‌های اولیهٔ خود PostgreSQL را دوباره ایجاد نکند. بکاپ مجاز برای حالت یک‌روزه فقط دادهٔ ساختگی و `"mode":"ip_test"` دارد.
 - پس از چاپ آدرس تولید، ورود واقعی و یک درخواست دانشی با استناد را جداگانه بررسی کنید. اگر مقصد آماده نشد، [گام‌های بازگشت](#۵-بازگشت-فوری) را اجرا کنید. در بازیابی نیمه‌تمام، نشانگر بازیابی برای بازرسی نگه داشته می‌شود.
 
+## خوانش زندهٔ غنی‌سازی و کش هیبریدی (G4)
+
+روی مقصد آزمایشی، مدیر PostgreSQL می‌تواند نقش اختصاصی خوانش را پس از میگریشن‌های موجود ایجاد کند. این آماده‌سازی عملیاتی به مسیر میگریشن اضافه نشده است. اعتبارنامهٔ مستقل را در `PHASE4_ENRICHMENT_READ_DSN` از مسیر خصوصی تنظیمات API تزریق کنید. از DSN مالک میگریشن یا نقش ادمین برای خوانش زنده استفاده نکنید.
+
+```sql
+CREATE ROLE phase4_enrichment_reader LOGIN NOSUPERUSER NOBYPASSRLS;
+GRANT USAGE ON SCHEMA coach_l1 TO phase4_enrichment_reader;
+GRANT SELECT (id, kind, question, content, source_title, credit_role, status, revision,
+              published_at, sync_status, synced_revision)
+    ON coach_l1.enrichment_drafts TO phase4_enrichment_reader;
+CREATE POLICY enrichment_live_read ON coach_l1.enrichment_drafts
+    FOR SELECT TO phase4_enrichment_reader USING (status = 'published');
+```
+
+جست‌وجو در کالکشن مستقل تنها واژگان عمومی مالی را می‌فرستد. پاسخ به متن PostgreSQL با وضعیت `published`، `synced` و revision همسان متکی است. نبود تنظیم یا اختلال در خوانش، بازیابی Frozen V4 را حفظ می‌کند. لاگ `PHASE4_KNOWLEDGE` نشان می‌دهد کش استفاده شده، Worker کنار گذاشته شده، شخصی‌سازی اعمال شده و چه نسخه‌ای از غنی‌سازی مبنا بوده است. متن پرسش یا خلاصهٔ خصوصی در این رخداد ثبت نمی‌شود. آزمون انتشار، rollback و ازکارافتادن ایندکس را پیش از پذیرش مقصد اجرا کنید.
+
 ## ۷. ذخیرهٔ خصوصی اسناد و Vision اختیاری (برش ۱۳)
 
 - `PHASE4_UPLOADS_DIR` به‌صورت پیش‌فرض `/var/lib/ragfinance/uploads` است؛ Compose والیوم نام‌دار `uploads` را دقیقاً روی همین مسیر API سوار می‌کند. مسیر باید برای UID/GID برابر `11001:11001` قابل نوشتن باشد. تغییر متغیر به‌تنهایی mount را جابه‌جا نمی‌کند؛ مسیر انتخابی باید در فضای پایدارِ mountشده باشد. فایل‌های خصوصی را همراه دیتابیس پشتیبان‌گیری و در بازیابی آزمایشی تطبیق دهید؛ بستهٔ بکاپ قدیمی به‌تنهایی تضمین پشتیبان اسناد نیست.
 - تنظیمات اختیاری: `PHASE4_VISION_ENABLED=false`، `PHASE4_VISION_API_URL` (HTTPS)، `PHASE4_VISION_MODEL` و `PHASE4_VISION_API_KEY` یا `PHASE4_VISION_API_KEY_FILE`. Compose مسیر فایل کلید را `/run/p4-vision/api-key` از `${P4_STATE_DIR}/vision` می‌خواند. کلید را خارج از مخزن و لاگ نگه دارید. فعال‌سازی علاوه بر محیط، به تنظیم ادمین `vision_extraction_enabled` نیاز دارد.
 - تنظیمات اختیاری غنی‌سازی در محیط runtime API شامل `PHASE4_ENRICHMENT_LLM_URL`، `PHASE4_ENRICHMENT_LLM_KEY` و `PHASE4_ENRICHMENT_LLM_MODEL` است. `PHASE4_ENRICHMENT_LLM_TIMEOUT` پیش‌فرض ۱۵ ثانیه دارد. URL باید مسیر کامل OpenAI-compatible باشد. در حالت تنظیم‌نشده، تولید پیش‌نویس به حالت آفلاین برمی‌گردد و خطای مدل به‌صورت کد امن نمایش داده می‌شود.
 - ایندکس غنی‌سازی با `PHASE4_ENRICHMENT_QDRANT_URL`، `PHASE4_ENRICHMENT_COLLECTION` (نام با پیشوند اجباری `phase4_enrichment_`)، `PHASE4_ENRICHMENT_QDRANT_KEY` اختیاری و `PHASE4_ENRICHMENT_QDRANT_TIMEOUT` (پیش‌فرض ۱۰ ثانیه) تنظیم می‌شود. کالکشن خصوصی مستقل با بردار sparse واژگانی ساخته/بررسی می‌شود. دادهٔ واردشده باید محتوای عمومی تأییدشدهٔ علمی باشد. شناسه‌های مالک و متن خام چت منتقل نمی‌شوند.
-- بعد از commit انتشار یا rollback، ادمین وضعیت را با `GET /v1/admin/enrichment/index-sync` می‌بیند و با `POST /v1/admin/enrichment/drafts/{id}/sync` اجرا می‌کند. اپراتور مجاز نیز با DSN خصوصی و مالک ادمین، `python scripts/phase4/sync_enrichment_index.py --owner ADMIN_OWNER_ID` را اجرا می‌کند. برای همگام‌سازی موردی/تکرار، `--item UUID` را اضافه کند. وضعیت `sync_failed` قابل تکرار است. بانک سؤالات با rollback فوراً حذف می‌شود و حذف فیزیکی Qdrant با sync تأیید می‌شود. تا تأیید حذف، کالکشن باید خصوصی بماند؛ مسیر بازیابی عمومی باید اعتبار نسخه و انتشار را از DB بررسی کند. خواندن کالکشن از RAG فریز و پذیرش Qdrant مقصد در این برش انجام نمی‌شود.
+- بعد از commit انتشار یا rollback، ادمین وضعیت را با `GET /v1/admin/enrichment/index-sync` می‌بیند و با `POST /v1/admin/enrichment/drafts/{id}/sync` اجرا می‌کند. اپراتور مجاز نیز با DSN خصوصی و مالک ادمین، `python scripts/phase4/sync_enrichment_index.py --owner ADMIN_OWNER_ID` را اجرا می‌کند. برای همگام‌سازی موردی/تکرار، `--item UUID` را اضافه کند. وضعیت `sync_failed` قابل تکرار است. بانک سؤالات با rollback فوراً حذف می‌شود و حذف فیزیکی Qdrant با sync تأیید می‌شود. کالکشن مستقل خصوصی می‌ماند. دیسپچر G4 قبل از استفاده از هر قطعه وضعیت انتشار و همگام‌سازی را در PostgreSQL بررسی می‌کند. کالکشن Frozen V4 مستقل است و پذیرش Qdrant مقصد باز است.
 - برای صوت مشاوره، `PHASE4_CONSULTATION_AUDIO_DIR` را به دایرکتوری مطلق و خصوصی خارج مخزن با مجوز `0700` و دسترسی سرویس API متصل کنید. آماده‌سازی فضای پایدار در مقصد ضروری است.
 - پرداخت از `PHASE4_PAYMENT_PROVIDER=zarinpal` و `PHASE4_PAYMENT_MODE=offline_sandbox|zarinpal_sandbox|zarinpal_production` استفاده می‌کند. در نبود مرچنت‌کد و حالت صریح، پیش‌فرض آفلاین است. برای دو حالت زرین‌پال، `PHASE4_PAYMENT_MERCHANT_CODE`، `PHASE4_PAYMENT_CALLBACK_URL` معتبر HTTPS و `PHASE4_PAYMENT_TIMEOUT` (پیش‌فرض ۱۰ ثانیه) را از محیط runtime تأمین کنید. بدون حالت صریح، وجود مرچنت‌کد حالت تولید را انتخاب می‌کند؛ در محیط آزمون حالت را صریحاً تعیین کنید.
 - مبلغ سفارش به تومان صحیح است و درخواست زرین‌پال با `currency=IRT` و همان مبلغ در تأیید ارسال می‌شود. مقصد callback باید پس از بازگشت کاربر، شناسهٔ سفارش، Authority و Status را در مسیر امضاشدهٔ `POST /v1/billing/payments/{order_id}/callback` به شکل `authority` و `Status` تحویل دهد. اتصال واقعی صفحهٔ بازگشت، مرچنت آزمایشی و پذیرش مقصد هنوز موردنیاز است. سفارش درگاه قدیمی با برچسب legacy_gateway حفظ می‌شود و نیازمند تطبیق عملیاتی پیش از تأیید است.

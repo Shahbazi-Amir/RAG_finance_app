@@ -287,6 +287,9 @@ def _assessment_chat_presentation(owner, question):
     except (psycopg.Error, OSError, RuntimeError):
         logging.getLogger(__name__).warning("PHASE4_CHAT_PRESENTATION_UNAVAILABLE")
         presentation = build_presentation(figures=figures)
+    from dataclasses import replace
+    from src.phase4.assessments.context import load_private_coaching_brief
+    presentation = replace(presentation, private_brief_loader=lambda: load_private_coaching_brief(_conn, owner))
     return attach_memar_card(presentation, _conn, owner, question)
 
 _HISTORY_EVENT_LOCK = threading.Lock()

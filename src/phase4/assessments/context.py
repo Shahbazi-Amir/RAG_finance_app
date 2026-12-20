@@ -74,7 +74,8 @@ def load_chat_presentation(conn, owner, figures, *, question=None):
     imported = confirmed_chat_summary(conn, owner) if prefs["documents_enabled"] and not (question and is_hypothetical(question)) else ""
     presentation = build_presentation(snapshot, assessment, figures=figures,
                                       summary="؛ ".join(part for part in (summary, imported) if part))
-    return replace(presentation, answer_style=prefs["answer_style"], profile_enabled=bool(allowed))
+    return replace(presentation, answer_style=prefs["answer_style"], profile_enabled=bool(allowed),
+                   documents_enabled=prefs["documents_enabled"])
 
 
 def _lesson_path(conn, owner, snapshot, assessment):
@@ -111,3 +112,14 @@ def attach_memar_card(presentation, open_history_connection, owner, question):
 
     listen_for_memar_card(question, attach)
     return presentation
+
+
+def load_private_coaching_brief(open_history_connection, owner):
+    from src.phase4.coaching.checkin import build_coaching_brief
+
+    with open_history_connection("history") as conn, conn.transaction():
+        conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
+        ready = conn.execute(
+            "SELECT to_regclass('coach_l1.coaching_checkins') IS NOT NULL AS ready"
+        ).fetchone()
+        return build_coaching_brief(conn, owner) if ready["ready"] else None

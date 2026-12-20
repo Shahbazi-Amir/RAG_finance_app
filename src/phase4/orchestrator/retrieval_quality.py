@@ -83,7 +83,7 @@ def _relevant_chunks(raw, chunk_ids):
 
 def review_context(transport, model, review, source, context, timeout):
     top = source.get("top10")
-    if not isinstance(top, list) or len(top) > 10 or not isinstance(context, str):
+    if not isinstance(top, list) or len(top) > (13 if source.get("_enrichment_chunks") else 10) or not isinstance(context, str):
         raise ValueError("RELEVANCE_CONTEXT_INVALID")
     chunk_ids = {}
     seen = set()

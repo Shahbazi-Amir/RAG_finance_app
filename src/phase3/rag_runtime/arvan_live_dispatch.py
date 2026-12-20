@@ -40,6 +40,10 @@ from src.phase3.rag_runtime.arvan_turn_policy import ResponseCache, normalized_q
 from src.phase3.rag_runtime.product_manifesto import (
     GREETING_REPLY, IDENTITY_REPLY, LIMITS_REPLY, MISSION, OUT_OF_SCOPE_REPLY, SOURCES_REPLY,
 )
+from src.phase4.enrichment.live_retrieval import citation_metadata, configured_retrieval, generation_context
+from src.phase4.orchestrator.hybrid_cache import (
+    GatewayPersonalizationAdapter, HybridCachePersonalizer, KnowledgeTurn, PrivateContext,
+)
 from src.phase4.orchestrator.answer_policy import apply_answer_link_policy, grounded_answer_prompt
 from src.phase4.assessments.personalization import style_instruction
 from src.phase4.orchestrator.router import is_hypothetical
@@ -408,13 +412,17 @@ def _response_cache_version(worker_version, gateway_source):
 
 
 class ArvanLiveDispatch:
-    def __init__(self, worker_socket, generate, store=None, *, rewrite=None, scope_router=None, orchestrator=None):
+    def __init__(self, worker_socket, generate, store=None, *, rewrite=None, scope_router=None, orchestrator=None,
+                 enrichment=None, hybrid=None):
         self.worker_socket = worker_socket
         self.generate = generate
         self.store = store
         self.rewrite = rewrite
         self.scope_router = scope_router
         self.orchestrator = orchestrator
+        self.enrichment = enrichment
+        self.hybrid = hybrid
+        self.attempt_knowledge = {}
         self.retrieval_fingerprint = None
         self.telemetry = None
         self.attempt_ids = {}
@@ -484,8 +492,11 @@ class ArvanLiveDispatch:
                      "ARVAN_ANSWER_MODEL": ARVAN_ANSWER_MODEL, "answer_profile": answer_profile,
                      "thread_guidance": thread_guidance, "answer_system_prompt": answer_system_prompt,
                      "COMPLETION_TOKEN_LIMIT": COMPLETION_TOKEN_LIMIT,
-                     "provider_usage_issue": provider_usage_issue}
-        generation_source = overlay_answer_recovery(overlay_provider_usage(overlay_generation(source.decode())))
+                     "provider_usage_issue": provider_usage_issue, "generation_context": generation_context}
+        patched = overlay_generation(source.decode()).replace(
+            "check_context(context) + (thread_guidance",
+            "check_context(generation_context(context, evidence, source)) + (thread_guidance", 1)
+        generation_source = overlay_answer_recovery(overlay_provider_usage(patched))
         exec(compile(generation_source, str(engine_file), "exec"), namespace)
 
         def generate(source, attempt_id, turns=(), *, review=None):
@@ -513,7 +524,11 @@ class ArvanLiveDispatch:
             if review is None:
                 producer = retry(call)
             else:
-                producer = generate_with_relevance(call, retry, review=review, source=source,
+                extra = source.get("_enrichment_chunks", ())
+                reviewed = {**source, "top10": [*source["top10"], *[
+                    {"chunk_id": chunk.chunk_id} for chunk in extra
+                ]]} if extra else source
+                producer = generate_with_relevance(call, retry, review=review, source=reviewed,
                                                    transport=relevance_transport, model=ARVAN_ANSWER_MODEL)
             return apply_answer_link_policy(producer)
 
@@ -522,10 +537,13 @@ class ArvanLiveDispatch:
             raise DispatchClaimDenied()
         from src.phase4.orchestrator.router import Orchestrator, gateway_transport
 
+        personalizer = None
         try:
             settings = _pinned_gateway_settings(diagnostic_root, gateway_settings)
             transport = gateway_transport(*settings)
             relevance_transport = gateway_transport(*settings, "relevance")
+            personalizer = GatewayPersonalizationAdapter(
+                ARVAN_ANSWER_MODEL, gateway_transport(*settings, "hybrid_personalization"))
         except (ValueError, KeyError, TypeError, OSError):
             def transport(payload, timeout):
                 raise ValueError("ORCHESTRATOR_GATEWAY_UNAVAILABLE")
@@ -534,7 +552,8 @@ class ArvanLiveDispatch:
         orchestrator = Orchestrator(model=ARVAN_ANSWER_MODEL, transport=transport,
                                     rewrite_follow_up=rewrite_follow_up)
         service = cls(worker_socket, generate, LiveAnswerStore(state),
-                      rewrite=rewrite_follow_up, orchestrator=orchestrator)
+                      rewrite=rewrite_follow_up, orchestrator=orchestrator,
+                      enrichment=configured_retrieval(environ), hybrid=HybridCachePersonalizer(personalizer))
         service.relevance_enabled = True
         service.producer_issue_category = producer_issue_category
         if service._exchange({"probe": True}, 5) != {"ready": True}:
@@ -734,6 +753,7 @@ class ArvanLiveDispatch:
                      presentation_loader=None, financial_gate=None):
         try:
             summary, local_reply, style = "", None, ""
+            presentation, financial = None, None
             hypothetical = is_hypothetical(question)
             if presentation_loader is not None:
                 presentation = presentation_loader(binding.owner_user_id, question)
@@ -751,7 +771,7 @@ class ArvanLiveDispatch:
                     summary = context_loader(binding.owner_user_id)
                 except Exception:
                     logging.getLogger(__name__).warning("PHASE4_CHAT_CONTEXT_UNAVAILABLE")
-            cache_checked = financial_gate is None and bool(self.cache) and not turns and not summary and not style and local_reply is None
+            cache_checked = self.hybrid is None and self.enrichment is None and financial_gate is None and bool(self.cache) and not turns and not summary and not style and local_reply is None
             if cache_checked:
                 query = " ".join(question.split())
                 if self._complete_from_cache(key, binding, message_id, query, turns,
@@ -792,6 +812,15 @@ class ArvanLiveDispatch:
                 elif local_reply is not None:
                     decision = None
             if decision is not None and decision.action == "CALL_RAG":
+                knowledge = self._plan_knowledge(
+                    key, binding, question, decision, presentation, financial, turns, hypothetical, summary)
+                if knowledge and knowledge.exact_key and knowledge.version is not None:
+                    for query, cache in ((knowledge.exact_key, self.cache),
+                                         (knowledge.semantic_key, self.semantic_cache)):
+                        if query and cache and self._complete_from_cache(
+                            key, binding, message_id, query, (), True, cache=cache, knowledge=knowledge,
+                        ):
+                            return
                 if decision.qualitative_facts:
                     # Even with profile opt-out, a personal declaration is not a public cache key.
                     cache_checked = True
@@ -800,7 +829,7 @@ class ArvanLiveDispatch:
                     question, decision.standalone_query, decision.retrieval_queries, decision.intent,
                     contextual=bool(turns or summary or style or decision.fallback_used or decision.qualitative_facts),
                 )
-                if canonical and self.semantic_cache and self._complete_from_cache(
+                if not knowledge and canonical and self.semantic_cache and self._complete_from_cache(
                         key, binding, message_id, canonical, (), True, cache=self.semantic_cache):
                     return
                 review = (ReviewRequest(question, decision.standalone_query, decision.intent,
@@ -817,8 +846,10 @@ class ArvanLiveDispatch:
                         "question": "ترجیح ذخیره‌شدهٔ کاربر برای شیوهٔ پاسخ",
                         "answer": style,
                     })
+                if knowledge and knowledge.exact_key:
+                    generation_turns = ()
                 self._schedule_retrieval(key, binding, message_id, decision.standalone_query,
-                                         generation_turns, cache_checked=cache_checked or bool(summary or style),
+                                         generation_turns, cache_checked=bool(knowledge) or cache_checked or bool(summary or style),
                                          retrieval_queries=decision.retrieval_queries, review=review)
                 return
             outcome = "CLARIFICATION" if decision is not None and decision.action == "CLARIFY" else "CONVERSATIONAL"
@@ -837,6 +868,53 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_SAVE_ERROR")
         except Exception:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_EXECUTION_ERROR")
+
+    def _version(self):
+        return self.enrichment.version() if self.enrichment is not None else "frozen"
+
+    def _plan_knowledge(self, key, binding, question, decision, presentation, financial, turns, hypothetical, summary):
+        if self.hybrid is None and self.enrichment is None:
+            return None
+        plan = KnowledgeTurn(self._version(), trace_id=binding.attempt_trace_id)
+        contextual = (bool(turns) or hypothetical or is_follow_up(question)
+                      or getattr(presentation, "documents_enabled", False)
+                      or bool(financial and (financial.get("advisory_query") or financial.get("memory_updates")))
+                      or bool(summary and presentation is None))
+        if self.hybrid is not None:
+            plan.exact_key, plan.semantic_key = self.hybrid.keys(question, decision, contextual=contextual)
+            if plan.exact_key and getattr(presentation, "profile_enabled", False) and presentation.summary:
+                loader = getattr(presentation, "private_brief_loader", None)
+                try:
+                    brief = loader() if loader else None
+                    if brief is not None or not loader:
+                        plan.private = PrivateContext(presentation.summary, brief)
+                except Exception:
+                    logging.getLogger(__name__).warning("PHASE4_PRIVATE_CONTEXT_UNAVAILABLE")
+        with self.lock:
+            if key in self.attempt_ids:
+                self.attempt_knowledge[key] = plan
+        return plan
+
+    def _knowledge(self, key):
+        with self.lock:
+            return self.attempt_knowledge.get(key)
+
+    def _enrich(self, key, source):
+        plan = self._knowledge(key)
+        if self.enrichment is None or plan is None or plan.version is None:
+            return source
+        hits = self.enrichment.search(source["question"])
+        if hits is None:
+            plan.degraded = True
+            return source
+        if not hits:
+            return source
+        if self._version() != plan.version:
+            plan.degraded = True
+            return source
+        merged = self.enrichment.merge(source, hits)
+        plan.enrichment_hits_count += len(merged.get("_enrichment_chunks", ()))
+        return merged
 
     def _contextualize(self, key, binding, message_id, question, turns):
         try:
@@ -857,7 +935,7 @@ class ArvanLiveDispatch:
         # an unresolved reference carried from outside the conversation.
         return not turns and not is_follow_up(query)
 
-    def _complete_from_cache(self, key, binding, message_id, question, turns, share, *, cache=None):
+    def _complete_from_cache(self, key, binding, message_id, question, turns, share, *, cache=None, knowledge=None):
         cache = self.cache if cache is None else cache
         result = None
 
@@ -868,7 +946,8 @@ class ArvanLiveDispatch:
 
         try:
             cached, event, reason = cache.lookup(
-                question, contextual=not share, validate=validate_cached)
+                knowledge.cache_key(question) if knowledge else question,
+                contextual=not share, validate=validate_cached)
         except sqlite3.Error:
             cached, event, reason = None, "cache_fallback", "CACHE_STORE_UNAVAILABLE"
         logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
@@ -878,6 +957,14 @@ class ArvanLiveDispatch:
         }))
         if cached is None:
             return False
+        if knowledge:
+            result, applied = self.hybrid.apply(self._tag_frozen(result), knowledge.private)
+            current = self._version()
+            if current != knowledge.version:
+                knowledge.version = current
+                return False
+            knowledge.hybrid_cache_hit = knowledge.worker_skipped = True
+            knowledge.personalization_applied = applied
         if self._is_cancelled(key):
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return True
@@ -897,6 +984,9 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
             return
         share = self._shared_query(question, turns)
+        knowledge = self._knowledge(key)
+        if knowledge is not None:
+            share = bool(knowledge.exact_key and knowledge.version is not None)
         if self.cache and not cache_checked and self._complete_from_cache(
                 key, binding, message_id, question, turns, share):
             return
@@ -989,8 +1079,13 @@ class ArvanLiveDispatch:
                     source = self._retrieve_source(binding, question, min(
                         deadline - monotonic(), WORKER_RESPONSE_TIMEOUT_SECONDS))
             if sources:
+                sources = tuple(self._enrich(key, part) for part in sources)
+            else:
+                source = self._enrich(key, source)
+            if sources:
+                shared_variant = self._knowledge(key) is not None and share and not multipart
                 self._submit(self.generation, self._generate, key, binding, message_id, sources[0], turns,
-                             False, sources[1], multipart, review)
+                             shared_variant, sources[1], multipart, review)
             elif review is not None:
                 self._submit(self.generation, self._generate, key, binding, message_id, source, turns, share,
                              None, False, review)
@@ -1000,6 +1095,14 @@ class ArvanLiveDispatch:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_TIMEOUT")
         except Exception:
             self._finish(key, self._result("UNKNOWN"), reason="LIVE_EXECUTION_ERROR")
+
+    @staticmethod
+    def _tag_frozen(result):
+        if result["outcome"] != "ANSWER":
+            return result
+        return {**result, "claims": [claim if "provenance" in claim else
+                                    {**claim, "provenance": {"source_kind": "frozen"}}
+                                    for claim in result["claims"]]}
 
     def _project(self, binding, producer):
         with self._measure(binding, "contract_gate_ms"):
@@ -1025,6 +1128,9 @@ class ArvanLiveDispatch:
     def _generate(self, key, binding, message_id, source, turns, share, alternate=None, multipart=False,
                   review=None):
         review_reason = None
+        knowledge = self._knowledge(key)
+        provenance = {chunk.chunk_id: chunk.citation() for part in (source, alternate) if part is not None
+                      for chunk in part.get("_enrichment_chunks", ())}
         try:
             deadline = self._deadline(key)
             evidence_deadline = deadline - max(0, LIVE_ATTEMPT_TIMEOUT_SECONDS - LIVE_EVIDENCE_REVIEW_SECONDS)
@@ -1056,6 +1162,24 @@ class ArvanLiveDispatch:
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
+            if provenance:
+                if self._version() != knowledge.version:
+                    # An in-flight rollback cannot publish an answer based on superseded evidence.
+                    knowledge.degraded = True
+                    knowledge.enrichment_hits_count = 0
+                    frozen = {key: value for key, value in source.items() if key != "_enrichment_chunks"}
+                    if alternate is not None and multipart:
+                        second_frozen = {key: value for key, value in alternate.items() if key != "_enrichment_chunks"}
+                        midpoint = (deadline + monotonic()) / 2
+                        producer = compose_parts((generate(frozen, midpoint, midpoint),
+                                                  generate(second_frozen, deadline, deadline)))
+                    else:
+                        producer = generate(frozen, deadline, deadline)
+                elif isinstance(producer.get("claims"), list):
+                    for claim in producer["claims"]:
+                        citation = claim.get("citation", {})
+                        if citation.get("chunk_id") in provenance:
+                            citation["provenance"] = provenance[citation["chunk_id"]]
             status = producer.get("relevance_status")
             if status == "AMBIGUOUS":
                 result = clarification_result()
@@ -1064,6 +1188,18 @@ class ArvanLiveDispatch:
                           "reply": OUT_OF_SCOPE_REPLY}
             else:
                 result, review_reason = self._project(binding, producer)
+            if knowledge:
+                result = self._tag_frozen(result)
+            if knowledge and knowledge.exact_key and self.hybrid is not None:
+                result, knowledge.personalization_applied = self.hybrid.apply(result, knowledge.private)
+                if provenance and not knowledge.degraded and self._version() != knowledge.version:
+                    knowledge.degraded = True
+                    knowledge.enrichment_hits_count = 0
+                    knowledge.personalization_applied = False
+                    frozen = {key: value for key, value in source.items() if key != "_enrichment_chunks"}
+                    producer = generate(frozen, deadline, deadline)
+                    result, review_reason = self._project(binding, producer)
+                    result = self._tag_frozen(result)
             if self.store and result["state"] == "READY":
                 self._save_ready(key, binding, message_id, result, {
                     **producer, "cache_hit": False, "contextualized": bool(turns),
@@ -1090,7 +1226,16 @@ class ArvanLiveDispatch:
                          "VERIFIED_SOURCE_MISSING", "QUOTE_NOT_IN_REFERENCED_CHUNK"}
                      else "provider_output")
             _log_unusable(review_reason, stage, binding)
-        if self.store and self.cache and share and result["outcome"] == "ANSWER":
+        if knowledge is not None and self.store and share and result["outcome"] == "ANSWER":
+            if not knowledge.degraded and self._version() == knowledge.version:
+                for query, cache in ((knowledge.exact_key, self.cache),
+                                     (knowledge.semantic_key, self.semantic_cache)):
+                    if query and cache:
+                        try:
+                            cache.save(knowledge.cache_key(query), producer, contextual=False)
+                        except sqlite3.Error:
+                            pass
+        if knowledge is None and self.store and self.cache and share and result["outcome"] == "ANSWER":
             try:
                 if self.cache.save(source["question"], producer, contextual=False):
                     logging.getLogger(__name__).warning("ARVAN_CACHE %s", json.dumps({
@@ -1099,7 +1244,7 @@ class ArvanLiveDispatch:
                     }))
             except sqlite3.Error:
                 pass  # The answer is already durable.
-        if (self.store and self.semantic_cache and review is not None and review.cache_key
+        if (knowledge is None and self.store and self.semantic_cache and review is not None and review.cache_key
                 and not turns and not review.multipart and result["outcome"] == "ANSWER"):
             try:
                 self.semantic_cache.save(review.cache_key, producer, contextual=False)
@@ -1148,6 +1293,11 @@ class ArvanLiveDispatch:
                 reason = "USER_CANCELLED"
                 result = self._result("CANCELLED")
                 review_reason = error_kind = provider_http_status = None
+            knowledge = self.attempt_knowledge.pop(key, None)
+            if knowledge is not None:
+                logging.getLogger(__name__).info("PHASE4_KNOWLEDGE %s", json.dumps({
+                    "trace_id": knowledge.trace_id, **knowledge.telemetry(),
+                }))
             cards = self.attempt_cards.pop(key, None)
             financial = self.attempt_financial.pop(key, None)
             result = self._owner_projection(result, financial, cards)
@@ -1210,6 +1360,7 @@ class ArvanLiveDispatch:
                 watchdog.cancel()
             self.attempt_deadlines.clear()
             self.attempt_cards.clear()
+            self.attempt_knowledge.clear()
             self.attempt_financial.clear()
             if self.expiry is not None:
                 self.expiry.cancel()
@@ -1258,7 +1409,13 @@ def public_result(result):
             raise DispatchClaimDenied()
         if not isinstance(chunk, str) or not chunk.strip() or len(chunk) > 256:
             raise DispatchClaimDenied()
-        safe.append({"text": text, "quote": quote, "chunk_id": chunk})
+        projected_claim = {"text": text, "quote": quote, "chunk_id": chunk}
+        if chunk.startswith("enrichment:"):
+            provenance = citation_metadata(citation.get("provenance"), chunk)
+            if provenance is None:
+                raise DispatchClaimDenied()
+            projected_claim["provenance"] = provenance
+        safe.append(projected_claim)
     projected = {"state": "READY", "outcome": outcome, "claims": safe}
     if "answer_markdown" in result:
         markdown = result["answer_markdown"]

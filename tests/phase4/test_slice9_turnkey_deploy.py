@@ -264,6 +264,7 @@ def test_optional_integrations_are_validated_and_rendered_privately(tmp_path, mo
         "PHASE4_ENRICHMENT_QDRANT_URL": "http://qdrant:6333",
         "PHASE4_ENRICHMENT_COLLECTION": "phase4_enrichment_fixture",
         "PHASE4_ENRICHMENT_QDRANT_KEY": "synthetic-qdrant-key",
+        "PHASE4_ENRICHMENT_READ_DSN": "host=postgres user=phase4_enrichment_reader password=synthetic-reader",
         "PHASE4_ENRICHMENT_LLM_URL": "https://model.example.test/v1/chat/completions",
         "PHASE4_ENRICHMENT_LLM_KEY": "synthetic-model-key-$#",
         "PHASE4_ENRICHMENT_LLM_MODEL": "fixture-model",
@@ -285,6 +286,7 @@ def test_optional_integrations_are_validated_and_rendered_privately(tmp_path, mo
     private_file = state / "api-integrations.env"
     assert private_file.stat().st_mode & 0o777 == 0o600
     assert "PHASE4_ENRICHMENT_LLM_KEY=synthetic-model-key-$#" in private_file.read_text()
+    assert "PHASE4_ENRICHMENT_READ_DSN=host=postgres user=phase4_enrichment_reader password=synthetic-reader" in private_file.read_text()
     assert "PHASE4_SMTP_PASSWORD" not in private_file.read_text()
     smtp = state / "smtp.json"
     assert smtp.stat().st_mode & 0o777 == 0o600

@@ -137,6 +137,12 @@ class ResponseCache:
             checked = {"text": claim["text"], "citation": {
                 "quote": citation["quote"], "chunk_id": citation["chunk_id"],
             }}
+            if citation["chunk_id"].startswith("enrichment:"):
+                from src.phase4.enrichment.live_retrieval import citation_metadata
+                provenance = citation_metadata(citation.get("provenance"), citation["chunk_id"])
+                if provenance is None:
+                    return
+                checked["citation"]["provenance"] = provenance
             safe_claims.append(checked)
         payload = {k: producer[k] for k in ("outcome", "issues", "model", "usage",
                    "semantic_support", "locator_openability", "answer_markdown") if k in producer}

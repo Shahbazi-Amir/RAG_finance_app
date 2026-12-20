@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import isfinite
+from typing import Callable
 import re
 
 from src.phase4.calculators.currency import normalize_toman
@@ -39,6 +40,8 @@ class ChatPresentation:
     local_reply: str | None = None
     answer_style: str = "standard"
     profile_enabled: bool = False
+    documents_enabled: bool = False
+    private_brief_loader: Callable[[], dict | None] | None = None
 
 
 def message_finances(question):
