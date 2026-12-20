@@ -268,3 +268,22 @@ def test_every_success_has_typed_schema():
                 if code.startswith('2'):
                     assert response['content'], (method, path)
                     assert all(typed(media['schema']) for media in response['content'].values()), (method, path)
+
+
+@pytest.mark.parametrize(("mode", "host", "reason"), [
+    ("production", "127.0.0.1", "DEPLOY_MODE=production"),
+    ("development", "0.0.0.0", "only binds to 127.0.0.1"),
+])
+def test_local_launcher_rejects_unsafe_launch(monkeypatch, mode, host, reason):
+    from subprocess import run
+    from sys import executable
+
+    monkeypatch.setenv("DEPLOY_MODE", mode)
+    schema = Path("docs/phase4/openapi.json")
+    before = schema.read_bytes()
+    result = run([executable, "scripts/phase4/run_standalone_local.py", "--host", host, "--print-dev-token"],
+                 capture_output=True, text=True, timeout=5)
+    assert result.returncode == 2
+    assert reason in result.stderr
+    assert result.stdout == ""
+    assert schema.read_bytes() == before

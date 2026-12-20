@@ -88,7 +88,7 @@ class SignedClient:
             handlers.append(HTTPSHandler(context=tls))
         self.opener = build_opener(*handlers)
 
-    def request(self, role, method, path, *, query=(), payload=None, expected=(200,)):
+    def request(self, role, method, path, *, query=(), payload=None, expected=(200,), response_type=dict):
         raw_query = urlencode(query)
         body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode() if payload is not None else b""
         identity = self.identities[role]
@@ -125,7 +125,7 @@ class SignedClient:
             document = json.loads(raw)
         except (ValueError, RecursionError):
             raise SmokeError(f"{method} {path}: invalid JSON") from None
-        require(isinstance(document, dict), f"{method} {path}: invalid response shape")
+        require(isinstance(document, response_type), f"{method} {path}: invalid response shape")
         return document
 
 
@@ -153,6 +153,41 @@ def _report_checks(client, suppressed_org, report_org):
             and isinstance(priorities, list)
             and all(item in ("debt", "savings", "emergency") for item in priorities),
             "Invalid aggregate distribution or priorities")
+
+
+def _coaching_checks(client):
+    memory = client.request("member", "GET", "/v1/profile/memory")
+    require(type(memory.get("revision")) is int and memory["revision"] >= 0
+            and isinstance(memory.get("goals_json"), list), "Invalid qualitative memory response")
+
+    roadmap = client.request("member", "GET", "/v1/coaching/roadmap")
+    buckets = {"emergency", "medium_term", "long_term", "learning"}
+    require(buckets <= roadmap.keys() and all(isinstance(roadmap[key], list) for key in buckets),
+            "Coaching roadmap is missing its four buckets")
+
+    checkin = client.request("member", "GET", "/v1/coaching/checkin")
+    require(isinstance(checkin.get("progress_delta"), dict) and isinstance(checkin.get("missing_signals"), list),
+            "Invalid coaching check-in response")
+
+    # An unissued offer must be rejected before the member's check-in can be written.
+    marker = secrets.token_hex(32)
+    rejection = client.request("member", "POST", "/v1/coach/chat-actions/execute", payload={
+        "action_type": "record_checkin", "action_id": "offer-" + marker, "idempotency_key": "cg3-" + marker,
+        "label_fa": "ثبت چک‌این", "requires_confirmation": False, "payload": {},
+    }, expected=(404,))
+    require("CHAT_ACTION_NOT_FOUND" in (rejection.get("detail"), rejection.get("error")),
+            "An unissued check-in offer must be rejected by the chat action handler")
+
+    bank = client.request("member", "GET", "/v1/qa-bank", query=(("limit", 1),))
+    items = bank.get("items")
+    require(isinstance(items, list) and len(items) <= 1
+            and all(isinstance(item, dict) and item.get("credit_role") in ("direct_author", "editorial_supervision")
+                    for item in items), "Invalid published question bank response")
+
+    plans = client.request("member", "GET", "/v1/billing/plans", response_type=list)
+    require(plans and all(isinstance(plan, dict) and isinstance(plan.get("code"), str)
+                          and {"question_limit", "token_limit"} <= plan.keys() for plan in plans),
+            "Billing plans are missing quota fields")
 
 
 def run_smoke(client, suppressed_org, report_org, *, timeout=160, poll_interval=1,
@@ -207,6 +242,8 @@ def run_smoke(client, suppressed_org, report_org, *, timeout=160, poll_interval=
     persisted = client.request("member", "GET", "/v1/actions").get("items")
     require(isinstance(proposed, list) and len(proposed) >= 3 and proposed == persisted,
             "Generated action checklist did not persist")
+
+    _coaching_checks(client)
 
     client_id, key = "smoke_" + secrets.token_hex(12), "smoke_" + secrets.token_hex(16)
     payload = {"kind": "send_message_request", "contract_version": "product.v1",

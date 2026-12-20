@@ -270,6 +270,13 @@ def test_signed_smoke_against_local_http_server():
     _, _, quiz = load_configuration()
     seen, audit = set(), []
     state = {"low_leak": False}
+    coaching_reads = {
+        "/v1/profile/memory": {"revision": 0, "goals_json": []},
+        "/v1/coaching/roadmap": {key: [] for key in ("emergency", "medium_term", "long_term", "learning")},
+        "/v1/coaching/checkin": {"progress_delta": {}, "missing_signals": []},
+        "/v1/qa-bank": {"items": [{"credit_role": "direct_author"}]},
+        "/v1/billing/plans": [{"code": "free", "question_limit": 10, "token_limit": 1000}],
+    }
     overview = dict.fromkeys(("users", "profiles", "submitted_assessments", "action_completion_rate"), 1)
     overview["knowledge_sources"] = {}
     ready = build_presentation(figures=message_finances(
@@ -331,6 +338,17 @@ def test_signed_smoke_against_local_http_server():
             elif path == "/v1/actions":
                 code = 201 if method == "POST" else 200
                 result = {"items": [{"title": f"اقدام {index}"} for index in range(3)]}
+            elif path in coaching_reads:
+                assert role == "member" and method == "GET"
+                if path == "/v1/qa-bank":
+                    assert parse_qs(target.query) == {"limit": ["1"]}
+                result = coaching_reads[path]
+            elif path == "/v1/coach/chat-actions/execute":
+                assert role == "member" and method == "POST"
+                data = json.loads(body)
+                assert data["action_type"] == "record_checkin" and data["payload"] == {}
+                assert data["action_id"].removeprefix("offer-") == data["idempotency_key"].removeprefix("cg3-")
+                code, result = 404, {"detail": state.get("action_error", "CHAT_ACTION_NOT_FOUND")}
             elif path == "/v1/messages":
                 assert json.loads(body)["kind"] == "send_message_request"
                 code = 202
@@ -364,6 +382,11 @@ def test_signed_smoke_against_local_http_server():
             assert ("member", "POST", "/v1/assessments/submit") in audit
             assert run_smoke(client, "low", "high", timeout=5, poll_interval=0)["assessment"] == (
                 "existing_submission_verified")
+            assert all(("member", "GET", path) in audit for path in coaching_reads)
+            assert ("member", "POST", "/v1/coach/chat-actions/execute") in audit
+            state["action_error"] = "Not Found"
+            with pytest.raises(SmokeError, match="unissued check-in offer"):
+                run_smoke(client, "low", "high", timeout=5, poll_interval=0)
             state["low_leak"] = True
             with pytest.raises(SmokeError, match="suppress every metric"):
                 run_smoke(client, "low", "high", timeout=5, poll_interval=0)
