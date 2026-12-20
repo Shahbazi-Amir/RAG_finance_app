@@ -92,6 +92,10 @@ services:
       private: {ipv4_address: 172.30.94.20}
       egress: {}
     command: ["python3", "-m", "infra.phase4.entrypoint"]
+    env_file:
+      - path: ${P4_STATE_DIR}/api-integrations.env
+        format: raw
+        required: false
     tmpfs: ["/run/p4-scratch:rw,mode=0700,uid=11001,gid=11001"]
     environment:
       DEPLOY_MODE: ${DEPLOY_MODE}
@@ -113,6 +117,7 @@ services:
       CREDENTIALS_DIRECTORY: /run/p4-api
     volumes:
       - uploads:/var/lib/ragfinance/uploads
+      - ${P4_STATE_DIR}/consultation-audio:/var/lib/ragfinance/consultation-audio
       - ${P4_STATE_DIR}/vision:/run/p4-vision:ro
       - ${P4_API_MOUNT}:/run/p4-api:ro
       - ${P4_STATE_DIR}/sqlite:/run/p4-state

@@ -5,11 +5,11 @@
 ## ۱. تثبیت نسخه‌ها و مقصد
 
 - [ ] SHA و تگ نسخهٔ واقعاً در حال اجرا، نسخهٔ PostgreSQL، آخرین میگریشن فاز ۳ و نگاشت سرویس‌های وب، API، Worker، Keycloak و درگاه آروان را ثبت کنید. تگ مبنای پروژه `prompt-v21` است. برای بازگشت از SHA و آرتیفکت عملیاتی ثبت‌شده استفاده کنید.
-- [ ] برای استقرار کامل، تگ بازبینی‌شدهٔ `p4-slice13-document-ingestion` یا SHA ثبت‌شدهٔ معادل آن را روی مقصد checkout کنید. نمونهٔ بررسی قبل از checkout:
+- [ ] برای استقرار کامل، تگ بازبینی‌شدهٔ نامزد نهایی F2 یا SHA ثبت‌شدهٔ معادل آن را روی مقصد checkout کنید. نمونهٔ بررسی قبل از checkout:
 
   ```bash
-  git rev-parse --verify 'refs/tags/p4-slice13-document-ingestion^{commit}'
-  git switch --detach p4-slice13-document-ingestion
+  git rev-parse --verify "refs/tags/$REVIEWED_TAG^{commit}"
+  git switch --detach "$REVIEWED_TAG"
   ```
 
   تگ‌های واقعی انتشار: `p4-slice1-router`، `p4-slice2-profile`، `p4-slice3-assessment`، `p4-slice4-ui-actions`، `p4-slice5-admin-hr`، `p4-slice6-domain-grounding`، `p4-slice7-eval-e2e`، `p4-slice8-release-pack`، `p4-slice9-turnkey-deploy`، `p4-slice10-assessment-packs`، `p4-slice11-specialist-review`، `p4-slice12-memar-financial-engine`، `p4-slice13-document-ingestion`. مرجع کامل SHA و شواهد هر برش در [کارنامهٔ برش‌ها](SLICE_LEDGER_01_TO_13.md) آمده است.
@@ -62,10 +62,10 @@
 
 ### انتقال نسخه و اجرای فرمان
 
-1. پس از انتشار تگ بازبینی‌شدهٔ `p4-slice13-document-ingestion`، روی ماشین مبدأ بسته را از همان تگ بسازید. اسکریپت فقط فایل‌های لازمِ نسخهٔ ثبت‌شده را می‌آورد و مقادیر محلی را وارد بسته نمی‌کند.
+1. پس از انتشار تگ بازبینی‌شدهٔ نامزد F2، روی ماشین مبدأ بسته را از همان تگ بسازید. اسکریپت فقط فایل‌های لازمِ نسخهٔ ثبت‌شده را می‌آورد و مقادیر محلی را وارد بسته نمی‌کند.
 
    ```bash
-   scripts/phase4/build_transfer_bundle.sh --ref p4-slice13-document-ingestion --output phase4-release.tar.gz
+   scripts/phase4/build_transfer_bundle.sh --ref "$REVIEWED_TAG" --output phase4-release.tar.gz
    scp phase4-release.tar.gz ops@SERVER:/path/to/transfer/
    ```
 
@@ -152,4 +152,21 @@ npm --prefix apps/web run build
 
 ## پیکربندی آزمایشی API مستقل برش E
 
-ورودی ASGI مستقل `apps.api.standalone:app` است. برای فعال‌سازی Bearer، مقادیر `PHASE4_OIDC_ISSUER`، `PHASE4_OIDC_AUDIENCE` و `PHASE4_OIDC_JWKS_URL` را در محیط اجرا تنظیم کنید. اتصال نگاشت هویت با `AUTH_MAPPER_DSN` و نقش auth_mapper و اتصال داده با `DB_APP_DSN` و نقش history_app انجام می‌شود. `PHASE4_CORS_ALLOWED_ORIGINS` فهرست Originهای کامل جداشده با ویرگول است و پیش‌فرض خالی دارد. پذیرش عملیاتی و تکمیل schemaهای موفق باز است.
+ورودی ASGI مستقل `apps.api.standalone:app` است. برای فعال‌سازی Bearer، مقادیر `PHASE4_OIDC_ISSUER`، `PHASE4_OIDC_AUDIENCE` و `PHASE4_OIDC_JWKS_URL` را در محیط اجرا تنظیم کنید. اتصال نگاشت هویت با `AUTH_MAPPER_DSN` و نقش auth_mapper و اتصال داده با `DB_APP_DSN` و نقش history_app انجام می‌شود. `PHASE4_CORS_ALLOWED_ORIGINS` فهرست Originهای کامل جداشده با ویرگول است و پیش‌فرض خالی دارد. پوشش Schema پاسخ موفق ۱۰۶ از ۱۰۶ عملیات در E2 تأیید محلی شد. پذیرش عملیاتی و اتصال UI مقصد باز است.
+
+
+## ۱۰. هم‌ترازی انتشار نهایی F2 و ابزارهای عملیات
+
+- قالب `.env.phase4.example` باید بیرون مخزن با مقادیر واقعی و دسترسی محدود نگهداری شود. `deploy_config env` فقط تنظیمات لازم غیرمحرمانهٔ bootstrap را خروجی می‌دهد. در `prepare` تنظیمات اختیاری API در `${P4_STATE_DIR}/api-integrations.env` با مجوز `0600` و فرمت raw برای Compose نوشته می‌شوند و SMTP در `${P4_STATE_DIR}/smtp.json` به‌صورت خصوصی render می‌شود. کلید SMTP وارد محیط API نمی‌شود. فایل SMTP فقط transport را مشخص می‌کند و بازیابی را فعال نمی‌کند.
+- تنظیمات پرداخت و غنی‌سازی، مدل دوم، Bearer/CORS و SMTP بخش‌های اختیاری قالب هستند. در `ip_test` می‌توان همهٔ اعتبارنامه‌ها را خالی گذاشت و `PHASE4_PAYMENT_MODE=offline_sandbox` را حفظ کرد. مقادیر زمان‌انتظار `PHASE4_PAYMENT_TIMEOUT`، `PHASE4_ENRICHMENT_QDRANT_TIMEOUT` و `PHASE4_ENRICHMENT_LLM_TIMEOUT` به ثانیه و بین صفر (غیرشامل) و ۶۰ هستند. `PHASE4_CONSULTATION_AUDIO_DIR=/var/lib/ragfinance/consultation-audio` مسیر اختصاصی mount در Compose است و `${P4_STATE_DIR}/consultation-audio` با مجوز خصوصی به API متصل می‌شود. آن را همراه آپلودها و دیتابیس پشتیبان‌گیری و در restore آزمایشی بررسی کنید.
+- برای API مستقل، `DB_APP_DSN` و `AUTH_MAPPER_DSN` به نقش‌های `history_app` و `auth_mapper` اشاره می‌کنند. تنظیمات OIDC و CORS باید در همان پردازش تزریق شود. اجرای محلی: `python -m uvicorn apps.api.standalone:app --host 127.0.0.1 --port 8081`. راهنمای UI در [قرارداد فارسی](FRONTEND_API_CONTRACT_FA.md) قرار دارد. راه‌اندازی مستقل روی مقصد به reverse proxy HTTPS و IdP مقصد نیاز دارد.
+- بستهٔ انتقال از تگ بازبینی‌شده شامل میگریشن‌های `018..039`، API مستقل و مدل‌های Pydantic، OpenAPI، سه ابزار CLI، قالب‌های آزمون و منبع provider بازیابی Keycloak است. `verify_pack` وجود اعضای اجباری، هش همهٔ اعضای manifest و درخت استخراج‌شده را وارسی می‌کند. فایل‌های محلی و اسرار در بسته مجاز نیستند. نسخهٔ F2 بعد از ثبت تغییرات و تگ بازبینی‌شده قابل ساخت است.
+
+```bash
+python scripts/phase4/export_openapi.py
+python scripts/phase4/sync_enrichment_index.py --owner "$ADMIN_OWNER_ID"
+python scripts/phase4/import_assessment_packs.py --input assessments.json --actor-owner-id "$ADMIN_OWNER_ID" --dry-run --report-json report.json
+# پس از بررسی گزارش: --apply، و برای محتوای تأییدشده --publish
+```
+
+ابزار OpenAPI آفلاین است و باید بدون drift باشد. دو ابزار دیگر به DSN خصوصی و مالک ادمین واقعی در `coach_l1` نیاز دارند. برای تک‌مورد sync از `--item UUID` استفاده کنید. در F1 ورود تکراری همسان نسخهٔ جدید نمی‌سازد و بستهٔ ناقص draft می‌ماند. پس از تهیهٔ تگ و checkout تمیز همان SHA، Acceptance Runner ابتدا کل رگرسیون backend را با PostgreSQL 17 واقعی (۴۸ تست مدل از این مرحله deselect می‌شوند) و سپس ۴۸ تست مدل واقعی و دو تست دارایی پین‌شده را اجرا می‌کند. گزارش ردشده یا skip در گیت پذیرش مقصد مانع ادامه است. جزئیات ورودی‌های کارفرما و گیت‌های باقی‌مانده در [سند تحویل F2](PHASE4_BACKEND_FINAL_HANDOFF_FA.md) آمده‌اند.

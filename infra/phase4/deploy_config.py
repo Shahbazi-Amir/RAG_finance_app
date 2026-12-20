@@ -10,7 +10,9 @@ import secrets
 import sys
 import tarfile
 
-from src.phase4.release.preflight import _gateway, _https
+from src.phase4.release.preflight import (
+    API_INTEGRATION_DEFAULTS, SMTP_DEFAULTS, _gateway, _https, optional_integration_checks,
+)
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,7 +29,9 @@ _DEFAULTS = {
     "IP_TEST_ALLOW_CIDR": "127.0.0.1/32",
     "PHASE4_VISION_ENABLED": "false", "PHASE4_VISION_API_URL": "", "PHASE4_VISION_API_KEY": "",
     "PHASE4_VISION_MODEL": "", "PHASE4_UPLOADS_DIR": "/var/lib/ragfinance/uploads",
+    **API_INTEGRATION_DEFAULTS, **SMTP_DEFAULTS,
 }
+_OPTIONAL_INTEGRATIONS = {*API_INTEGRATION_DEFAULTS, *SMTP_DEFAULTS}
 _KEYS = {*_DEFAULTS, "DEPLOY_MODE", "SERVER_HOST", "P4_PROJECT", "P4_STATE_DIR", "P4_DB_NAME"}
 _BACKUP_FILES = {"product.dump", "keycloak.dump", "roles.sql", "qdrant.tar", "sqlite.tar", "bundle.json"}
 _MODE_MARKER = "deployment.json"
@@ -38,12 +42,24 @@ def config(path):
     for line in path.read_text().splitlines():
         if not line.strip() or line.lstrip().startswith("#"):
             continue
-        match = re.fullmatch(r"([A-Z][A-Z0-9_]*)=([A-Za-z0-9_.:/@+-]*)", line.strip())
-        if (not match or match[1] not in _KEYS or match[1] in values or
-                not match[2] and match[1] not in {"PHASE4_VISION_API_URL", "PHASE4_VISION_API_KEY", "PHASE4_VISION_MODEL"}):
+        key, separator, value = line.lstrip().partition("=")
+        if key not in _OPTIONAL_INTEGRATIONS:
+            value = value.strip()
+        if (not separator or key not in _KEYS or key in values
+                or any(ord(char) < 32 or ord(char) == 127 for char in value)):
             raise ValueError("Invalid or duplicate deployment setting.")
-        values[match[1]] = match[2]
+        if key not in _OPTIONAL_INTEGRATIONS and (
+            not re.fullmatch(r"[A-Za-z0-9_.:/@+-]*", value)
+            or not value and key not in {"PHASE4_VISION_API_URL", "PHASE4_VISION_API_KEY", "PHASE4_VISION_MODEL"}
+        ):
+            raise ValueError("Invalid deployment setting.")
+        values[key] = value
     values = {**_DEFAULTS, **values}
+    if not all(check.passed for check in optional_integration_checks(values)):
+        raise ValueError("Invalid optional integration settings.")
+    audio = values["PHASE4_CONSULTATION_AUDIO_DIR"]
+    if audio and audio != "/var/lib/ragfinance/consultation-audio":
+        raise ValueError("Compose audio storage must use the dedicated mount.")
     root = Path("/var/lib/ragfinance/uploads")
     uploads = Path(values["PHASE4_UPLOADS_DIR"])
     if (values["PHASE4_VISION_ENABLED"] not in ("true", "false") or
@@ -188,6 +204,7 @@ def prepare(values):
         ("db-secrets", 11001, 0o755), ("api", 11001, 0o700), ("idp-secrets", 1000, 0o700),
         ("ipc", 11001, 0o700), ("sqlite", 11001, 0o700), ("web", 11003, 0o700),
         ("proxy", 0, 0o755), ("empty", 0, 0o755), ("vision", 11001, 0o700),
+        ("consultation-audio", 11001, 0o700),
     ):
         folder = state / name
         folder.mkdir(exist_ok=True)
@@ -214,6 +231,16 @@ def prepare(values):
     else:
         _write(state / "idp-secrets/db-ca.crt", (runtime / "postgres-tls/ca.crt").read_text(), 0o644, 1000)
     _write(state / "vision/api-key", values["PHASE4_VISION_API_KEY"] + "\n", 0o600, 11001)
+    # Compose reads this raw private file, rather than printing credentials in
+    # the shell configuration output or interpolating them into the YAML.
+    integration_env = "".join(f"{key}={values[key]}\n" for key in API_INTEGRATION_DEFAULTS if values[key])
+    _write(state / "api-integrations.env", integration_env)
+    if values["PHASE4_SMTP_HOST"]:
+        from infra.phase4.keycloak_recovery import realm_settings
+        smtp = realm_settings({key: values[key] for key in SMTP_DEFAULTS if values[key]})
+        _write(state / "smtp.json", json.dumps(smtp, ensure_ascii=False) + "\n")
+    else:
+        (state / "smtp.json").unlink(missing_ok=True)
     (state / "proxy/live").unlink(missing_ok=True)
     template = (HERE / "proxy" / (values["DEPLOY_MODE"] + ".conf")).read_text()
     _write(state / "proxy/default.conf", template.replace("@@HOST@@", values["P4_HOST"])
@@ -278,7 +305,7 @@ def main():
         values = config(args.env_file)
         if args.command == "env":
             for key, value in values.items():
-                if key != "PHASE4_VISION_API_KEY":
+                if key != "PHASE4_VISION_API_KEY" and key not in _OPTIONAL_INTEGRATIONS:
                     print(key + "=" + value)
         elif args.command == "prepare":
             prepare(values)

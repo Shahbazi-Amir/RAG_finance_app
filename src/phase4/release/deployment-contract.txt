@@ -1,8 +1,9 @@
 Phase 4 release and staging contract
 
 Database
-- Apply the release runner's contiguous 018–033 ledger. 030 is coach receipts,
-  031 links History, 032 records cancellation and 033 stores owner preferences.
+- Apply the release runner's contiguous 018–039 ledger. 030 is coach receipts,
+  031 links History, 032 records cancellation, 033 stores owner preferences,
+  034–039 add ledger, enrichment, consultation/hub, billing, metering and index sync.
 - PHASE4_MIGRATION_DSN is migrator-only. DB_APP_DSN and AUTH_REVOKER_DSN use
   their distinct runtime roles. Do not copy credential-bearing files into a pack.
 
@@ -43,6 +44,8 @@ Acceptance
 - Run from the extracted release directory with --run and --test-tree pointing
   to a clean tracked checkout at the exact RELEASE_SHA. Tests are intentionally
   excluded from the deployable archive.
+- First run the complete local phase4 backend regression on native PostgreSQL 17.
+  The 48 real-model cases are deselected from that run and checked separately.
 - Use the same extracted release and approved HTTPS staging candidate for
   evidence. Set the real-model opt-in/provider environment used by the
   orchestrator matrix and mount the pinned engine at
@@ -57,3 +60,10 @@ Acceptance
   "smtp":{"keycloak_reset_delivered":true,"evidence_id":"smtp-ticket"},
   "tone":{"reviewer":"reviewer-name","clarity":true,"empathy":true,
   "source_fidelity":true,"evidence_id":"quality-ticket"}}
+
+Optional A–F1 integrations
+- See infra/phase4/.env.phase4.example for payment, enrichment, independent
+  OIDC/CORS, private audio and SMTP settings. Deploy config validates values
+  without network access and renders API and SMTP inputs into protected files.
+- The CLI tools for OpenAPI export, enrichment sync and assessment bulk import
+  come with the archive and are described in the F2 handoff document.

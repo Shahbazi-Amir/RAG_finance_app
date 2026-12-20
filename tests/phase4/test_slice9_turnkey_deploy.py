@@ -11,7 +11,7 @@ import tarfile
 import psycopg
 import pytest
 
-from infra.phase4.deploy_config import config
+from infra.phase4.deploy_config import config, prepare
 from scripts.phase4.seed_ephemeral_test_data import ORG_HIGH, ORG_LOW
 from src.phase4.release.acceptance import AcceptanceError, verify_test_checkout
 from src.phase4.release.migrations import run_migrations
@@ -96,7 +96,7 @@ def test_bootstrap_dry_run_orders_every_step_without_docker(tmp_path):
                             check=True, capture_output=True, text=True)
     lines = result.stdout.splitlines()
     assert [line[:5] for line in lines[:7]] == [f"[{i}/7]" for i in range(1, 8)]
-    assert "018–022" in lines[4] and "ip_test" in lines[5]
+    assert "018–039" in lines[4] and "ip_test" in lines[5]
     assert "http://192.0.2.10" in lines[7]
     assert not state_path.exists()
     unsafe = text.replace("IP_TEST_ALLOW_CIDR=127.0.0.1/32", "IP_TEST_ALLOW_CIDR=0.0.0.0/0")
@@ -172,6 +172,10 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
         "tests/phase4/test_orchestrator_matrix.py": "# test source is delivered separately\n",
         "apps/web/private.env": "synthetic-only",
         "apps/web/.env.local": "synthetic-secret",
+        "apps/api/.cline_worklog.md": "synthetic-secret",
+        "apps/api/extra.py": "other release source",
+        "infra/phase4/local.key": "synthetic-secret",
+        "src/.aws/credentials": "synthetic-secret",
         ".tmp_domain_sources/ignored.json": "excluded",
         "docs/archive/excluded.md": "excluded",
     }
@@ -199,7 +203,15 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
                     "--ref", "p4-slice9-test", "--output", output], check=True)
     with tarfile.open(output) as archive:
         names = archive.getnames()
+        assert REQUIRED_MEMBERS <= set(names)
+        assert {"apps/api/standalone.py", "apps/api/schemas.py", "docs/phase4/openapi.json",
+                "scripts/phase4/export_openapi.py", "scripts/phase4/sync_enrichment_index.py",
+                "scripts/phase4/import_assessment_packs.py", "infra/phase4/keycloak-recovery-provider/Dockerfile",
+                "docs/phase4/PHASE4_BACKEND_FINAL_HANDOFF_FA.md"} <= set(names)
+        assert tuple(sorted(int(name.split('/')[-1][:3]) for name in names
+                            if name.startswith('infra/postgres/migrations/'))) == tuple(range(18, 40))
         assert "tests/phase4/test_orchestrator_matrix.py" not in names
+        assert not any(".cline_worklog" in name or name.endswith("local.key") or ".aws/" in name for name in names)
         assert not any(".tmp_domain_sources" in name or "docs/archive" in name or name.endswith("private.env") or ".env.local" in name for name in names)
         assert archive.extractfile("scripts/phase4/bootstrap_server.sh").read() == b"#!/bin/bash\n"
         assert archive.extractfile("RELEASE_SHA").read().decode().strip() == commit
@@ -211,12 +223,18 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
     assert verify_pack(output) == commit
     candidate = tmp_path / "candidate"
     candidate.mkdir()
-    for name in REQUIRED_MEMBERS:
-        path = candidate / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(f"{commit}\n" if name == "RELEASE_SHA" else files[name])
+    with tarfile.open(output) as archive:
+        for name in archive.getnames():
+            path = candidate / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(archive.extractfile(name).read())
     assert verify_pack(output, candidate) == commit
-    patch = candidate / "infra/postgres/migrations/033_phase4_chat_preferences.sql"
+    extra = candidate / "apps/api/extra.py"
+    extra.write_text("tampered optional source")
+    with pytest.raises(PackError, match="Extracted release differs"):
+        verify_pack(output, candidate)
+    extra.write_text(files["apps/api/extra.py"])
+    patch = candidate / "infra/postgres/migrations/039_phase4_enrichment_index_sync.sql"
     patch.write_text("changed after packaging")
     with pytest.raises(PackError, match="Extracted release differs"):
         verify_pack(output, candidate)
@@ -232,3 +250,57 @@ def test_teardown_refuses_no_confirmation_and_production(tmp_path):
     assert b"--confirm-destroy" in subprocess.run(base, capture_output=True).stderr
     result = subprocess.run([*base, "--confirm-destroy"], capture_output=True)
     assert result.returncode != 0 and b"Production teardown is disabled" in result.stderr
+
+
+def test_optional_integrations_are_validated_and_rendered_privately(tmp_path, monkeypatch):
+    env_file = tmp_path / "deployment.env"
+    state = tmp_path / "state"
+    sample = (INFRA / ".env.phase4.example").read_text().replace(
+        "P4_STATE_DIR=/var/lib/ragfinance-p4-test", f"P4_STATE_DIR={state}")
+    settings = {
+        "PHASE4_PAYMENT_MODE": "zarinpal_sandbox",
+        "PHASE4_PAYMENT_MERCHANT_CODE": "synthetic-merchant",
+        "PHASE4_PAYMENT_CALLBACK_URL": "https://ui.example.test/payment",
+        "PHASE4_ENRICHMENT_QDRANT_URL": "http://qdrant:6333",
+        "PHASE4_ENRICHMENT_COLLECTION": "phase4_enrichment_fixture",
+        "PHASE4_ENRICHMENT_QDRANT_KEY": "synthetic-qdrant-key",
+        "PHASE4_ENRICHMENT_LLM_URL": "https://model.example.test/v1/chat/completions",
+        "PHASE4_ENRICHMENT_LLM_KEY": "synthetic-model-key-$#",
+        "PHASE4_ENRICHMENT_LLM_MODEL": "fixture-model",
+        "PHASE4_OIDC_ISSUER": "https://idp.example.test/realms/coach",
+        "PHASE4_OIDC_AUDIENCE": "coach",
+        "PHASE4_OIDC_JWKS_URL": "https://idp.example.test/realms/coach/protocol/openid-connect/certs",
+        "PHASE4_CORS_ALLOWED_ORIGINS": "https://ui.example.test,http://localhost:3000",
+        "PHASE4_CONSULTATION_AUDIO_DIR": "/var/lib/ragfinance/consultation-audio",
+        "PHASE4_SMTP_HOST": "smtp.example.test", "PHASE4_SMTP_FROM": "coach@example.test",
+        "PHASE4_SMTP_USERNAME": "synthetic-smtp-user", "PHASE4_SMTP_PASSWORD": "synthetic-smtp-$#",
+    }
+    text = "\n".join(f"{line.partition('=')[0]}={settings[line.partition('=')[0]]}"
+                     if line.partition('=')[0] in settings else line for line in sample.splitlines()) + "\n"
+    env_file.write_text(text)
+    values = config(env_file)
+    assert all(values[key] == value for key, value in settings.items())
+    monkeypatch.setattr(os, "chown", lambda *args: None)
+    prepare(values)
+    private_file = state / "api-integrations.env"
+    assert private_file.stat().st_mode & 0o777 == 0o600
+    assert "PHASE4_ENRICHMENT_LLM_KEY=synthetic-model-key-$#" in private_file.read_text()
+    assert "PHASE4_SMTP_PASSWORD" not in private_file.read_text()
+    smtp = state / "smtp.json"
+    assert smtp.stat().st_mode & 0o777 == 0o600
+    assert json.loads(smtp.read_text())["smtpServer"]["password"] == settings["PHASE4_SMTP_PASSWORD"]
+    assert "resetPasswordAllowed" not in json.loads(smtp.read_text())
+    result = subprocess.run([sys.executable, "-m", "infra.phase4.deploy_config", "env", str(env_file)],
+                            cwd=ROOT, capture_output=True, text=True, check=True)
+    assert all(value not in result.stdout + result.stderr for key, value in settings.items()
+               if key.endswith(("_KEY", "_PASSWORD", "_MERCHANT_CODE", "_USERNAME")))
+    assert not any(key in result.stdout for key in settings)
+    env_file.write_text(text.replace("phase4_enrichment_fixture", "shared_knowledge"))
+    with pytest.raises(ValueError, match="optional integration"):
+        config(env_file)
+
+
+def test_openapi_export_bytes_match_live_contract():
+    from apps.api.standalone import create_app
+    expected = json.dumps(create_app().openapi(), ensure_ascii=False, sort_keys=True, indent=2) + "\n"
+    assert (ROOT / "docs/phase4/openapi.json").read_bytes() == expected.encode("utf-8")

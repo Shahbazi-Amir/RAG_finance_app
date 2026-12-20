@@ -115,6 +115,7 @@ def postgres(tmp_path):
 def test_integrated_migrations_are_idempotent_and_verify_real_postgres(postgres, tmp_path):
     postgres.execute(_BASELINE)
     release = run_migrations(postgres)
+    assert tuple(int(name[:3]) for name in MIGRATIONS) == tuple(range(18, 40))
     assert release.applied == MIGRATIONS and release.question_count == 15
     assert release.assessment_version == "financial-capability-fa-1"
     postgres.execute(
@@ -214,9 +215,16 @@ def test_staging_acceptance_requires_same_candidate_and_all_cases(tmp_path, monk
     evidence.write_text(json.dumps(manual))
 
     def run(command, **kwargs):
-        assert command[-2:] == list(acceptance._TESTS)
         assert "--junitxml" in command
         suite = ElementTree.Element("testsuite")
+        if command[-1] == "tests/phase4":
+            assert kwargs["env"]["PHASE4_P1_REAL_MODEL_TEST"] == "0"
+            assert "PHASE4_TEST_PGLITE_MODULE" not in kwargs["env"]
+            for name in acceptance._BACKEND_REQUIRED:
+                ElementTree.SubElement(suite, "testcase", name=name)
+            ElementTree.ElementTree(suite).write(command[command.index("--junitxml") + 1])
+            return SimpleNamespace(returncode=0)
+        assert command[-2:] == list(acceptance._TESTS)
         for test, count in acceptance._CASES.items():
             for index in range(count):
                 ElementTree.SubElement(suite, "testcase", name=f"{test}[{index}]")
@@ -361,3 +369,37 @@ def test_signed_smoke_against_local_http_server():
         finally:
             server.shutdown()
             thread.join(timeout=3)
+
+
+@pytest.mark.parametrize("settings,expected", [
+    ({"PHASE4_PAYMENT_MODE": "zarinpal_production"}, "payment_configuration"),
+    ({"PHASE4_ENRICHMENT_COLLECTION": "other_collection"}, "enrichment_index_configuration"),
+    ({"PHASE4_ENRICHMENT_LLM_KEY": "fixture-secret"}, "enrichment_model_configuration"),
+    ({"PHASE4_OIDC_AUDIENCE": "coach"}, "standalone_oidc_configuration"),
+    ({"PHASE4_CORS_ALLOWED_ORIGINS": "*"}, "cors_configuration"),
+    ({"PHASE4_CONSULTATION_AUDIO_DIR": "relative"}, "consultation_audio_configuration"),
+    ({"PHASE4_SMTP_PASSWORD": "fixture-secret"}, "smtp_configuration"),
+])
+def test_optional_preflight_rejects_partial_or_unsafe_configuration(settings, expected):
+    from src.phase4.release.preflight import optional_integration_checks
+    assert all(check.passed for check in optional_integration_checks({}))
+    checks = optional_integration_checks(settings)
+    assert {check.name for check in checks if not check.passed} == {expected}
+    assert "fixture-secret" not in repr(checks)
+
+
+def test_backend_acceptance_rejects_missing_or_skipped_required_cases(tmp_path):
+    report = tmp_path / "backend.xml"
+    suite = ElementTree.Element("testsuite")
+    for name in acceptance._BACKEND_REQUIRED:
+        ElementTree.SubElement(suite, "testcase", name=name)
+    ElementTree.ElementTree(suite).write(report)
+    assert acceptance.verify_backend_report(report) == len(acceptance._BACKEND_REQUIRED)
+    ElementTree.SubElement(suite[0], "skipped")
+    ElementTree.ElementTree(suite).write(report)
+    with pytest.raises(acceptance.AcceptanceError, match="non-passing"):
+        acceptance.verify_backend_report(report)
+    suite.remove(suite[0])
+    ElementTree.ElementTree(suite).write(report)
+    with pytest.raises(acceptance.AcceptanceError, match="missing required"):
+        acceptance.verify_backend_report(report)

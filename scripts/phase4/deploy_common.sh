@@ -13,6 +13,6 @@ load_deployment() {
     while IFS= read -r line; do export "$line"; done <<< "$settings"
     unset COMPOSE_PROFILES COMPOSE_PROJECT_NAME DOCKER_HOST DOCKER_CONTEXT
     docker_cmd=(docker --host unix:///var/run/docker.sock)
-    compose=("${docker_cmd[@]}" compose --env-file "$env_file" -f "$root/infra/phase4/docker-compose.phase4.yml")
+    compose=("${docker_cmd[@]}" compose --env-file /dev/null -f "$root/infra/phase4/docker-compose.phase4.yml")
     [[ "$DEPLOY_MODE" != production ]] || compose+=(--profile production)
 }

@@ -24,6 +24,93 @@ def _https(value):
         return False
 
 
+
+# Optional inputs are shared by bare-process preflight and the Compose renderer.
+API_INTEGRATION_DEFAULTS = {
+    "PHASE4_PAYMENT_PROVIDER": "zarinpal", "PHASE4_PAYMENT_MODE": "offline_sandbox",
+    "PHASE4_PAYMENT_MERCHANT_CODE": "", "PHASE4_PAYMENT_CALLBACK_URL": "", "PHASE4_PAYMENT_TIMEOUT": "10",
+    "PHASE4_ENRICHMENT_QDRANT_URL": "", "PHASE4_ENRICHMENT_COLLECTION": "",
+    "PHASE4_ENRICHMENT_QDRANT_KEY": "", "PHASE4_ENRICHMENT_QDRANT_TIMEOUT": "10",
+    "PHASE4_ENRICHMENT_LLM_URL": "", "PHASE4_ENRICHMENT_LLM_KEY": "",
+    "PHASE4_ENRICHMENT_LLM_MODEL": "", "PHASE4_ENRICHMENT_LLM_TIMEOUT": "15",
+    "PHASE4_OIDC_ISSUER": "", "PHASE4_OIDC_AUDIENCE": "", "PHASE4_OIDC_JWKS_URL": "",
+    "PHASE4_CORS_ALLOWED_ORIGINS": "", "PHASE4_CONSULTATION_AUDIO_DIR": "",
+}
+SMTP_DEFAULTS = {
+    "PHASE4_SMTP_HOST": "", "PHASE4_SMTP_FROM": "", "PHASE4_SMTP_SECURITY": "starttls",
+    "PHASE4_SMTP_PORT": "", "PHASE4_SMTP_USERNAME": "", "PHASE4_SMTP_PASSWORD": "",
+}
+
+
+def _url(value, *, origin=False, allow_http=False, loopback=False, query=False):
+    try:
+        parsed = urlsplit(value)
+        http_ok = allow_http or loopback and parsed.hostname in ("localhost", "127.0.0.1", "::1")
+        return (bool(parsed.hostname) and (parsed.scheme == "https" or parsed.scheme == "http" and http_ok)
+                and parsed.username is None and parsed.password is None and not parsed.fragment
+                and (query or not parsed.query) and (not origin or parsed.path in ("", "/"))
+                and (parsed.port is None or 1 <= parsed.port <= 65535)
+                and not any(char.isspace() for char in value))
+    except ValueError:
+        return False
+
+
+def _timeout(value):
+    try:
+        return 0 < float(value) <= 60
+    except (TypeError, ValueError):
+        return False
+
+
+def optional_integration_checks(environ):
+    """Check shape only; disabled integrations need no credentials or network."""
+    def get(name):
+        return environ.get("PHASE4_" + name, "")
+
+    merchant, callback = get("PAYMENT_MERCHANT_CODE"), get("PAYMENT_CALLBACK_URL")
+    mode = environ.get("PHASE4_PAYMENT_MODE", "zarinpal_production" if merchant else "offline_sandbox")
+    provider = environ.get("PHASE4_PAYMENT_PROVIDER", "zarinpal")
+    payment = (mode in ("offline_sandbox", "zarinpal_sandbox", "zarinpal_production")
+               and provider in ("zarinpal", "offline_sandbox")
+               and _timeout(environ.get("PHASE4_PAYMENT_TIMEOUT", "10"))
+               and (mode == "offline_sandbox" or bool(merchant) and _url(callback, query=True)))
+    qdrant_url, collection = get("ENRICHMENT_QDRANT_URL"), get("ENRICHMENT_COLLECTION")
+    qdrant = (_timeout(environ.get("PHASE4_ENRICHMENT_QDRANT_TIMEOUT", "10"))
+              and (not any((qdrant_url, collection, get("ENRICHMENT_QDRANT_KEY")))
+                   or _url(qdrant_url, origin=True, allow_http=True)
+                   and bool(re.fullmatch(r"phase4_enrichment_[a-z0-9_]{1,60}", collection))))
+    llm_url, llm_key, llm_model = (get("ENRICHMENT_LLM_" + key) for key in ("URL", "KEY", "MODEL"))
+    llm = (_timeout(environ.get("PHASE4_ENRICHMENT_LLM_TIMEOUT", "15"))
+           and (not any((llm_url, llm_key, llm_model))
+                or _url(llm_url, loopback=True, query=True) and bool(llm_key and llm_model)))
+    issuer, audience, jwks = (get("OIDC_" + key) for key in ("ISSUER", "AUDIENCE", "JWKS_URL"))
+    oidc = ((not issuer or _url(issuer, loopback=True))
+            and (not (audience or jwks) or bool(audience) and _url(issuer, loopback=True) and _url(jwks, loopback=True)))
+    origins = get("CORS_ALLOWED_ORIGINS")
+    cors = not origins or all(_url(origin.strip(), origin=True, allow_http=True)
+                              and urlsplit(origin.strip()).path == "" for origin in origins.split(","))
+    audio_dir = get("CONSULTATION_AUDIO_DIR")
+    audio = not audio_dir or (Path(audio_dir).is_absolute() and ".." not in Path(audio_dir).parts
+                              and "\x00" not in audio_dir)
+    smtp = {key: environ[key] for key in SMTP_DEFAULTS if environ.get(key)}
+    smtp_valid = smtp.get("PHASE4_SMTP_SECURITY", "starttls") in ("starttls", "implicit_tls")
+    if any(key in smtp for key in SMTP_DEFAULTS if key != "PHASE4_SMTP_SECURITY"):
+        from infra.phase4.keycloak_recovery import SettingsError, realm_settings
+        try:
+            realm_settings(smtp)
+        except (SettingsError, ValueError):
+            smtp_valid = False
+    return [
+        Check("payment_configuration", bool(payment), "Offline or configured payment adapter."),
+        Check("enrichment_index_configuration", bool(qdrant), "Optional separate Qdrant collection."),
+        Check("enrichment_model_configuration", bool(llm), "Optional model endpoint, credential and model."),
+        Check("standalone_oidc_configuration", bool(oidc), "Optional standalone issuer, audience and JWKS."),
+        Check("cors_configuration", bool(cors), "Explicit HTTP(S) origins only."),
+        Check("consultation_audio_configuration", bool(audio), "Optional absolute audio storage path."),
+        Check("smtp_configuration", smtp_valid, "Optional native Keycloak SMTP transport."),
+    ]
+
+
 def _gateway(environ):
     names = ("ARVAN_GATEWAY_URL", "ARVAN_GATEWAY_API_KEY")
     directory = environ.get("CREDENTIALS_DIRECTORY", "")
@@ -99,6 +186,7 @@ def run_preflight(environ=None, *, avx2_check=check_avx2, domain_check=load_conf
         Check("ARVAN_GATEWAY_API_KEY", key_ok, "Gateway key presence and format."),
         Check("PHASE4_OIDC_ISSUER", _https(environ.get("PHASE4_OIDC_ISSUER", "")), "HTTPS OIDC issuer."),
         _vision_check(environ),
+        *optional_integration_checks(environ),
     ]
     for name in ("PHASE4_OIDC_CLIENT_ID", "API_PRODUCT_PROOF_ISSUER", "API_PRODUCT_PROOF_AUDIENCE",
                  "API_PRODUCT_PROOF_KID"):

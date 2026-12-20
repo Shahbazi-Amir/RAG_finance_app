@@ -2,6 +2,7 @@
 
 from hashlib import file_digest
 import re
+from pathlib import PurePosixPath
 import tarfile
 
 from src.phase4.release.migrations import MIGRATIONS
@@ -11,6 +12,17 @@ REQUIRED_MEMBERS = frozenset({
     "RELEASE_SHA", "infra/phase4/.env.phase4.example", "infra/phase4/docker-compose.phase4.yml",
     "infra/phase4/deploy_config.py", "infra/phase4/keycloak_recovery.py",
     "scripts/phase4/bootstrap_server.sh", "scripts/phase4/run_migrations.py",
+    "scripts/phase4/build_transfer_bundle.sh", "scripts/phase4/smoke_test.py",
+    "scripts/phase4/export_openapi.py", "scripts/phase4/sync_enrichment_index.py",
+    "scripts/phase4/import_assessment_packs.py", "apps/api/standalone.py", "apps/api/schemas.py",
+    "src/phase4/assessments/bulk_import.py",
+    "docs/phase4/openapi.json", "docs/phase4/FRONTEND_API_CONTRACT_FA.md",
+    "docs/phase4/ASSESSMENT_BULK_IMPORT_TEMPLATE.json", "docs/phase4/ASSESSMENT_BULK_IMPORT_TEMPLATE.csv",
+    "docs/phase4/PHASE4_BACKEND_FINAL_HANDOFF_FA.md", "docs/phase4/DEPLOYMENT_RUNBOOK_AVX2.md",
+    "infra/phase4/keycloak-recovery-provider/Dockerfile",
+    "infra/phase4/keycloak-recovery-provider/src/finance/recovery/VerifiedEmailGate.java",
+    "infra/phase4/keycloak-recovery-provider/src/finance/recovery/VerifiedEmailGateTest.java",
+    "infra/phase4/keycloak-recovery-provider/resources/META-INF/services/org.keycloak.authentication.AuthenticatorFactory",
     "src/phase4/release/acceptance.py", "src/phase4/release/api-catalog.compose.yml",
     "src/phase4/release/deployment-contract.txt",
     "src/phase4/release/migrations.py", "src/phase4/release/onnx_cpu.py",
@@ -21,12 +33,23 @@ REQUIRED_MEMBERS = frozenset({
 })
 
 
+def safe_member(name):
+    path = PurePosixPath(name)
+    excluded = {".tmp_domain_sources", "node_modules", ".next", ".git", "archive", "__pycache__",
+                ".codex", ".agents", ".aws", ".ssh", ".venv", ".pytest_cache", ".cline_worklog.md",
+                ".DS_Store", "id_rsa", "id_ed25519", "credentials.json", "secrets", "tmp", ".tmp"}
+    return (not path.is_absolute() and ".." not in path.parts and not excluded.intersection(path.parts)
+            and (not path.name.startswith(".env") or path.name == ".env.phase4.example")
+            and path.suffix.lower() not in {".pem", ".key", ".p12", ".pfx", ".env", ".sqlite", ".sqlite3",
+                                            ".dump", ".log", ".tmp", ".secret", ".swp", ".bak"})
+
+
 class PackError(ValueError):
     pass
 
 
 def verify_pack(path, tree=None):
-    """Return the candidate SHA after hashing required members without extraction."""
+    """Return the candidate SHA after hashing every manifest member without extraction."""
     try:
         with tarfile.open(path, "r:*") as archive:
             members = archive.getmembers()
@@ -37,8 +60,8 @@ def verify_pack(path, tree=None):
             missing -= entries.keys()
             if missing:
                 raise PackError("Missing release files: " + ", ".join(sorted(missing)))
-            if any(not entries[name].isfile() for name in REQUIRED_MEMBERS | {"SHA256SUMS"}):
-                raise PackError("Required release files must be regular files")
+            if any(not item.isfile() or not safe_member(name) for name, item in entries.items()):
+                raise PackError("Release files must be safe regular files")
             if entries["SHA256SUMS"].size > 4 * 1024 * 1024 or entries["RELEASE_SHA"].size > 128:
                 raise PackError("Oversized release metadata")
             with archive.extractfile(entries["SHA256SUMS"]) as manifest:
@@ -48,13 +71,18 @@ def verify_pack(path, tree=None):
                     if not separator or not re.fullmatch(r"[a-f0-9]{64}", digest) or name in digests:
                         raise PackError("Invalid checksum manifest")
                     digests[name] = digest
-            for name in sorted(REQUIRED_MEMBERS):
+            if set(digests) != entries.keys() - {"SHA256SUMS"}:
+                raise PackError("Checksum manifest must cover every release file")
+            for name in sorted(digests):
                 expected = digests.get(name)
                 with archive.extractfile(entries[name]) as content:
                     if file_digest(content, "sha256").hexdigest() != expected:
                         raise PackError(f"Missing or mismatched checksum: {name}")
                 if tree is not None:
-                    with (tree / name).open("rb") as extracted:
+                    file = tree / name
+                    if file.resolve() != tree.resolve() / name or not file.is_file():
+                        raise PackError(f"Extracted release file is missing or linked: {name}")
+                    with file.open("rb") as extracted:
                         if file_digest(extracted, "sha256").hexdigest() != expected:
                             raise PackError(f"Extracted release differs from archive: {name}")
             with archive.extractfile(entries["RELEASE_SHA"]) as content:

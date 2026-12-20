@@ -18,22 +18,27 @@ if [[ -z "$ref" ]]; then
 fi
 commit="$(git -C "$repo" rev-parse --verify "refs/tags/$ref^{commit}")"
 [[ -n "$output" ]] || output="./ragfinance-phase4-${commit:0:12}.tar.gz"
-python3 - "$repo" "$commit" "$output" <<'PY'
+python3 - "$repo" "$commit" "$output" "$root" <<'PY'
 from hashlib import sha256
 from io import BytesIO
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 import os
 import subprocess
 import sys
 import tarfile
 from tempfile import NamedTemporaryFile
 
-repo, commit, dest = sys.argv[1:]
+repo, commit, dest, root = sys.argv[1:]
+sys.path.insert(0, root)
+from src.phase4.release.pack import PackError, safe_member, verify_pack
 dest = Path(dest)
 allowed = (
     "AGENTS.md", "PROJECT_BRIEF.md", "apps", "src", "locks", "packages/contracts", "references/phase2",
     "infra/phase4", "infra/phase3_l1/Dockerfile.web", "infra/nb23-v4", "infra/postgres/migrations",
     "infra/arvan-staging/themes", "scripts/phase4", "docs/phase4/DEPLOYMENT_RUNBOOK_AVX2.md",
+    "docs/phase4/openapi.json", "docs/phase4/FRONTEND_API_CONTRACT_FA.md",
+    "docs/phase4/ASSESSMENT_BULK_IMPORT_TEMPLATE.json", "docs/phase4/ASSESSMENT_BULK_IMPORT_TEMPLATE.csv",
+    "docs/phase4/PHASE4_BACKEND_FINAL_HANDOFF_FA.md",
 )
 included = [path for path in allowed if subprocess.run(
     ["git", "-C", repo, "cat-file", "-e", f"{commit}:{path}"],
@@ -51,12 +56,7 @@ try:
                           stdout=subprocess.PIPE) as source:
         with tarfile.open(fileobj=source.stdout, mode="r|") as archive, tarfile.open(temp_path, "w:gz") as result:
             for entry in archive:
-                path = PurePosixPath(entry.name)
-                if (not entry.isfile() or path.is_absolute() or ".." in path.parts
-                    or any(part in {".tmp_domain_sources", "node_modules", ".next", ".git", "archive", "__pycache__"}
-                           for part in path.parts)
-                    or (path.name.startswith(".env") and path.name != ".env.phase4.example")
-                    or path.suffix.lower() in {".pem", ".key", ".p12", ".pfx", ".env", ".sqlite", ".sqlite3", ".dump"}):
+                if not entry.isfile() or not safe_member(entry.name):
                     continue
                 data = archive.extractfile(entry).read()
                 hashes[entry.name] = sha256(data).hexdigest()
@@ -73,6 +73,10 @@ try:
             result.addfile(entry, BytesIO(data))
         if source.wait():
             sys.exit("git archive failed.")
+    try:
+        verify_pack(temp_path)
+    except PackError as exc:
+        sys.exit(f"Incomplete release archive: {exc}")
     os.link(temp_path, dest)
     print(dest)
 finally:

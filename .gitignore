@@ -25,6 +25,7 @@ coverage/
 .env
 .env.*
 !.env.example
+!infra/phase4/.env.phase4.example
 *.pem
 *.key
 *.p12

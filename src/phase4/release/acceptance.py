@@ -28,9 +28,18 @@ _CASES = {
     "test_overlay_applies_to_actual_pin_when_bundle_is_available": 1,
     "test_pinned_gate_preserves_native_answer_without_legacy_claims_schema": 1,
 }
+_BACKEND_REQUIRED = frozenset({
+    "test_integrated_migrations_are_idempotent_and_verify_real_postgres",
+    "test_transfer_bundle_archives_tag_and_checksums_without_external_files",
+    "test_both_message_routes_preserve_gate", "test_smtp_only_patch_uses_tls_and_never_toggles_recovery",
+    "test_c_zarinpal", "test_reindex_publication_rollback_and_replay", "test_export_matches",
+    "test_bearer_owner_isolation", "test_signed_bff_and_bearer_share_owner_boundary",
+    "test_hundred_packs_and_collision",
+})
 _CHECKLIST = (
     "Verify the transfer archive and its extracted candidate.",
     "Prepare a clean test checkout at that same SHA; deployment archives omit the tests.",
+    "Run the complete offline phase-4 backend regression on native PostgreSQL 17 (no skips).",
     "Configure the real-model opt-in/provider settings and mount the pinned engine.",
     "Request Keycloak recovery for a disposable verified staging account and verify receipt.",
     "Record SMTP delivery and reviewer approval of Persian clarity, empathy and source fidelity.",
@@ -92,6 +101,25 @@ def verify_pytest_report(path):
         raise AcceptanceError("Acceptance requires all 48 model cases and both pinned-asset cases")
 
 
+def verify_backend_report(path):
+    try:
+        cases = list(ElementTree.parse(path).iter("testcase"))
+    except (OSError, ElementTree.ParseError):
+        raise AcceptanceError("Missing or unreadable backend pytest report") from None
+    seen = set()
+    names = set()
+    for case in cases:
+        name = case.get("name", "")
+        ident = (case.get("classname", ""), name)
+        if not name or ident in seen or any(case.find(status) is not None for status in ("failure", "error", "skipped")):
+            raise AcceptanceError("Backend regression contains a duplicate or non-passing case")
+        seen.add(ident)
+        names.add(name.partition("[")[0])
+    if not _BACKEND_REQUIRED <= names:
+        raise AcceptanceError("Backend regression is missing required release cases")
+    return len(cases)
+
+
 def verify_test_checkout(tree, candidate):
     try:
         head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=tree,
@@ -116,10 +144,23 @@ def run_acceptance(pack, target, evidence_path, tree, test_tree, *, runner=subpr
     if not (test_tree / "artifacts/nb23-v4-bundle/engine.py").is_file():
         raise AcceptanceError("The pinned engine artifact must be mounted before acceptance")
     with TemporaryDirectory(prefix="p4-acceptance-") as directory:
+        backend_report = Path(directory) / "backend.xml"
         report = Path(directory) / "pytest.xml"
+        env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
+        local_env = {key: value for key, value in env.items() if key != "PHASE4_TEST_PGLITE_MODULE"}
+        local_env["PHASE4_P1_REAL_MODEL_TEST"] = "0"
+        backend_command = [sys.executable, "-m", "pytest", "-o", "addopts=", "-k",
+                           "not test_p1_real_model_semantic_matrix", "--junitxml", str(backend_report), "tests/phase4"]
+        try:
+            backend = runner(backend_command, cwd=test_tree, env=local_env, stdout=subprocess.DEVNULL,
+                             stderr=subprocess.DEVNULL, timeout=1200)
+        except (OSError, subprocess.TimeoutExpired):
+            raise AcceptanceError("Backend regression could not run within its time budget") from None
+        backend_tests = verify_backend_report(backend_report)
+        if backend.returncode:
+            raise AcceptanceError("Backend regression did not finish successfully")
         command = [sys.executable, "-m", "pytest", "-o", "addopts=", "-k", " or ".join(_CASES),
                    "--junitxml", str(report), *_TESTS]
-        env = {key: value for key, value in os.environ.items() if key != "PYTEST_ADDOPTS"}
         try:
             completed = runner(command, cwd=test_tree, env=env, stdout=subprocess.DEVNULL,
                                stderr=subprocess.DEVNULL, timeout=1200)
@@ -128,7 +169,7 @@ def run_acceptance(pack, target, evidence_path, tree, test_tree, *, runner=subpr
         verify_pytest_report(report)
         if completed.returncode:
             raise AcceptanceError("Acceptance pytest did not finish successfully")
-    return {"ok": True, "candidate": candidate, "automated_tests": 50,
+    return {"ok": True, "candidate": candidate, "automated_tests": 50, "backend_tests": backend_tests,
             "smtp_delivery": "reviewed_evidence", "persian_tone": "reviewed_evidence"}
 
 
