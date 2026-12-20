@@ -20,6 +20,7 @@ import psycopg
 from psycopg.rows import dict_row
 
 from apps.api.routers.learning import build_learning_router
+from apps.api.routers.chat_actions import build_chat_actions_router
 from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.reviews import build_reviews_router
 from apps.api.routers.enrichment import build_enrichment_router
@@ -42,6 +43,7 @@ from src.phase4.assessments.packs import published_packs
 from src.phase4.actions.service import list_actions
 from src.phase4.orchestrator.cards import memar_card, message_finances, project_ui_cards
 from src.phase4.orchestrator.cleo import preview_financial_gate, EventConflict
+from src.phase4.orchestrator.chat_actions import chat_schema_ready, offer, proposal_text, turn_views
 from src.phase4.orchestrator.router import Orchestrator, is_hypothetical
 from src.phase4.orchestrator.understanding import claim_to_event
 from src.phase4.calculators.ledger_parser import parse_financial_declarations
@@ -127,7 +129,8 @@ _errors = (Denied, psycopg.Error, OSError)
 app.include_router(build_profile_router(_transaction, _errors, _error, include_learning=False))
 for factory in (build_learning_router, build_assessment_packs_router, build_assessments_router,
                 build_actions_router, build_admin_router, build_reviews_router, build_memar_router,
-                build_documents_router, build_enrichment_router, build_billing_router, build_support_router):
+                build_documents_router, build_enrichment_router, build_billing_router, build_support_router,
+                build_chat_actions_router):
     app.include_router(factory(_transaction, _errors, _error))
 
 
@@ -377,6 +380,15 @@ def _confirm_proposal(request, ident):
                 return None
             if proposal.get("saved"):
                 return proposal
+            if proposal.get("chat_action"):
+                from src.phase4.orchestrator.chat_actions import ChatCommandError, execute_chat_action
+                try:
+                    execute_chat_action(conn, owner, {**proposal["chat_action"], "confirmed": True})
+                except ChatCommandError as exc:
+                    if exc.status == 409:
+                        raise ProposalConflict() from exc
+                    raise
+                return proposal
             snapshot = latest_snapshot(conn, owner)
             if (snapshot["id"] if snapshot else None) != proposal["snapshot_id"]:
                 raise ProposalConflict()
@@ -435,6 +447,7 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
             payload["messages"][0]["content"] += f"\nکاربر دکمهٔ ابزار {_QUICK_TOOLS[quick]} را انتخاب کرده است."
         return transport(payload, timeout)
 
+    explicit_proposal = connected and quick is None and proposal_text(question)
     updates = parse_profile_update(question) if connected and quick is None and not parse_financial_declarations(question) else {}
     structured_tool = ("assessment_analysis" if quick == "assessment_analysis" else
                        "profile_update" if connected and quick is None and updates else None)
@@ -450,10 +463,10 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
     financial = None
     if original_connected and quick is None and not structured_tool and decision.memar_card != "profile_update":
         prior_keys = history
-        if decision.financial_claims or decision.qualitative_facts or parse_financial_declarations(question) or prior_keys:
+        if decision.financial_claims or decision.qualitative_facts or parse_financial_declarations(question) or prior_keys or explicit_proposal:
             _, financial = _transaction(request, raw, b"/v1/messages", lambda ctx: preview_financial_gate(
                 ctx["conn"], ctx["owner"], reference[1], question, prior_keys, decision))
-        if financial and not financial.get("advisory_query"):
+        if financial and not financial.get("advisory_query") and not financial.get("continue_advisory"):
             with _LOCK:
                 _REPLIES.setdefault((owner, *reference), ({
                     "kind": "arvan_staging_live_result", "contract_version": "staging.arvan_live_result.v1",
@@ -464,8 +477,16 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
     if decision.fallback_used and question.strip(" !؟?،.‌") == "سلام":
         decision = replace(decision, action="DIRECT_REPLY", intent="GREETING_SMALLTALK", standalone_query=None,
                            reply_text="سلام، خوش آمدید! چطور می‌توانم در امور مالی کمک کنم؟")
-    cards = []
+    projection = {key: financial[key] for key in ("ui_cards", "chat_actions", "positioning_question")
+                  if financial and key in financial}
+    if connected and not projection and (decision.requested_views or
+            decision.action == "CALL_RAG" and not decision.fallback_used and not structured_tool):
+        _, projection = _transaction(request, raw, b"/v1/messages", lambda ctx: turn_views(
+            ctx["conn"], ctx["owner"], reference[1], question, decision))
+    cards = list(projection.get("ui_cards", []))
     reply = decision.reply_text
+    if decision.requested_views and not cards and reply:
+        reply = "برای نمایش این نما، استفاده از پرونده در چت را فعال کنید."
     tool = decision.memar_card if connected else None
     explained = False
     proposal = None
@@ -496,15 +517,23 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
                     if detailed and detailed.get("debts_json"):
                         return None
                 if amounts:
-                    return {"id": uuid4().hex, "amounts": amounts,
-                            "snapshot_id": snapshot["id"] if snapshot else None, "expires": monotonic() + 900}
+                    snapshot_id = snapshot["id"] if snapshot else None
+                    proposal = {"id": uuid4().hex, "amounts": amounts,
+                                "snapshot_id": snapshot_id, "expires": monotonic() + 900}
+                    if chat_schema_ready(ctx["conn"]):
+                        proposal["chat_action"] = offer(ctx["conn"], ctx["owner"], proposal["id"],
+                            "confirm_financial_proposal", "تأیید ثبت در پرونده",
+                            {"snapshot_id": snapshot_id, "amounts": amounts}, confirmation=True)
+                    return proposal
                 return None
             _, proposal = _transaction(request, raw, b"/v1/messages", propose)
         if proposal:
             tool = "profile_update"
             reply = "این مقادیر برای ثبت در پرونده آماده‌اند. آن‌ها را بررسی و در صورت درستی تأیید کنید."
-            cards = [{"kind": "profile_update_proposal", "proposal_id": proposal["id"],
-                      "amounts": {field: str(value) for field, value in proposal["amounts"].items()}}]
+            cards.append({"kind": "profile_update_proposal", "proposal_id": proposal["id"],
+                          "amounts": {field: str(value) for field, value in proposal["amounts"].items()}})
+            if proposal.get("chat_action"):
+                projection.setdefault("chat_actions", []).append(proposal["chat_action"])
         elif tool == "profile_update":
             reply = "برای پیشنهاد ثبت، مبلغ دقیق و فیلد را مشخص کنید. اگر اقساط ردیف‌بندی شده‌اند، آن‌ها را در داشبورد ویرایش کنید."
         elif tool:
@@ -540,6 +569,7 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
                                          example_income_budget(question) if hypothetical else None)
         else:
             reply = _MODEL_UNAVAILABLE if os.getenv("PHASE4_PREVIEW_LLM_KEY") else _KNOWLEDGE_UNAVAILABLE
+    cards = [*projection.get("ui_cards", []), *[card for card in cards if card not in projection.get("ui_cards", [])]]
     mode = (structured_tool if structured_tool else
             "router_no_llm_key" if not os.getenv("PHASE4_PREVIEW_LLM_KEY") else
             "router_llm_fallback" if decision.fallback_used else "preview_llm")
@@ -555,6 +585,8 @@ def _preview_reply(request, raw, question, reference, history, quick, connected=
             "kind": "arvan_staging_live_result", "contract_version": "staging.arvan_live_result.v1",
             "state": "READY", "outcome": "CLARIFICATION" if decision.action == "CLARIFY" else "CONVERSATIONAL",
             "claims": [], "reply": reply, "ui_cards": project_ui_cards(cards), "cards": cards,
+            "chat_actions": projection.get("chat_actions", []),
+            "positioning_question": projection.get("positioning_question"),
             **({"financial_gate": financial, "widgets": financial.get("widgets", []),
                 "advisory_query": financial.get("advisory_query"),
                 **({"memory_updates": financial["memory_updates"]} if "memory_updates" in financial else {})} if financial else {}),

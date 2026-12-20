@@ -613,14 +613,25 @@ class ArvanLiveDispatch:
                 raise TimeoutError()
             return entry[0]
 
+    @staticmethod
+    def _owner_projection(result, financial, cards):
+        if result["state"] != "READY" or result.get("reply") == OUT_OF_SCOPE_REPLY:
+            return result
+        if financial:
+            result = {**result, "financial_gate": financial}
+            for field in ("memory_updates", "chat_actions", "positioning_question"):
+                if field in financial:
+                    result[field] = financial[field]
+        projected = [*(financial or {}).get("ui_cards", []), *(cards or [])]
+        if projected:
+            result = {**result, "ui_cards": projected}
+        return result
+
     def _save_ready(self, key, binding, message_id, result, metadata):
         with self.lock:
             cards = self.attempt_cards.get(key)
             financial = self.attempt_financial.get(key)
-        if financial:
-            result = {**result, "financial_gate": financial, **({"memory_updates": financial["memory_updates"]} if "memory_updates" in financial else {})}
-        if cards:
-            result = {**result, "ui_cards": cards}
+        result = self._owner_projection(result, financial, cards)
         with self._measure(binding, "save_ms"):
             self.store.save(binding, message_id, result, metadata, deadline=self._deadline(key))
 
@@ -751,6 +762,10 @@ class ArvanLiveDispatch:
             if self._is_cancelled(key):
                 self._finish(key, self._result("UNKNOWN"), reason="USER_CANCELLED")
                 return
+            if decision is not None and decision.intent == "OUT_OF_SCOPE":
+                with self.lock:
+                    self.attempt_cards.pop(key, None)
+                local_reply = None
             if financial_gate is not None:
                 financial = financial_gate(decision)
                 if financial:
@@ -762,6 +777,8 @@ class ArvanLiveDispatch:
                         decision = replace(decision, action="CALL_RAG", intent="FINANCIAL_KB",
                                            standalone_query=financial["advisory_query"], retrieval_queries=())
                         # Owner-specific mixed turns cannot enter the shared answer cache.
+                        summary = summary or "درخواست مالی شخصی در همین نوبت بررسی شد."
+                    elif financial.get("continue_advisory") and decision.action == "CALL_RAG":
                         summary = summary or "درخواست مالی شخصی در همین نوبت بررسی شد."
                     else:
                         result = {"state": "READY", "outcome": "CLARIFICATION" if financial.get("clarification") else "CONVERSATIONAL",
@@ -1133,10 +1150,7 @@ class ArvanLiveDispatch:
                 review_reason = error_kind = provider_http_status = None
             cards = self.attempt_cards.pop(key, None)
             financial = self.attempt_financial.pop(key, None)
-            if financial:
-                result = {**result, "financial_gate": financial, **({"memory_updates": financial["memory_updates"]} if "memory_updates" in financial else {})}
-            if cards and result["state"] == "READY":
-                result = {**result, "ui_cards": cards}
+            result = self._owner_projection(result, financial, cards)
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))
             if not self.closed:
                 if len(self.results) >= MAX_RESULTS:

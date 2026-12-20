@@ -82,6 +82,28 @@ def _literal_candidates(text):
                 yield start, end, raw
 
 
+# Offline product commands are explicit, bounded utterances. General dialogue remains routed.
+_VIEW_COMMANDS = (
+    ("financial_health_summary", r"(?:وضعیت مالی(?:م| من)?|سلامت مالی(?:م| من)?|خلاصه مالی(?:م| من)?)"),
+    ("competency_ladder", r"(?:پلکان توانمندی(?: مالی)?(?: من)?|پله مالی(?:م| من)?)"),
+    ("coaching_roadmap", r"(?:نقشه راه(?:م| من)?|برنامه مالی(?:م| من)?)"),
+    ("checkin_progress", r"(?:گزارش پیشرفت(?: و چک این)?(?: من)?|چک این(?: من|م)?)"),
+    ("action_checklist", r"(?:اقدام(?: های)?(?: این هفته| ۳۰ روزه)(?: ام|م| من)?|فهرست اقدام(?: ها)?(?:یم|ی من)?)"),
+    ("ledger_summary", r"(?:تراکنش(?: های)?(?: این ماه)(?:م| من)?|دفتر تراکنش(?: من)?)"),
+    ("plan_quota_status", r"(?:سهمیه(?: و پلن)?(?:م| من)?|پلن(?: و سهمیه)?(?:م| من)?)"),
+    ("consultation_package_preview", r"(?:پرونده ?ام رو بفرست برای دکتر(?: مشاور)?|پکیج مشاوره(?: دکتر)?|درخواست مشاوره(?: دکتر)?)"),
+    ("assessment_card", r"(?:(?:یه |یک )?آزمون مالی(?: برام بیار)?|ادامه آزمون(?: مالی)?)"),
+    ("learning_recommendation", r"(?:کدوم درس رو بخونم|درس (?:بعدی|پیشنهادی)(?: من)?)"),
+)
+_VIEW_SUFFIX = r"(?: (?:رو|را))?(?: (?:نشون بده|نشان بده|چطوره|چگونه است|چیه|چیست|چقدر مونده|چقدر مانده))?"
+
+
+def offline_views(question):
+    text = _normalized_command(question)
+    text = " ".join(re.sub(r"[َُِّْٔ؟?!.،]", "", text).split())
+    return tuple(view for view, pattern in _VIEW_COMMANDS if re.fullmatch(pattern + _VIEW_SUFFIX, text))
+
+
 class DeterministicTurnUnderstandingProvider:
     """Offline financial grammar, with conservative ownership and advisory separation."""
     def route(self, question, turns=(), *, trace_id=None):
@@ -93,6 +115,10 @@ class DeterministicTurnUnderstandingProvider:
                                        fallback_used=True)
         if is_hypothetical(question):
             return default
+        views = offline_views(question)
+        if views:
+            return OrchestratorDecision("DIRECT_REPLY", "COACH_VIEW", reply_text="نمای درخواستی آماده است.",
+                                        requested_views=views, fallback_used=True)
         from .qualitative import offline_facts
         facts = offline_facts(question)
         if facts:

@@ -100,7 +100,7 @@ def _live(conn, owner, evidence, roadmap, previous, now):
     }
 
 
-def _checkin(conn, owner, *, record):
+def _checkin(conn, owner, *, record, include_roadmap=False):
     lock_owner(conn, owner)
     evidence = load_evidence(conn, owner)
     roadmap = refresh_roadmap(conn, owner, evidence=evidence)
@@ -111,7 +111,8 @@ def _checkin(conn, owner, *, record):
     now = conn.execute("SELECT clock_timestamp() AS now").fetchone()["now"]
     live = _live(conn, owner, evidence, roadmap, previous, now)
     if not record:
-        return {**live, "id": None, "created_at": None}
+        return {**live, "id": None, "created_at": None,
+                **({"roadmap": roadmap} if include_roadmap else {})}
     # A retry with the same evidence in the same week replays its original delta.
     # A changed profile or action state can be checked in immediately.
     signature = [evidence.snapshot["id"] if evidence.snapshot else None, evidence.memory["revision"],
@@ -144,13 +145,15 @@ def record_checkin(conn, owner):
     return _checkin(conn, owner, record=True)
 
 
-def build_coaching_brief(conn, owner_id):
-    """Project coaching evidence without user-authored text or personal identifiers."""
-    if not preferences(conn, owner_id)["profile_enabled"]:
+def build_coaching_brief(conn, owner_id, *, include_owner_cards=False, respect_preference=True):
+    """Keep the default LLM projection coarse and allow private UI to use the same snapshot."""
+    if respect_preference and not preferences(conn, owner_id)["profile_enabled"]:
         return None
-    checkin = get_checkin(conn, owner_id)
+    checkin = _checkin(conn, owner_id, record=False, include_roadmap=include_owner_cards)
+    roadmap = checkin.pop("roadmap", None)
     action = checkin["next_best_action"]
     return {
+        **({"roadmap": roadmap, "checkin": checkin} if include_owner_cards else {}),
         "competency_step": checkin["competency_step"],
         "progress_delta": checkin["progress_delta"],
         "summary_text": checkin["summary_text"],

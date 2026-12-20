@@ -1,6 +1,28 @@
 {
   "components": {
     "schemas": {
+      "ActionChecklistCard": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/CoachingAction"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "kind": {
+            "const": "action_checklist",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "items"
+        ],
+        "title": "ActionChecklistCard",
+        "type": "object"
+      },
       "ActionInput": {
         "properties": {
           "category": {
@@ -303,6 +325,205 @@
           "submitted_result"
         ],
         "title": "Assessment",
+        "type": "object"
+      },
+      "AssessmentChoice": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "AssessmentChoice",
+        "type": "object"
+      },
+      "AssessmentOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "answer_assessment_step",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/AssessmentStep"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "AssessmentOffer",
+        "type": "object"
+      },
+      "AssessmentStep": {
+        "additionalProperties": false,
+        "properties": {
+          "choice_id": {
+            "title": "Choice Id",
+            "type": "string"
+          },
+          "pack_code": {
+            "title": "Pack Code",
+            "type": "string"
+          },
+          "question_id": {
+            "title": "Question Id",
+            "type": "string"
+          },
+          "revision": {
+            "minimum": 0,
+            "title": "Revision",
+            "type": "integer"
+          },
+          "version_code": {
+            "title": "Version Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack_code",
+          "version_code",
+          "revision",
+          "question_id",
+          "choice_id"
+        ],
+        "title": "AssessmentStep",
+        "type": "object"
+      },
+      "AssessmentStepCard": {
+        "properties": {
+          "kind": {
+            "const": "assessment_card",
+            "title": "Kind",
+            "type": "string"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AssessmentStepCardData"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "step"
+        ],
+        "title": "AssessmentStepCard",
+        "type": "object"
+      },
+      "AssessmentStepCardData": {
+        "properties": {
+          "answered": {
+            "title": "Answered",
+            "type": "integer"
+          },
+          "choices": {
+            "items": {
+              "$ref": "#/components/schemas/AssessmentChoice"
+            },
+            "title": "Choices",
+            "type": "array"
+          },
+          "pack_code": {
+            "title": "Pack Code",
+            "type": "string"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "question_text": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Text"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "submitted": {
+            "title": "Submitted",
+            "type": "boolean"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          },
+          "version_code": {
+            "title": "Version Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "pack_code",
+          "version_code",
+          "title",
+          "revision",
+          "answered",
+          "total",
+          "submitted",
+          "question_id",
+          "question_text",
+          "choices"
+        ],
+        "title": "AssessmentStepCardData",
         "type": "object"
       },
       "Asset": {
@@ -777,6 +998,172 @@
         "title": "Chapter",
         "type": "object"
       },
+      "ChatActionResult": {
+        "properties": {
+          "action_type": {
+            "enum": [
+              "toggle_action_task",
+              "promote_roadmap_item",
+              "update_roadmap_item_status",
+              "record_checkin",
+              "answer_assessment_step",
+              "submit_consultation_request",
+              "complete_lesson_step",
+              "confirm_financial_proposal"
+            ],
+            "title": "Action Type",
+            "type": "string"
+          },
+          "next_chat_actions": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "answer_assessment_step": "#/components/schemas/AssessmentOffer",
+                  "complete_lesson_step": "#/components/schemas/LessonOffer",
+                  "confirm_financial_proposal": "#/components/schemas/ProposalOffer",
+                  "promote_roadmap_item": "#/components/schemas/PromoteOffer",
+                  "record_checkin": "#/components/schemas/CheckinOffer",
+                  "submit_consultation_request": "#/components/schemas/ConsultationOffer",
+                  "toggle_action_task": "#/components/schemas/ToggleOffer",
+                  "update_roadmap_item_status": "#/components/schemas/StatusOffer"
+                },
+                "propertyName": "action_type"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ToggleOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/PromoteOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/StatusOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/CheckinOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/AssessmentOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/ConsultationOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/LessonOffer"
+                },
+                {
+                  "$ref": "#/components/schemas/ProposalOffer"
+                }
+              ]
+            },
+            "title": "Next Chat Actions",
+            "type": "array"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "refreshed_cards": {
+            "items": {
+              "discriminator": {
+                "mapping": {
+                  "action_checklist": "#/components/schemas/ActionChecklistCard",
+                  "assessment_card": "#/components/schemas/AssessmentStepCard",
+                  "checkin_progress": "#/components/schemas/CheckinCard",
+                  "coaching_roadmap": "#/components/schemas/RoadmapCard",
+                  "competency_ladder": "#/components/schemas/CompetencyLadderCard",
+                  "consultation_package_preview": "#/components/schemas/ConsultationPreviewCard",
+                  "financial_health_summary": "#/components/schemas/FinancialHealthCard",
+                  "learning_recommendation": "#/components/schemas/LearningRecommendationCard",
+                  "ledger_summary": "#/components/schemas/LedgerSummaryCard",
+                  "plan_quota_status": "#/components/schemas/PlanQuotaCard"
+                },
+                "propertyName": "kind"
+              },
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/FinancialHealthCard"
+                },
+                {
+                  "$ref": "#/components/schemas/CompetencyLadderCard"
+                },
+                {
+                  "$ref": "#/components/schemas/RoadmapCard"
+                },
+                {
+                  "$ref": "#/components/schemas/CheckinCard"
+                },
+                {
+                  "$ref": "#/components/schemas/ActionChecklistCard"
+                },
+                {
+                  "$ref": "#/components/schemas/LedgerSummaryCard"
+                },
+                {
+                  "$ref": "#/components/schemas/AssessmentStepCard"
+                },
+                {
+                  "$ref": "#/components/schemas/LearningRecommendationCard"
+                },
+                {
+                  "$ref": "#/components/schemas/ConsultationPreviewCard"
+                },
+                {
+                  "$ref": "#/components/schemas/PlanQuotaCard"
+                }
+              ]
+            },
+            "title": "Refreshed Cards",
+            "type": "array"
+          },
+          "result": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CoachingAction"
+              },
+              {
+                "$ref": "#/components/schemas/RoadmapItem"
+              },
+              {
+                "$ref": "#/components/schemas/CoachingCheckin"
+              },
+              {
+                "$ref": "#/components/schemas/ChatAssessmentSaved"
+              },
+              {
+                "$ref": "#/components/schemas/ReviewCard"
+              },
+              {
+                "$ref": "#/components/schemas/ChatConsultationIncomplete"
+              },
+              {
+                "$ref": "#/components/schemas/ChatLessonSaved"
+              },
+              {
+                "$ref": "#/components/schemas/ChatProfileSaved"
+              },
+              {
+                "$ref": "#/components/schemas/Transaction"
+              }
+            ],
+            "title": "Result"
+          },
+          "summary_fa": {
+            "title": "Summary Fa",
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "action_type",
+          "summary_fa",
+          "result",
+          "refreshed_cards",
+          "next_chat_actions"
+        ],
+        "title": "ChatActionResult",
+        "type": "object"
+      },
       "ChatAssessmentLink": {
         "properties": {
           "assessment": {
@@ -797,6 +1184,54 @@
           "assessment"
         ],
         "title": "ChatAssessmentLink",
+        "type": "object"
+      },
+      "ChatAssessmentSaved": {
+        "properties": {
+          "answers_json": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Answers Json",
+            "type": "object"
+          },
+          "computed_result_json": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Computed Result Json"
+          },
+          "revision": {
+            "title": "Revision",
+            "type": "integer"
+          },
+          "status": {
+            "enum": [
+              "draft",
+              "submitted"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "version_code": {
+            "title": "Version Code",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version_code",
+          "status",
+          "revision",
+          "answers_json",
+          "computed_result_json"
+        ],
+        "title": "ChatAssessmentSaved",
         "type": "object"
       },
       "ChatAssessmentState": {
@@ -854,6 +1289,174 @@
           "result"
         ],
         "title": "ChatAssessmentState",
+        "type": "object"
+      },
+      "ChatConsultationIncomplete": {
+        "properties": {
+          "error": {
+            "const": "profile_incomplete",
+            "title": "Error",
+            "type": "string"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          }
+        },
+        "required": [
+          "error",
+          "missing_fields"
+        ],
+        "title": "ChatConsultationIncomplete",
+        "type": "object"
+      },
+      "ChatLessonSaved": {
+        "properties": {
+          "course": {
+            "title": "Course",
+            "type": "string"
+          },
+          "lesson": {
+            "title": "Lesson",
+            "type": "string"
+          },
+          "score": {
+            "title": "Score",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "course",
+          "lesson",
+          "score"
+        ],
+        "title": "ChatLessonSaved",
+        "type": "object"
+      },
+      "ChatProfileSaved": {
+        "properties": {
+          "computed_metrics": {
+            "additionalProperties": true,
+            "title": "Computed Metrics",
+            "type": "object"
+          },
+          "created_at": {
+            "title": "Created At",
+            "type": "string"
+          },
+          "currency_input_unit": {
+            "title": "Currency Input Unit",
+            "type": "string"
+          },
+          "emergency_fund_toman": {
+            "title": "Emergency Fund Toman",
+            "type": "integer"
+          },
+          "formula_version": {
+            "title": "Formula Version",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "monthly_expenses_toman": {
+            "title": "Monthly Expenses Toman",
+            "type": "integer"
+          },
+          "monthly_income_toman": {
+            "title": "Monthly Income Toman",
+            "type": "integer"
+          },
+          "monthly_installments_toman": {
+            "title": "Monthly Installments Toman",
+            "type": "integer"
+          },
+          "updated_at": {
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "monthly_income_toman",
+          "monthly_expenses_toman",
+          "monthly_installments_toman",
+          "emergency_fund_toman",
+          "currency_input_unit",
+          "formula_version",
+          "computed_metrics",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "ChatProfileSaved",
+        "type": "object"
+      },
+      "CheckinCard": {
+        "properties": {
+          "checkin": {
+            "$ref": "#/components/schemas/CoachingCheckin"
+          },
+          "kind": {
+            "const": "checkin_progress",
+            "title": "Kind",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "checkin"
+        ],
+        "title": "CheckinCard",
+        "type": "object"
+      },
+      "CheckinOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "record_checkin",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/StrictModel"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "CheckinOffer",
         "type": "object"
       },
       "ChecklistTask": {
@@ -1196,6 +1799,49 @@
         "title": "CoachingRoadmap",
         "type": "object"
       },
+      "CompetencyLadderCard": {
+        "properties": {
+          "current": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Current"
+          },
+          "focus": {
+            "title": "Focus",
+            "type": "string"
+          },
+          "kind": {
+            "const": "competency_ladder",
+            "title": "Kind",
+            "type": "string"
+          },
+          "next": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next"
+          }
+        },
+        "required": [
+          "kind",
+          "current",
+          "next",
+          "focus"
+        ],
+        "title": "CompetencyLadderCard",
+        "type": "object"
+      },
       "ConsultationAssessment": {
         "properties": {
           "pack_code": {
@@ -1415,6 +2061,52 @@
         "title": "ConsultationMemory",
         "type": "object"
       },
+      "ConsultationOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "submit_consultation_request",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/ConsultationRequest"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "ConsultationOffer",
+        "type": "object"
+      },
       "ConsultationPackage": {
         "properties": {
           "assessments": {
@@ -1454,6 +2146,91 @@
           "assessments"
         ],
         "title": "ConsultationPackage",
+        "type": "object"
+      },
+      "ConsultationPreviewCard": {
+        "properties": {
+          "financial_status": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ConsultationFinancialStatus"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "has_base_assessment": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Has Base Assessment"
+          },
+          "kind": {
+            "const": "consultation_package_preview",
+            "title": "Kind",
+            "type": "string"
+          },
+          "missing_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Missing Fields",
+            "type": "array"
+          },
+          "primary_concern": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Primary Concern"
+          },
+          "ready": {
+            "title": "Ready",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "kind",
+          "ready",
+          "missing_fields",
+          "financial_status",
+          "has_base_assessment",
+          "primary_concern"
+        ],
+        "title": "ConsultationPreviewCard",
+        "type": "object"
+      },
+      "ConsultationRequest": {
+        "additionalProperties": false,
+        "properties": {
+          "concern": {
+            "maxLength": 500,
+            "minLength": 1,
+            "title": "Concern",
+            "type": "string"
+          },
+          "question": {
+            "maxLength": 2000,
+            "minLength": 1,
+            "title": "Question",
+            "type": "string"
+          }
+        },
+        "required": [
+          "question",
+          "concern"
+        ],
+        "title": "ConsultationRequest",
         "type": "object"
       },
       "Contact": {
@@ -2486,6 +3263,79 @@
         "title": "FinancialGaps",
         "type": "object"
       },
+      "FinancialHealthCard": {
+        "properties": {
+          "debt_ratio": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Debt Ratio"
+          },
+          "emergency_months": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emergency Months"
+          },
+          "health_score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Health Score"
+          },
+          "kind": {
+            "const": "financial_health_summary",
+            "title": "Kind",
+            "type": "string"
+          },
+          "monthly_cashflow_toman": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Monthly Cashflow Toman"
+          },
+          "three_funds": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ThreeFunds"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "monthly_cashflow_toman",
+          "health_score",
+          "debt_ratio",
+          "emergency_months",
+          "three_funds"
+        ],
+        "title": "FinancialHealthCard",
+        "type": "object"
+      },
       "FinancialMetrics": {
         "properties": {
           "dti": {
@@ -2550,21 +3400,39 @@
         "type": "object"
       },
       "FinancialProposal": {
+        "additionalProperties": false,
         "properties": {
           "amounts": {
             "additionalProperties": {
-              "type": "string"
+              "minimum": 0,
+              "type": "integer"
+            },
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "monthly_income",
+                "monthly_expenses",
+                "monthly_installments",
+                "emergency_fund"
+              ]
             },
             "title": "Amounts",
             "type": "object"
           },
-          "snapshot": {
-            "title": "Snapshot",
-            "type": "integer"
+          "snapshot_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snapshot Id"
           }
         },
         "required": [
-          "snapshot",
+          "snapshot_id",
           "amounts"
         ],
         "title": "FinancialProposal",
@@ -3166,6 +4034,131 @@
         "title": "LearningDashboard",
         "type": "object"
       },
+      "LearningRecommendationCard": {
+        "properties": {
+          "course_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Course Code"
+          },
+          "kind": {
+            "const": "learning_recommendation",
+            "title": "Kind",
+            "type": "string"
+          },
+          "lesson": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Lesson"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "worksheet_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Worksheet Code"
+          }
+        },
+        "required": [
+          "kind",
+          "lesson",
+          "course_code",
+          "worksheet_code"
+        ],
+        "title": "LearningRecommendationCard",
+        "type": "object"
+      },
+      "LedgerProposal": {
+        "additionalProperties": false,
+        "properties": {
+          "account": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Account"
+          },
+          "amount_toman": {
+            "title": "Amount Toman",
+            "type": "integer"
+          },
+          "category": {
+            "title": "Category",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "direction": {
+            "enum": [
+              "income",
+              "expense"
+            ],
+            "title": "Direction",
+            "type": "string"
+          },
+          "occurred_at": {
+            "title": "Occurred At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "direction",
+          "amount_toman",
+          "occurred_at",
+          "category",
+          "description",
+          "account"
+        ],
+        "title": "LedgerProposal",
+        "type": "object"
+      },
+      "LedgerSummaryCard": {
+        "properties": {
+          "kind": {
+            "const": "ledger_summary",
+            "title": "Kind",
+            "type": "string"
+          },
+          "monthly": {
+            "$ref": "#/components/schemas/MonthlyLedger"
+          },
+          "recent": {
+            "items": {
+              "$ref": "#/components/schemas/Transaction"
+            },
+            "title": "Recent",
+            "type": "array"
+          }
+        },
+        "required": [
+          "kind",
+          "monthly",
+          "recent"
+        ],
+        "title": "LedgerSummaryCard",
+        "type": "object"
+      },
       "Lesson": {
         "properties": {
           "code": {
@@ -3214,6 +4207,52 @@
           "completed"
         ],
         "title": "Lesson",
+        "type": "object"
+      },
+      "LessonOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "complete_lesson_step",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/LessonStep"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "LessonOffer",
         "type": "object"
       },
       "LessonReference": {
@@ -3309,6 +4348,25 @@
           "locator"
         ],
         "title": "LessonSource",
+        "type": "object"
+      },
+      "LessonStep": {
+        "additionalProperties": false,
+        "properties": {
+          "course": {
+            "title": "Course",
+            "type": "string"
+          },
+          "lesson": {
+            "title": "Lesson",
+            "type": "string"
+          }
+        },
+        "required": [
+          "course",
+          "lesson"
+        ],
+        "title": "LessonStep",
         "type": "object"
       },
       "Membership": {
@@ -3589,6 +4647,39 @@
           "completed"
         ],
         "title": "Module",
+        "type": "object"
+      },
+      "MonthlyLedger": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "expense_toman": {
+            "title": "Expense Toman",
+            "type": "integer"
+          },
+          "income_toman": {
+            "title": "Income Toman",
+            "type": "integer"
+          },
+          "month": {
+            "title": "Month",
+            "type": "string"
+          },
+          "net_toman": {
+            "title": "Net Toman",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "month",
+          "income_toman",
+          "expense_toman",
+          "net_toman",
+          "count"
+        ],
+        "title": "MonthlyLedger",
         "type": "object"
       },
       "NextBestAction": {
@@ -4233,6 +5324,34 @@
         "title": "Plan",
         "type": "object"
       },
+      "PlanQuotaCard": {
+        "properties": {
+          "kind": {
+            "const": "plan_quota_status",
+            "title": "Kind",
+            "type": "string"
+          },
+          "remaining_questions": {
+            "title": "Remaining Questions",
+            "type": "integer"
+          },
+          "remaining_tokens": {
+            "title": "Remaining Tokens",
+            "type": "integer"
+          },
+          "usage": {
+            "$ref": "#/components/schemas/Usage"
+          }
+        },
+        "required": [
+          "kind",
+          "usage",
+          "remaining_questions",
+          "remaining_tokens"
+        ],
+        "title": "PlanQuotaCard",
+        "type": "object"
+      },
       "Preferences": {
         "properties": {
           "answer_style": {
@@ -4859,6 +5978,106 @@
         "title": "ProgressDelta",
         "type": "object"
       },
+      "PromoteOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "promote_roadmap_item",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/RoadmapTarget"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "PromoteOffer",
+        "type": "object"
+      },
+      "ProposalOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "confirm_financial_proposal",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/FinancialProposal"
+              },
+              {
+                "$ref": "#/components/schemas/LedgerProposal"
+              }
+            ],
+            "title": "Payload"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "ProposalOffer",
+        "type": "object"
+      },
       "Provenance": {
         "properties": {
           "revision": {
@@ -5330,6 +6549,35 @@
         "title": "ReviewNote",
         "type": "object"
       },
+      "RoadmapCard": {
+        "properties": {
+          "kind": {
+            "const": "coaching_roadmap",
+            "title": "Kind",
+            "type": "string"
+          },
+          "next_best_action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/NextBestAction"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "roadmap": {
+            "$ref": "#/components/schemas/CoachingRoadmap"
+          }
+        },
+        "required": [
+          "kind",
+          "roadmap",
+          "next_best_action"
+        ],
+        "title": "RoadmapCard",
+        "type": "object"
+      },
       "RoadmapItem": {
         "properties": {
           "bucket": {
@@ -5467,6 +6715,46 @@
         "title": "RoadmapItem",
         "type": "object"
       },
+      "RoadmapStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "completed",
+              "dismissed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id",
+          "status"
+        ],
+        "title": "RoadmapStatus",
+        "type": "object"
+      },
+      "RoadmapTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "item_id": {
+            "format": "uuid",
+            "title": "Item Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "item_id"
+        ],
+        "title": "RoadmapTarget",
+        "type": "object"
+      },
       "SnapshotDeltaWidget": {
         "properties": {
           "event_type": {
@@ -5547,6 +6835,58 @@
           "score_change"
         ],
         "title": "SnapshotDeltaWidget",
+        "type": "object"
+      },
+      "StatusOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "update_roadmap_item_status",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/RoadmapStatus"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "StatusOffer",
+        "type": "object"
+      },
+      "StrictModel": {
+        "additionalProperties": false,
+        "properties": {},
+        "title": "StrictModel",
         "type": "object"
       },
       "Subscription": {
@@ -5774,6 +7114,72 @@
         "title": "Ticket",
         "type": "object"
       },
+      "ToggleOffer": {
+        "additionalProperties": false,
+        "properties": {
+          "action_id": {
+            "pattern": "^offer-[a-f0-9]{64}$",
+            "title": "Action Id",
+            "type": "string"
+          },
+          "action_type": {
+            "const": "toggle_action_task",
+            "title": "Action Type",
+            "type": "string"
+          },
+          "confirmed": {
+            "default": false,
+            "title": "Confirmed",
+            "type": "boolean"
+          },
+          "idempotency_key": {
+            "pattern": "^cg3-[a-f0-9]{64}$",
+            "title": "Idempotency Key",
+            "type": "string"
+          },
+          "label_fa": {
+            "title": "Label Fa",
+            "type": "string"
+          },
+          "payload": {
+            "$ref": "#/components/schemas/ToggleTask"
+          },
+          "requires_confirmation": {
+            "title": "Requires Confirmation",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_id",
+          "label_fa",
+          "idempotency_key",
+          "requires_confirmation",
+          "action_type",
+          "payload"
+        ],
+        "title": "ToggleOffer",
+        "type": "object"
+      },
+      "ToggleTask": {
+        "additionalProperties": false,
+        "properties": {
+          "action_task_id": {
+            "pattern": "^[a-f0-9]{32}$",
+            "title": "Action Task Id",
+            "type": "string"
+          },
+          "is_completed": {
+            "title": "Is Completed",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "action_task_id",
+          "is_completed"
+        ],
+        "title": "ToggleTask",
+        "type": "object"
+      },
       "Transaction": {
         "properties": {
           "account": {
@@ -5902,6 +7308,59 @@
       },
       "TurnResult": {
         "properties": {
+          "chat_actions": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "answer_assessment_step": "#/components/schemas/AssessmentOffer",
+                      "complete_lesson_step": "#/components/schemas/LessonOffer",
+                      "confirm_financial_proposal": "#/components/schemas/ProposalOffer",
+                      "promote_roadmap_item": "#/components/schemas/PromoteOffer",
+                      "record_checkin": "#/components/schemas/CheckinOffer",
+                      "submit_consultation_request": "#/components/schemas/ConsultationOffer",
+                      "toggle_action_task": "#/components/schemas/ToggleOffer",
+                      "update_roadmap_item_status": "#/components/schemas/StatusOffer"
+                    },
+                    "propertyName": "action_type"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ToggleOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PromoteOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/StatusOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CheckinOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AssessmentOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsultationOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LessonOffer"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ProposalOffer"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Chat Actions"
+          },
           "clarification": {
             "anyOf": [
               {
@@ -5953,9 +7412,82 @@
             "default": null,
             "title": "Needs Snapshot"
           },
+          "positioning_question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Positioning Question"
+          },
           "reply": {
             "title": "Reply",
             "type": "string"
+          },
+          "ui_cards": {
+            "anyOf": [
+              {
+                "items": {
+                  "discriminator": {
+                    "mapping": {
+                      "action_checklist": "#/components/schemas/ActionChecklistCard",
+                      "assessment_card": "#/components/schemas/AssessmentStepCard",
+                      "checkin_progress": "#/components/schemas/CheckinCard",
+                      "coaching_roadmap": "#/components/schemas/RoadmapCard",
+                      "competency_ladder": "#/components/schemas/CompetencyLadderCard",
+                      "consultation_package_preview": "#/components/schemas/ConsultationPreviewCard",
+                      "financial_health_summary": "#/components/schemas/FinancialHealthCard",
+                      "learning_recommendation": "#/components/schemas/LearningRecommendationCard",
+                      "ledger_summary": "#/components/schemas/LedgerSummaryCard",
+                      "plan_quota_status": "#/components/schemas/PlanQuotaCard"
+                    },
+                    "propertyName": "kind"
+                  },
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/FinancialHealthCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CompetencyLadderCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/RoadmapCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/CheckinCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ActionChecklistCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LedgerSummaryCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/AssessmentStepCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/LearningRecommendationCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ConsultationPreviewCard"
+                    },
+                    {
+                      "$ref": "#/components/schemas/PlanQuotaCard"
+                    }
+                  ]
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Ui Cards"
           },
           "widgets": {
             "items": {
@@ -5986,6 +7518,49 @@
           "widgets"
         ],
         "title": "TurnResult",
+        "type": "object"
+      },
+      "Usage": {
+        "properties": {
+          "period_end": {
+            "title": "Period End",
+            "type": "string"
+          },
+          "period_start": {
+            "title": "Period Start",
+            "type": "string"
+          },
+          "plan": {
+            "$ref": "#/components/schemas/Plan"
+          },
+          "questions": {
+            "title": "Questions",
+            "type": "integer"
+          },
+          "subscription": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Subscription"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "tokens": {
+            "title": "Tokens",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "plan",
+          "period_start",
+          "period_end",
+          "questions",
+          "tokens",
+          "subscription"
+        ],
+        "title": "Usage",
         "type": "object"
       },
       "UserSummary": {
@@ -16453,6 +18028,336 @@
         ]
       }
     },
+    "/v1/coach/chat-actions/execute": {
+      "post": {
+        "operationId": "post_v1_coach_chat_actions_execute",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "discriminator": {
+                  "mapping": {
+                    "answer_assessment_step": "#/components/schemas/AssessmentOffer",
+                    "complete_lesson_step": "#/components/schemas/LessonOffer",
+                    "confirm_financial_proposal": "#/components/schemas/ProposalOffer",
+                    "promote_roadmap_item": "#/components/schemas/PromoteOffer",
+                    "record_checkin": "#/components/schemas/CheckinOffer",
+                    "submit_consultation_request": "#/components/schemas/ConsultationOffer",
+                    "toggle_action_task": "#/components/schemas/ToggleOffer",
+                    "update_roadmap_item_status": "#/components/schemas/StatusOffer"
+                  },
+                  "propertyName": "action_type"
+                },
+                "oneOf": [
+                  {
+                    "$ref": "#/components/schemas/ToggleOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/PromoteOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/StatusOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/CheckinOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/AssessmentOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ConsultationOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/LessonOffer"
+                  },
+                  {
+                    "$ref": "#/components/schemas/ProposalOffer"
+                  }
+                ]
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "action_type": {
+                      "enum": [
+                        "toggle_action_task",
+                        "promote_roadmap_item",
+                        "update_roadmap_item_status",
+                        "record_checkin",
+                        "answer_assessment_step",
+                        "submit_consultation_request",
+                        "complete_lesson_step",
+                        "confirm_financial_proposal"
+                      ],
+                      "title": "Action Type",
+                      "type": "string"
+                    },
+                    "next_chat_actions": {
+                      "items": {
+                        "discriminator": {
+                          "mapping": {
+                            "answer_assessment_step": "#/components/schemas/AssessmentOffer",
+                            "complete_lesson_step": "#/components/schemas/LessonOffer",
+                            "confirm_financial_proposal": "#/components/schemas/ProposalOffer",
+                            "promote_roadmap_item": "#/components/schemas/PromoteOffer",
+                            "record_checkin": "#/components/schemas/CheckinOffer",
+                            "submit_consultation_request": "#/components/schemas/ConsultationOffer",
+                            "toggle_action_task": "#/components/schemas/ToggleOffer",
+                            "update_roadmap_item_status": "#/components/schemas/StatusOffer"
+                          },
+                          "propertyName": "action_type"
+                        },
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/ToggleOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/PromoteOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/StatusOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/CheckinOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/AssessmentOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ConsultationOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/LessonOffer"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ProposalOffer"
+                          }
+                        ]
+                      },
+                      "title": "Next Chat Actions",
+                      "type": "array"
+                    },
+                    "ok": {
+                      "title": "Ok",
+                      "type": "boolean"
+                    },
+                    "refreshed_cards": {
+                      "items": {
+                        "discriminator": {
+                          "mapping": {
+                            "action_checklist": "#/components/schemas/ActionChecklistCard",
+                            "assessment_card": "#/components/schemas/AssessmentStepCard",
+                            "checkin_progress": "#/components/schemas/CheckinCard",
+                            "coaching_roadmap": "#/components/schemas/RoadmapCard",
+                            "competency_ladder": "#/components/schemas/CompetencyLadderCard",
+                            "consultation_package_preview": "#/components/schemas/ConsultationPreviewCard",
+                            "financial_health_summary": "#/components/schemas/FinancialHealthCard",
+                            "learning_recommendation": "#/components/schemas/LearningRecommendationCard",
+                            "ledger_summary": "#/components/schemas/LedgerSummaryCard",
+                            "plan_quota_status": "#/components/schemas/PlanQuotaCard"
+                          },
+                          "propertyName": "kind"
+                        },
+                        "oneOf": [
+                          {
+                            "$ref": "#/components/schemas/FinancialHealthCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/CompetencyLadderCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/RoadmapCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/CheckinCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ActionChecklistCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/LedgerSummaryCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/AssessmentStepCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/LearningRecommendationCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/ConsultationPreviewCard"
+                          },
+                          {
+                            "$ref": "#/components/schemas/PlanQuotaCard"
+                          }
+                        ]
+                      },
+                      "title": "Refreshed Cards",
+                      "type": "array"
+                    },
+                    "result": {
+                      "anyOf": [
+                        {
+                          "$ref": "#/components/schemas/CoachingAction"
+                        },
+                        {
+                          "$ref": "#/components/schemas/RoadmapItem"
+                        },
+                        {
+                          "$ref": "#/components/schemas/CoachingCheckin"
+                        },
+                        {
+                          "$ref": "#/components/schemas/ChatAssessmentSaved"
+                        },
+                        {
+                          "$ref": "#/components/schemas/ReviewCard"
+                        },
+                        {
+                          "$ref": "#/components/schemas/ChatConsultationIncomplete"
+                        },
+                        {
+                          "$ref": "#/components/schemas/ChatLessonSaved"
+                        },
+                        {
+                          "$ref": "#/components/schemas/ChatProfileSaved"
+                        },
+                        {
+                          "$ref": "#/components/schemas/Transaction"
+                        }
+                      ],
+                      "title": "Result"
+                    },
+                    "summary_fa": {
+                      "title": "Summary Fa",
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ok",
+                    "action_type",
+                    "summary_fa",
+                    "result",
+                    "refreshed_cards",
+                    "next_chat_actions"
+                  ],
+                  "title": "ChatActionResult",
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "401": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "UNAUTHORIZED"
+          },
+          "403": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "FORBIDDEN"
+          },
+          "404": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "NOT_FOUND"
+          },
+          "409": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "CONFLICT"
+          },
+          "422": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "VALIDATION_ERROR"
+          },
+          "429": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "QUOTA_EXCEEDED"
+          },
+          "502": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "UNUSABLE_RESPONSE"
+          },
+          "503": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "TEMPORARY_UNAVAILABLE"
+          },
+          "504": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProblemDetails"
+                }
+              }
+            },
+            "description": "TIMEOUT"
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          },
+          {
+            "SignedBFFAuth": []
+          }
+        ],
+        "summary": "POST /v1/coach/chat-actions/execute",
+        "tags": [
+          "coach"
+        ]
+      }
+    },
     "/v1/coach/events/ingest": {
       "post": {
         "operationId": "post_v1_coach_events_ingest",
@@ -16496,6 +18401,59 @@
               "application/json": {
                 "schema": {
                   "properties": {
+                    "chat_actions": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "discriminator": {
+                              "mapping": {
+                                "answer_assessment_step": "#/components/schemas/AssessmentOffer",
+                                "complete_lesson_step": "#/components/schemas/LessonOffer",
+                                "confirm_financial_proposal": "#/components/schemas/ProposalOffer",
+                                "promote_roadmap_item": "#/components/schemas/PromoteOffer",
+                                "record_checkin": "#/components/schemas/CheckinOffer",
+                                "submit_consultation_request": "#/components/schemas/ConsultationOffer",
+                                "toggle_action_task": "#/components/schemas/ToggleOffer",
+                                "update_roadmap_item_status": "#/components/schemas/StatusOffer"
+                              },
+                              "propertyName": "action_type"
+                            },
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/ToggleOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/PromoteOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/StatusOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/CheckinOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/AssessmentOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/ConsultationOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/LessonOffer"
+                              },
+                              {
+                                "$ref": "#/components/schemas/ProposalOffer"
+                              }
+                            ]
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Chat Actions"
+                    },
                     "clarification": {
                       "anyOf": [
                         {
@@ -16547,9 +18505,82 @@
                       "default": null,
                       "title": "Needs Snapshot"
                     },
+                    "positioning_question": {
+                      "anyOf": [
+                        {
+                          "type": "string"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Positioning Question"
+                    },
                     "reply": {
                       "title": "Reply",
                       "type": "string"
+                    },
+                    "ui_cards": {
+                      "anyOf": [
+                        {
+                          "items": {
+                            "discriminator": {
+                              "mapping": {
+                                "action_checklist": "#/components/schemas/ActionChecklistCard",
+                                "assessment_card": "#/components/schemas/AssessmentStepCard",
+                                "checkin_progress": "#/components/schemas/CheckinCard",
+                                "coaching_roadmap": "#/components/schemas/RoadmapCard",
+                                "competency_ladder": "#/components/schemas/CompetencyLadderCard",
+                                "consultation_package_preview": "#/components/schemas/ConsultationPreviewCard",
+                                "financial_health_summary": "#/components/schemas/FinancialHealthCard",
+                                "learning_recommendation": "#/components/schemas/LearningRecommendationCard",
+                                "ledger_summary": "#/components/schemas/LedgerSummaryCard",
+                                "plan_quota_status": "#/components/schemas/PlanQuotaCard"
+                              },
+                              "propertyName": "kind"
+                            },
+                            "oneOf": [
+                              {
+                                "$ref": "#/components/schemas/FinancialHealthCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/CompetencyLadderCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/RoadmapCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/CheckinCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/ActionChecklistCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/LedgerSummaryCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/AssessmentStepCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/LearningRecommendationCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/ConsultationPreviewCard"
+                              },
+                              {
+                                "$ref": "#/components/schemas/PlanQuotaCard"
+                              }
+                            ]
+                          },
+                          "type": "array"
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ],
+                      "default": null,
+                      "title": "Ui Cards"
                     },
                     "widgets": {
                       "items": {

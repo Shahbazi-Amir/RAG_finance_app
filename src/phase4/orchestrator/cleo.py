@@ -485,6 +485,11 @@ def _financial_turn(conn, owner, payload, *, pending=None, understanding=None, d
                 return resolved
         if is_hypothetical(question):
             return None
+        if decision.intent != "OUT_OF_SCOPE":
+            from .chat_actions import financial_proposal_turn
+            proposal = financial_proposal_turn(conn, owner, key, question)
+            if proposal is not None:
+                return proposal
         declarations = parse_financial_declarations(question) if understanding is None or decision.fallback_used else ()
         if declarations or decision.financial_claims:
             tasks = [{"kind": event.kind, "amount": event.amount, "essential": event.essential} for event in declarations]
@@ -602,6 +607,18 @@ def coach_turn(conn, owner, payload, *, pending=None, understanding=None, defer_
     if (decision is None or payload.get("tool") is not None or not payload.get("connected", True)
             or defer_advisory and decision.conversation_intent == "mixed"):
         return result
+    from .chat_actions import turn_views
+    if result and result.get("chat_actions"):
+        return result
+    projection = turn_views(conn, owner, payload["idempotency_key"], payload["question"], decision)
+    if projection:
+        if result is None:
+            result = {"reply": decision.reply_text or "", "widgets": []}
+        if decision.action == "CALL_RAG":
+            result["continue_advisory"] = True
+        result.update(projection)
+    elif decision.requested_views and result is None:
+        result = {"reply": "برای نمایش این نما، استفاده از پرونده در چت را فعال کنید.", "widgets": []}
     changed = apply_chat_facts(conn, owner, decision, payload["question"])
     if not changed:
         return result
@@ -621,7 +638,8 @@ def coach_turn_with_receipt(conn, owner, payload, *, understanding=None, defer_a
     if not isinstance(payload, dict):
         raise ValueError("invalid coach turn")
     key, question = payload.get("idempotency_key"), payload.get("question")
-    if not isinstance(key, str) or not _KEY.fullmatch(key) or not isinstance(question, str):
+    if (not isinstance(key, str) or not _KEY.fullmatch(key) or key.startswith(("cg3-", "offer-"))
+            or not isinstance(question, str)):
         raise ValueError("invalid coach identity")
     linked = "conversation_id" in payload
     conversation_id = payload.get("conversation_id")
@@ -727,7 +745,9 @@ def preview_financial_gate(conn, owner, key, question, prior_keys, understanding
     ).fetchone() if prior_keys else None
     if not isinstance(prior, dict):
         prior = None
-    if not prior and not understanding.financial_claims and not understanding.qualitative_facts and not parse_financial_declarations(question):
+    from .chat_actions import proposal_text
+    if not (prior or understanding.financial_claims or understanding.qualitative_facts
+            or parse_financial_declarations(question) or proposal_text(question)):
         return None
     return coach_turn_with_receipt(conn, owner, {"question": question, "idempotency_key": key,
                                               "conversation_id": prior["conversation_id"] if prior else None},
@@ -736,7 +756,7 @@ def preview_financial_gate(conn, owner, key, question, prior_keys, understanding
 
 def coach_turn_receipt(conn, owner, key):
     """A missing receipt is an uncertain outcome; the read never executes a turn."""
-    if not isinstance(key, str) or not _KEY.fullmatch(key):
+    if not isinstance(key, str) or not _KEY.fullmatch(key) or key.startswith(("cg3-", "offer-")):
         raise ValueError("invalid coach identity")
     row = conn.execute(
         """SELECT question, result, conversation_id FROM coach_l1.coach_turn_receipts
@@ -756,7 +776,16 @@ def cancel_coach_turn(conn, owner, payload):
     if not isinstance(key, str) or not _KEY.fullmatch(key):
         raise ValueError("invalid coach identity")
     _turn_lock(conn, owner, key)
-    status = coach_turn_receipt(conn, owner, key)
+    if key.startswith("cg3-"):
+        done = conn.execute(
+            "SELECT 1 FROM coach_l1.coach_turn_receipts WHERE owner_id=%s AND idempotency_key=%s",
+            (owner, key),
+        ).fetchone()
+        if done:
+            return {"state": "READY"}
+        status = {"state": "UNKNOWN"}
+    else:
+        status = coach_turn_receipt(conn, owner, key)
     if status["state"] != "UNKNOWN":
         return status
     conn.execute(

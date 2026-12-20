@@ -3,10 +3,14 @@
 The signed handlers validate their original bytes and emit JSONResponse directly.
 These models describe that wire format without consuming or rewriting the body.
 """
-from typing import Any, Literal
+from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict
+from typing import Annotated, Any, Literal
 
+from pydantic import BaseModel, ConfigDict, Field
+
+from apps.api.routers.coaching import CoachingAction, CoachingCheckin, CoachingRoadmap, NextBestAction, RoadmapItem
+from src.phase4.orchestrator.chat_actions import ChatAction
 from src.phase4.profile.memory import MemoryInput, MemoryProfile
 
 
@@ -943,7 +947,144 @@ class ClarificationWidget(BaseModel):
     options: list[str]
 
 
+class FinancialHealthCard(BaseModel):
+    kind: Literal["financial_health_summary"]
+    monthly_cashflow_toman: int | None
+    health_score: int | None
+    debt_ratio: float | None
+    emergency_months: float | None
+    three_funds: ThreeFunds | None
+
+
+class CompetencyLadderCard(BaseModel):
+    kind: Literal["competency_ladder"]
+    current: str | None
+    next: str | None
+    focus: str
+
+
+class RoadmapCard(BaseModel):
+    kind: Literal["coaching_roadmap"]
+    roadmap: CoachingRoadmap
+    next_best_action: NextBestAction | None
+
+
+class CheckinCard(BaseModel):
+    kind: Literal["checkin_progress"]
+    checkin: CoachingCheckin
+
+
+class ActionChecklistCard(BaseModel):
+    kind: Literal["action_checklist"]
+    items: list[CoachingAction]
+
+
+class LedgerSummaryCard(BaseModel):
+    kind: Literal["ledger_summary"]
+    monthly: MonthlyLedger
+    recent: list[Transaction]
+
+
+class AssessmentChoice(BaseModel):
+    id: str
+    label: str
+
+
+class AssessmentStepCardData(BaseModel):
+    pack_code: str
+    version_code: str
+    title: str
+    revision: int
+    answered: int
+    total: int
+    submitted: bool
+    question_id: str | None
+    question_text: str | None
+    choices: list[AssessmentChoice]
+
+
+class AssessmentStepCard(BaseModel):
+    kind: Literal["assessment_card"]
+    step: AssessmentStepCardData | None
+
+
+class LearningRecommendationCard(BaseModel):
+    kind: Literal["learning_recommendation"]
+    lesson: Lesson | None
+    course_code: str | None
+    worksheet_code: str | None
+
+
+class ConsultationPreviewCard(BaseModel):
+    kind: Literal["consultation_package_preview"]
+    ready: bool
+    missing_fields: list[str]
+    financial_status: ConsultationFinancialStatus | None
+    has_base_assessment: bool | None
+    primary_concern: str | None
+
+
+class PlanQuotaCard(BaseModel):
+    kind: Literal["plan_quota_status"]
+    usage: Usage
+    remaining_questions: int
+    remaining_tokens: int
+
+
+ChatCard = Annotated[
+    FinancialHealthCard | CompetencyLadderCard | RoadmapCard | CheckinCard | ActionChecklistCard |
+    LedgerSummaryCard | AssessmentStepCard | LearningRecommendationCard | ConsultationPreviewCard | PlanQuotaCard,
+    Field(discriminator="kind"),
+]
+
+
+class ChatAssessmentSaved(BaseModel):
+    version_code: str
+    status: Literal["draft", "submitted"]
+    revision: int
+    answers_json: dict[str, str]
+    computed_result_json: dict[str, Any] | None
+
+
+class ChatLessonSaved(BaseModel):
+    course: str
+    lesson: str
+    score: int
+
+
+class ChatProfileSaved(BaseModel):
+    id: int
+    monthly_income_toman: int
+    monthly_expenses_toman: int
+    monthly_installments_toman: int
+    emergency_fund_toman: int
+    currency_input_unit: str
+    formula_version: str
+    computed_metrics: dict[str, Any]
+    created_at: str
+    updated_at: str
+
+
+class ChatConsultationIncomplete(BaseModel):
+    error: Literal["profile_incomplete"]
+    missing_fields: list[str]
+
+
+class ChatActionResult(BaseModel):
+    ok: bool
+    action_type: Literal["toggle_action_task", "promote_roadmap_item", "update_roadmap_item_status",
+                         "record_checkin", "answer_assessment_step", "submit_consultation_request",
+                         "complete_lesson_step", "confirm_financial_proposal"]
+    summary_fa: str
+    result: CoachingAction | RoadmapItem | CoachingCheckin | ChatAssessmentSaved | ReviewCard | ChatConsultationIncomplete | ChatLessonSaved | ChatProfileSaved | Transaction
+    refreshed_cards: list[ChatCard]
+    next_chat_actions: list[ChatAction]
+
+
 class TurnResult(BaseModel):
+    ui_cards: list[ChatCard] | None = None
+    chat_actions: list[ChatAction] | None = None
+    positioning_question: str | None = None
     memory_updates: list[str] | None = None
     reply: str
     widgets: list[HealthWidget | ChecklistWidget | MicroQuizWidget | SnapshotDeltaWidget | ClarificationWidget]
@@ -1230,6 +1371,7 @@ CONTRACTS = {
     ('post', '/v1/documents/drafts/{ident}/confirm'): (DocumentResult, Revision, 200),
     ('post', '/v1/documents/drafts/{ident}/discard'): (DocumentResult, Revision, 200),
     ('post', '/v1/coach/events/ingest'): (TurnResult, EventInput, 200),
+    ('post', '/v1/coach/chat-actions/execute'): (ChatActionResult, ChatAction, 200),
     ('post', '/v1/coach/turns'): (TurnResult | None, TurnInput, 200),
     ('post', '/v1/coach/turns/cancel'): (TurnStatus, TurnKey, 200),
     ('get', '/v1/coach/turns/status'): (TurnStatus, None, 200),

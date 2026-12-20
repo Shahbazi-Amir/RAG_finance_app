@@ -14,7 +14,7 @@ from src.phase4.billing.service import PlanQuotaExceeded
 
 from .prompts import IDENTITY_REPLY, OUT_OF_SCOPE_REPLY, SYSTEM_PROMPT
 from .retrieval_plan import parse_retrieval_queries
-from .schemas import ALLOWED_ACTIONS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
+from .schemas import ALLOWED_ACTIONS, CHAT_VIEWS, INTENT_ACTIONS, MEMAR_CARDS, OrchestratorDecision
 
 TIMEOUT_SECONDS = 9
 MAX_RESPONSE_BYTES = 16384
@@ -95,10 +95,21 @@ def _parse(content, turns, extra_tools=(), question=None):
     doc = json.loads(fenced[1] if fenced else content, object_pairs_hook=_unique_fields)
     if not isinstance(doc, dict) or doc.keys() - {
         "action", "intent", "reply_text", "standalone_query", "safety_flag", "memar_card",
-        "retrieval_queries", "financial_claims", "conversation_intent", "advisory_query", "qualitative_facts",
+        "retrieval_queries", "financial_claims", "conversation_intent", "advisory_query", "qualitative_facts", "requested_views",
     }:
         raise ValueError("ROUTER_INVALID_FIELDS")
     action, intent = doc["action"], doc["intent"]
+    views = doc.get("requested_views")
+    if views is None:
+        views = []
+    if (not isinstance(views, list) or len(views) > len(CHAT_VIEWS)
+            or any(not isinstance(view, str) or view not in CHAT_VIEWS for view in views)
+            or len(set(views)) != len(views)):
+        raise ValueError("ROUTER_INVALID_VIEWS")
+    if question and is_hypothetical(question) or intent not in {"COACH_VIEW", "FINANCIAL_KB", "FOLLOW_UP_RAG"}:
+        views = []
+    if intent == "COACH_VIEW" and not views:
+        raise ValueError("ROUTER_MISSING_VIEW")
     if action not in ALLOWED_ACTIONS or action not in INTENT_ACTIONS.get(intent, ()):
         raise ValueError("ROUTER_INVALID_DECISION")
     if intent == "FOLLOW_UP_RAG" and not turns:
@@ -132,7 +143,7 @@ def _parse(content, turns, extra_tools=(), question=None):
     facts = parse_facts(doc, question)
     return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
                                 financial_claims=claims, conversation_intent=conversation_intent, advisory_query=advisory, qualitative_facts=facts,
-                                memar_card=card, retrieval_queries=(
+                                memar_card=card, requested_views=tuple(views), retrieval_queries=(
                                     parse_retrieval_queries(doc.get("retrieval_queries"))
                                     if action == "CALL_RAG" and intent in {"FINANCIAL_KB", "FOLLOW_UP_RAG"}
                                     else ()
@@ -161,7 +172,7 @@ class Orchestrator:
             query = f"پرسش مالی: {query}"
         from .understanding import DeterministicTurnUnderstandingProvider
         decision = DeterministicTurnUnderstandingProvider().route(question, turns)
-        return decision if decision.financial_claims else replace(decision, standalone_query=query[:500].rstrip())
+        return decision if decision.financial_claims or decision.requested_views else replace(decision, standalone_query=query[:500].rstrip())
 
     def route(self, question, turns=(), *, trace_id=None):
         started = monotonic()
@@ -191,6 +202,8 @@ class Orchestrator:
                     fallback = DeterministicTurnUnderstandingProvider().route(question, turns)
                     if fallback.financial_claims:
                         decision = replace(fallback, qualitative_facts=decision.qualitative_facts or fallback.qualitative_facts)
+                    elif not decision.requested_views and decision.intent in {"FINANCIAL_KB", "FOLLOW_UP_RAG"} and fallback.requested_views:
+                        decision = fallback
                     elif not decision.qualitative_facts and fallback.qualitative_facts:
                         decision = replace(decision, qualitative_facts=fallback.qualitative_facts,
                                            conversation_intent=fallback.conversation_intent, advisory_query=fallback.advisory_query)

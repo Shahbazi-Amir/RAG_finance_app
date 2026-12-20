@@ -28,6 +28,7 @@ from apps.api import history_api as history
 from apps.api.product_message_fixture import answer_from_fixture
 from apps.api.routers.actions import build_actions_router
 from apps.api.routers.coaching import build_coaching_router
+from apps.api.routers.chat_actions import build_chat_actions_router
 from apps.api.routers.admin import build_admin_router
 from apps.api.routers.assessment_packs import build_assessment_packs_router
 from apps.api.routers.assessments import build_assessments_router
@@ -262,6 +263,7 @@ app.include_router(build_assessment_packs_router(_signed_history, _HISTORY_ERROR
 app.include_router(build_assessments_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_actions_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_coaching_router(_signed_history, _HISTORY_ERRORS, _history_error))
+app.include_router(build_chat_actions_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_admin_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_reviews_router(_signed_history, _HISTORY_ERRORS, _history_error))
 app.include_router(build_enrichment_router(_signed_history, _HISTORY_ERRORS, _history_error))

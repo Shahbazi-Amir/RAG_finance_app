@@ -275,7 +275,7 @@ def create_app(*, verifier=None, owner_resolver=resolve_owner,
                     legacy.build_admin_router, legacy.build_reviews_router,
                     legacy.build_enrichment_router, legacy.build_billing_router,
                     legacy.build_support_router, legacy.build_memar_router,
-                    legacy.build_documents_router, legacy.build_coaching_router):
+                    legacy.build_documents_router, legacy.build_coaching_router, legacy.build_chat_actions_router):
         app.include_router(builder(resolve_authenticated_principal, legacy._HISTORY_ERRORS,
                                    legacy._history_error))
 

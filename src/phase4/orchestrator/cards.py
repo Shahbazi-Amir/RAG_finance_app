@@ -127,7 +127,23 @@ def _number(value):
 
 def project_ui_cards(cards):
     """Reject extra fields so private records cannot slip into the wire projection."""
-    if not isinstance(cards, list) or len(cards) > 3:
+    if not isinstance(cards, list):
+        return []
+    from .schemas import CHAT_VIEWS
+    private = [card for card in cards if isinstance(card, dict) and isinstance(card.get("kind"), str) and card["kind"] in CHAT_VIEWS]
+    if private:
+        from pydantic import TypeAdapter, ValidationError
+        from apps.api.schemas import ChatCard
+        adapter = TypeAdapter(ChatCard)
+        projected = {}
+        for card in private:
+            try:
+                projected.setdefault(card["kind"], adapter.validate_python(card).model_dump(mode="json"))
+            except ValidationError:
+                continue
+        legacy = [card for card in cards if not isinstance(card, dict) or card.get("kind") not in CHAT_VIEWS]
+        return [*projected.values(), *project_ui_cards(legacy)]
+    if len(cards) > 3:
         return []
     valid = []
     kinds = set()

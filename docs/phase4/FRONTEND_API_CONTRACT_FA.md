@@ -1,6 +1,21 @@
-# قرارداد API مستقل فاز ۴ — G2
+# قرارداد API مستقل فاز ۴ — G3
 
-اپلیکیشن ASGI در `apps.api.standalone:app` و سند ماشین‌خوان در [openapi.json](openapi.json) قرار دارد. سند OpenAPI 3.1 شامل ۹۸ مسیر، ۱۱۵ عملیات، ۱۷ تگ و ۵۲ بدنهٔ درخواست مستند است. هر ۱۱۵ عملیات Schema پاسخ موفق دارد. پاسخ صوتی و درخواست‌های بارگذاری با media type و schema فایل مشخص شده‌اند. بخش‌های توسعه‌پذیر مانند تنظیمات امتیازدهی بسته‌ها، داده‌های کاربرگ و کارت‌های مربی ساختار JSON پویا دارند.
+اپلیکیشن ASGI در `apps.api.standalone:app` و سند ماشین‌خوان در [openapi.json](openapi.json) قرار دارد. سند OpenAPI 3.1 شامل ۹۹ مسیر، ۱۱۶ عملیات، ۱۷ تگ و ۵۳ بدنهٔ درخواست مستند است. هر ۱۱۶ عملیات Schema پاسخ موفق دارد. پاسخ صوتی و درخواست‌های بارگذاری با media type و schema فایل مشخص شده‌اند. بخش‌های توسعه‌پذیر مانند تنظیمات امتیازدهی بسته‌ها، داده‌های کاربرگ و کارت‌های مربی ساختار JSON پویا دارند.
+
+## نماها و اکشن‌های داخل چت (G3)
+
+پاسخ ساختاریافتهٔ چت می‌تواند `ui_cards` با discriminator برابر `kind`، `chat_actions` با discriminator برابر `action_type` و `positioning_question` اختیاری داشته باشد. قالب پیام‌های قدیمی همچنان معتبر است. پاسخ‌های فرضی و خارج از حوزه به نماهای خصوصی G3 دسترسی ندارند.
+
+| نما | `kind` |
+|---|---|
+| سلامت مالی و سه صندوق، پلکان توانمندی | `financial_health_summary`، `competency_ladder` |
+| نقشهٔ راه، وضعیت چک‌این، اقدام‌های باز و تکمیل‌شده | `coaching_roadmap`، `checkin_progress`، `action_checklist` |
+| گردش ماه و تراکنش‌ها، گام آزمون، درس و کاربرگ | `ledger_summary`، `assessment_card`، `learning_recommendation` |
+| آمادگی پروندهٔ مشاوره، سهمیهٔ ماهانه | `consultation_package_preview`، `plan_quota_status` |
+
+`POST /v1/coach/chat-actions/execute` همان شیء پیشنهادی شامل `action_id`، `action_type`، `payload`، `label_fa`، `requires_confirmation` و `idempotency_key` را می‌پذیرد. اگر پیشنهاد به تأیید نیاز دارد، پس از انتخاب کاربر `confirmed: true` را اضافه کنید. پاسخ `ok`، `action_type`، `summary_fa`، `result`، `refreshed_cards` و `next_chat_actions` دارد. کمبود پروندهٔ مشاوره با `ok: false` و `result.missing_fields` اعلام می‌شود. کلید یا payload تغییرکرده، نسخهٔ منقضی یا درخواست بی‌تأیید با ۴۰۹ و پیشنهاد متعلق به مالک دیگر با ۴۰۴ پاسخ می‌گیرد.
+
+اکشن‌ها شامل `toggle_action_task`، `promote_roadmap_item`، `update_roadmap_item_status`، `record_checkin`، `answer_assessment_step`، `submit_consultation_request`، `complete_lesson_step` و `confirm_financial_proposal` هستند. برای تأیید مالی می‌توان «پیش‌نمایش ثبت» را همراه با شرح صریح مبلغ پرونده یا تراکنش و تاریخ میلادی فرستاد. Signed BFF، Bearer JWT و پیش‌نمایش از همان رسید مالک‌محور استفاده می‌کنند.
 
 ## نقشهٔ راه و چک‌این مربی (G2)
 

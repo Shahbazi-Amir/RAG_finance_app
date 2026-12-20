@@ -251,8 +251,9 @@ def test_every_success_has_typed_schema():
     def typed(schema):
         if '$ref' in schema:
             return typed(definitions[schema['$ref'].split('/')[-1]])
-        if 'anyOf' in schema:
-            return all(typed(item) for item in schema['anyOf'])
+        for union in ('anyOf', 'oneOf'):
+            if union in schema:
+                return bool(schema[union]) and all(typed(item) for item in schema[union])
         if schema.get('type') == 'array':
             return typed(schema['items'])
         if schema.get('type') == 'object':
