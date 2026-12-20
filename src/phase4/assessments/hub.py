@@ -7,19 +7,23 @@ from .packs import PackConflict, PackForbidden, PackNotFound, published_packs, p
 from .service import AssessmentConflict, save_draft, submit_assessment
 
 
+def validate_grouping(payload):
+    fields = {"pack_code", "category", "level", "estimated_minutes", "priority", "chat_key"}
+    if not isinstance(payload, dict) or set(payload) != fields:
+        raise ValueError("اطلاعات دسته‌بندی معتبر نیست.")
+    for key in ("pack_code", "chat_key"):
+        if not isinstance(payload[key], str) or not CODE.fullmatch(payload[key]):
+            raise ValueError("شناسهٔ بسته معتبر نیست.")
+    if not isinstance(payload["category"], str) or not 1 <= len(payload["category"].strip()) <= 100:
+        raise ValueError("دسته معتبر نیست.")
+    for key, maximum in (("level", 5), ("estimated_minutes", 180), ("priority", 1000)):
+        if type(payload[key]) is not int or not 1 <= payload[key] <= maximum:
+            raise ValueError("مقدار دسته‌بندی معتبر نیست.")
+
+
 def grouping(conn, payload=None):
     if payload is not None:
-        fields = {"pack_code", "category", "level", "estimated_minutes", "priority", "chat_key"}
-        if not isinstance(payload, dict) or set(payload) != fields:
-            raise ValueError("اطلاعات دسته‌بندی معتبر نیست.")
-        for key in ("pack_code", "chat_key"):
-            if not isinstance(payload[key], str) or not CODE.fullmatch(payload[key]):
-                raise ValueError("شناسهٔ بسته معتبر نیست.")
-        if not isinstance(payload["category"], str) or not 1 <= len(payload["category"].strip()) <= 100:
-            raise ValueError("دسته معتبر نیست.")
-        for key, maximum in (("level", 5), ("estimated_minutes", 180), ("priority", 1000)):
-            if type(payload[key]) is not int or not 1 <= payload[key] <= maximum:
-                raise ValueError("مقدار دسته‌بندی معتبر نیست.")
+        validate_grouping(payload)
     data = conn.execute("SELECT coach_l1.assessment_grouping(%s::jsonb) AS result",
                         (json.dumps(payload, ensure_ascii=False) if payload is not None else None,)).fetchone()["result"]
     if data is None:

@@ -1,0 +1,3 @@
+pack_code,title,category,level,estimated_minutes,priority,chat_key,question_id,question_text,choice_1,choice_2,choice_3,choice_4,choice_5
+import_budget_01,سنجش عادت بودجه‌بندی,بودجه,۱,۲,۱۰۰,import_budget_01,۱,هزینه‌های ماهانه‌ام را ثبت می‌کنم.,کاملاً مخالف,مخالف,نظری ندارم,موافق,کاملاً موافق
+import_saving_02,سنجش عادت پس‌انداز,پس‌انداز,۱,۲,۱۰۰,import_saving_02,۱,برای پس‌انداز ماهانه برنامه دارم.,کاملاً مخالف,مخالف,نظری ندارم,موافق,کاملاً موافق

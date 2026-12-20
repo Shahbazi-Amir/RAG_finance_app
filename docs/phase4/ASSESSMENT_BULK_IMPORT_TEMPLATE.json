@@ -1,0 +1,64 @@
+{
+  "packs": [
+    {
+      "pack_code": "import_budget_01",
+      "title": "سنجش عادت بودجه‌بندی",
+      "renderer_type": "standard_likert",
+      "description": "",
+      "is_primary": false,
+      "sort_order": 100,
+      "source_reference": {},
+      "questions_json": [
+        {
+          "id": "1",
+          "text": "هزینه‌های ماهانه‌ام را ثبت می‌کنم.",
+          "choices": {
+            "1": "کاملاً مخالف",
+            "2": "مخالف",
+            "3": "نظری ندارم",
+            "4": "موافق",
+            "5": "کاملاً موافق"
+          }
+        }
+      ],
+      "scoring_config_json": {},
+      "hub": {
+        "category": "بودجه",
+        "level": 1,
+        "estimated_minutes": 2,
+        "priority": 100,
+        "chat_key": "import_budget_01"
+      }
+    },
+    {
+      "pack_code": "import_saving_02",
+      "title": "سنجش عادت پس‌انداز",
+      "renderer_type": "standard_likert",
+      "description": "",
+      "is_primary": false,
+      "sort_order": 100,
+      "source_reference": {},
+      "questions_json": [
+        {
+          "id": "1",
+          "text": "برای پس‌انداز ماهانه برنامه دارم.",
+          "choices": {
+            "1": "کاملاً مخالف",
+            "2": "مخالف",
+            "3": "نظری ندارم",
+            "4": "موافق",
+            "5": "کاملاً موافق"
+          }
+        }
+      ],
+      "scoring_config_json": {},
+      "hub": {
+        "category": "پس‌انداز",
+        "level": 1,
+        "estimated_minutes": 2,
+        "priority": 100,
+        "chat_key": "import_saving_02"
+      }
+    }
+  ]
+}
