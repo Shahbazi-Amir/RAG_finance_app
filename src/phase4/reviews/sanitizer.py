@@ -84,3 +84,25 @@ def safe_evidence(data):
             and re.fullmatch(r"[0-9]{1,3}|[abc]|low|mid|high", row["value"])
         ]
     return selected
+
+
+def safe_qualitative_profile(data):
+    """Project only structured memory fields, never contact or raw provenance."""
+    if not isinstance(data, dict):
+        return {}
+    result = {}
+    for key in ('occupation', 'income_stability', 'family_status', 'housing_status', 'primary_concern'):
+        if isinstance(data.get(key), str):
+            result[key] = scrub_text(data[key])
+    if type(data.get('dependents_count')) is int:
+        result['dependents_count'] = data['dependents_count']
+    if isinstance(data.get('goals_json'), list):
+        result['goals_json'] = [
+            {'title': scrub_text(goal['title']),
+             'target_amount_toman': goal.get('target_amount_toman') if type(goal.get('target_amount_toman')) is int else None,
+             'horizon': goal.get('horizon') if goal.get('horizon') in ('short', 'medium', 'long') else None}
+            for goal in data['goals_json'] if isinstance(goal, dict) and isinstance(goal.get('title'), str)
+        ]
+    if isinstance(data.get('constraints_json'), list):
+        result['constraints_json'] = [scrub_text(value) for value in data['constraints_json'] if isinstance(value, str)]
+    return result

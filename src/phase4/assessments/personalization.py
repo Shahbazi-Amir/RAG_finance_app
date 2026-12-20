@@ -4,7 +4,7 @@ from src.phase4.assessments.courses import CATALOG
 from src.phase4.assessments.learning import _PASS, _progress, recommendation
 
 
-_DEFAULT = {"answer_style": "standard", "profile_enabled": False, "documents_enabled": False}
+_DEFAULT = {"answer_style": "standard", "profile_enabled": True, "documents_enabled": False}
 _STYLE = {
     "standard": "",
     "concise": "پاسخ را کوتاه بنویس و فقط نکته‌های لازم و مستند را نگه دار.",

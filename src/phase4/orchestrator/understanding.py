@@ -93,6 +93,12 @@ class DeterministicTurnUnderstandingProvider:
                                        fallback_used=True)
         if is_hypothetical(question):
             return default
+        from .qualitative import offline_facts
+        facts = offline_facts(question)
+        if facts:
+            advisory = re.split(r'[،؛]|\s+و\s+', question)[-1].strip() if question.rstrip().endswith(('?', '؟')) else None
+            default = replace(default, qualitative_facts=facts,
+                              conversation_intent='mixed' if advisory else 'registration', advisory_query=advisory)
         events = parse_financial_declarations(question)
         statement, advisory = question, None
         if not events:
@@ -133,4 +139,4 @@ class DeterministicTurnUnderstandingProvider:
         return OrchestratorDecision("CLARIFY", "PERSONAL_CALC_NEEDED",
                                     reply_text="مبلغ را برای ثبت بررسی می‌کنم.",
                                     fallback_used=True, financial_claims=tuple(claims),
-                                    conversation_intent="registration")
+                                    conversation_intent="registration", qualitative_facts=facts)

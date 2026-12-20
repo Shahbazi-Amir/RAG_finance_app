@@ -25,7 +25,7 @@ if ((dry)); then
     phase 2 "Check Docker and Compose"
     phase 3 "Load optional images and restore PostgreSQL, Keycloak, Qdrant and SQLite"
     phase 4 "Build and start Compose; wait for healthy services"
-    phase 5 "Apply and verify migrations 018–039"
+    phase 5 "Apply and verify migrations 018–040"
     phase 6 "Seed synthetic data only in ip_test (selected: $DEPLOY_MODE)"
     phase 7 "Run smoke tests and print the browser URL"
     printf 'Dry run only. Planned browser URL: %s\n' "$P4_PUBLIC_ORIGIN"
@@ -163,7 +163,7 @@ fi
 
 phase 4 "Build and start Compose; wait for healthy services"
 "${compose[@]}" up -d --build --wait --wait-timeout "$P4_READY_TIMEOUT"
-phase 5 "Apply and verify migrations 018–039"
+phase 5 "Apply and verify migrations 018–040"
 "${compose[@]}" run --rm --no-deps migrate
 phase 6 "Seed synthetic data only in ip_test"
 if [[ "$DEPLOY_MODE" == ip_test ]]; then

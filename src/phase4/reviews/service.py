@@ -3,7 +3,7 @@
 import json
 import re
 
-from src.phase4.reviews.sanitizer import contact_identity, project_review, scrub_text
+from src.phase4.reviews.sanitizer import contact_identity, project_review, scrub_text, safe_qualitative_profile
 
 
 CASE = re.compile(r"CASE-[A-F0-9]{32}")
@@ -122,5 +122,8 @@ def consultation_request(conn, payload):
 def consultation_case(conn, operation, code, payload=None):
     if not CASE.fullmatch(code):
         raise ReviewError(404, "REVIEW_NOT_FOUND")
-    return _consultation_result(conn, "SELECT coach_l1.consultation_case(%s,%s,%s::jsonb) AS result",
-                                (operation, code, json.dumps(payload or {})))
+    result = _consultation_result(conn, "SELECT coach_l1.consultation_case(%s,%s,%s::jsonb) AS result",
+                                  (operation, code, json.dumps(payload or {})))
+    if operation == "package" and "qualitative_profile" in result["package"]:
+        result["package"]["qualitative_profile"] = safe_qualitative_profile(result["package"]["qualitative_profile"])
+    return result

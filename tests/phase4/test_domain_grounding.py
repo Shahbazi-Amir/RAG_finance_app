@@ -128,6 +128,7 @@ def test_private_context_includes_stage_and_next_goal_without_values_or_ids():
     conn.execute.side_effect = [
         Mock(fetchone=lambda: _snapshot(12_345_678, .1, .1, 3)),
         Mock(fetchone=lambda: {"computed_result_json": result}),
+        Mock(fetchone=lambda: None),
     ]
     text = load_chat_context(conn, "private-owner")
     assert "تاب‌آوری مالی" in text

@@ -7,6 +7,8 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from src.phase4.profile.memory import MemoryInput, MemoryProfile
+
 
 class TransactionInput(BaseModel):
     direction: Literal['income', 'expense']
@@ -673,11 +675,29 @@ class ConsultationAssessment(BaseModel):
     submitted_at: str
 
 
+class ConsultationGoal(BaseModel):
+    title: str
+    target_amount_toman: int | None = None
+    horizon: Literal["short", "medium", "long"] | None = None
+
+
+class ConsultationMemory(BaseModel):
+    occupation: str | None = None
+    income_stability: str | None = None
+    family_status: str | None = None
+    dependents_count: int | None = None
+    housing_status: str | None = None
+    primary_concern: str | None = None
+    goals_json: list[ConsultationGoal] | None = None
+    constraints_json: list[str] | None = None
+
+
 class ConsultationPackage(BaseModel):
     question: str
     concern: str
     financial_status: ConsultationFinancialStatus
     assessments: list[ConsultationAssessment]
+    qualitative_profile: ConsultationMemory | None = None
 
 
 class PackageResponse(BaseModel):
@@ -924,6 +944,7 @@ class ClarificationWidget(BaseModel):
 
 
 class TurnResult(BaseModel):
+    memory_updates: list[str] | None = None
     reply: str
     widgets: list[HealthWidget | ChecklistWidget | MicroQuizWidget | SnapshotDeltaWidget | ClarificationWidget]
     needs_snapshot: bool | None = None
@@ -1126,6 +1147,9 @@ class AcademyResult(BaseModel):
 # Keys include the verb because collection reads and writes have different contracts.
 # Values are (response type, request type, success status).
 CONTRACTS = {
+    ("get", "/v1/profile/memory"): (MemoryProfile, None, 200),
+    ("put", "/v1/profile/memory"): (MemoryProfile, MemoryInput, 200),
+    ("delete", "/v1/profile/memory/{field}"): (MemoryProfile, None, 200),
     ('get', '/v1/ledger'): (Transactions, None, 200),
     ('post', '/v1/ledger'): (Transaction, TransactionInput, 201),
     ('put', '/v1/ledger/{ident}'): (Transaction, TransactionInput, 200),

@@ -66,6 +66,8 @@ class FinancialDatabase:
         elif "FROM coach_l1.chat_preferences" in query:
             if params[0] == "private-user-one":
                 record = {"answer_style": "standard", "profile_enabled": True, "documents_enabled": False}
+        elif "FROM coach_l1.qualitative_profiles" in query:
+            record = None
         elif query.startswith("SELECT version_code"):
             owner = params[0]
             attempt = self.attempts.get((owner, self.version["id"]))

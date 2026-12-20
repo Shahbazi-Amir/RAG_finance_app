@@ -460,7 +460,7 @@ def _pending_clarification(conn, owner, conversation_id, exclude_message=None):
     return ((row["result"] or {}).get("clarification"), row["id"]) if row else (None, None)
 
 
-def coach_turn(conn, owner, payload, *, pending=None, understanding=None, defer_advisory=False):
+def _financial_turn(conn, owner, payload, *, pending=None, understanding=None, defer_advisory=False):
     if not isinstance(payload, dict) or not {"question", "idempotency_key"} <= payload.keys() <= {
         "question", "idempotency_key", "tool", "lesson", "connected", "profile", "concern",
     }:
@@ -589,6 +589,33 @@ def _cancelled(conn, owner, key):
     ).fetchone() is not None
 
 
+def coach_turn(conn, owner, payload, *, pending=None, understanding=None, defer_advisory=False):
+    from .understanding import DeterministicTurnUnderstandingProvider
+    from src.phase4.profile.memory import apply_chat_facts
+
+    decision = understanding
+    if (decision is None and isinstance(payload, dict) and payload.get("tool") is None
+            and isinstance(payload.get("question"), str) and payload.get("connected", True) is True):
+        decision = DeterministicTurnUnderstandingProvider().route(payload["question"])
+    result = _financial_turn(conn, owner, payload, pending=pending, understanding=decision,
+                             defer_advisory=defer_advisory)
+    if (decision is None or payload.get("tool") is not None or not payload.get("connected", True)
+            or defer_advisory and decision.conversation_intent == "mixed"):
+        return result
+    changed = apply_chat_facts(conn, owner, decision, payload["question"])
+    if not changed:
+        return result
+    labels = {"occupation": "شغل", "income_stability": "نوع درآمد", "family_status": "وضعیت خانواده",
+              "dependents_count": "افراد تحت تکفل", "housing_status": "وضعیت مسکن", "primary_concern": "دغدغه مالی",
+              "goals_json": "اهداف مالی", "constraints_json": "محدودیت‌های مالی"}
+    notice = "در حافظهٔ مالی شما ثبت شد: " + "، ".join(labels[field] for field in changed) + "."
+    result = {**(result or {"reply": "", "widgets": []}), "memory_updates": changed}
+    result["reply"] = "\n\n".join(text for text in (result["reply"], notice) if text)
+    if decision.advisory_query:
+        result["advisory_query"] = decision.advisory_query
+    return result
+
+
 def coach_turn_with_receipt(conn, owner, payload, *, understanding=None, defer_advisory=True):
     """Commit a structured reply and its receipt in the same owner transaction."""
     if not isinstance(payload, dict):
@@ -665,6 +692,7 @@ def coach_turn_with_receipt(conn, owner, payload, *, understanding=None, defer_a
 
 def financial_gate_for_message(conn, owner, conversation_id, message_id, question, understanding):
     """Apply the shared financial gate to a committed, owner-scoped History message."""
+    conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
     owner_lock(conn, owner)
     _active_conversation(conn, owner, conversation_id)
     key = "dispatch-" + sha256(message_id.encode()).hexdigest()
@@ -699,7 +727,7 @@ def preview_financial_gate(conn, owner, key, question, prior_keys, understanding
     ).fetchone() if prior_keys else None
     if not isinstance(prior, dict):
         prior = None
-    if not prior and not understanding.financial_claims and not parse_financial_declarations(question):
+    if not prior and not understanding.financial_claims and not understanding.qualitative_facts and not parse_financial_declarations(question):
         return None
     return coach_turn_with_receipt(conn, owner, {"question": question, "idempotency_key": key,
                                               "conversation_id": prior["conversation_id"] if prior else None},

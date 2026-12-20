@@ -618,7 +618,7 @@ class ArvanLiveDispatch:
             cards = self.attempt_cards.get(key)
             financial = self.attempt_financial.get(key)
         if financial:
-            result = {**result, "financial_gate": financial}
+            result = {**result, "financial_gate": financial, **({"memory_updates": financial["memory_updates"]} if "memory_updates" in financial else {})}
         if cards:
             result = {**result, "ui_cards": cards}
         with self._measure(binding, "save_ms"):
@@ -775,9 +775,13 @@ class ArvanLiveDispatch:
                 elif local_reply is not None:
                     decision = None
             if decision is not None and decision.action == "CALL_RAG":
+                if decision.qualitative_facts:
+                    # Even with profile opt-out, a personal declaration is not a public cache key.
+                    cache_checked = True
+                    summary = summary or "در این نوبت اطلاعات شخصی مطرح شد."
                 canonical = semantic_key(
                     question, decision.standalone_query, decision.retrieval_queries, decision.intent,
-                    contextual=bool(turns or summary or style or decision.fallback_used),
+                    contextual=bool(turns or summary or style or decision.fallback_used or decision.qualitative_facts),
                 )
                 if canonical and self.semantic_cache and self._complete_from_cache(
                         key, binding, message_id, canonical, (), True, cache=self.semantic_cache):
@@ -1130,7 +1134,7 @@ class ArvanLiveDispatch:
             cards = self.attempt_cards.pop(key, None)
             financial = self.attempt_financial.pop(key, None)
             if financial:
-                result = {**result, "financial_gate": financial}
+                result = {**result, "financial_gate": financial, **({"memory_updates": financial["memory_updates"]} if "memory_updates" in financial else {})}
             if cards and result["state"] == "READY":
                 result = {**result, "ui_cards": cards}
             attempt_id, owner = self.attempt_ids.pop(key, (None, None))

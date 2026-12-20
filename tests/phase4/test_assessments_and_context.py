@@ -168,7 +168,7 @@ def test_draft_recovery_stale_autosave_and_idempotent_submit(signed_app):
 ])
 def test_chat_summary_is_coarse_owner_scoped_and_reads_latest(snapshot, attempt, expected):
     conn = Mock()
-    conn.execute.side_effect = [Mock(fetchone=lambda: snapshot), Mock(fetchone=lambda: attempt)]
+    conn.execute.side_effect = [Mock(fetchone=lambda: snapshot), Mock(fetchone=lambda: attempt), Mock(fetchone=lambda: None)]
     assert load_chat_context(conn, "owner-a") == expected
     for call in conn.execute.call_args_list:
         assert call.args[1] == ("owner-a",)
@@ -179,7 +179,7 @@ def test_chat_summary_is_coarse_owner_scoped_and_reads_latest(snapshot, attempt,
 def test_chat_context_opens_owner_scoped_transaction(monkeypatch):
     conn = Mock()
     conn.transaction.return_value = nullcontext()
-    conn.execute.side_effect = [None, Mock(fetchone=lambda: None), Mock(fetchone=lambda: None)]
+    conn.execute.side_effect = [None, *[Mock(fetchone=lambda: None) for _ in range(4)]]
     connect = Mock(return_value=nullcontext(conn))
     monkeypatch.setattr(product_session_api, "_conn", connect)
     assert product_session_api._assessment_chat_context("owner-a") == ""
@@ -201,7 +201,7 @@ def test_dispatch_loads_context_for_each_message_and_keeps_it_private():
     dispatch._exchange = Mock(side_effect=lambda payload, _timeout: {
         "attempt_id": payload["attempt_id"], "source": {"question": payload["question"]},
     })
-    summary = "وضعیت کلی پروفایل مالی: سبز"
+    summary = "وضعیت کلی پروفایل مالی: سبز؛ حافظهٔ کیفی خصوصی: شغل برنامه نویس"
     load_context = Mock(side_effect=["", summary])
     try:
         for number in (1, 2):

@@ -95,7 +95,7 @@ def _parse(content, turns, extra_tools=(), question=None):
     doc = json.loads(fenced[1] if fenced else content, object_pairs_hook=_unique_fields)
     if not isinstance(doc, dict) or doc.keys() - {
         "action", "intent", "reply_text", "standalone_query", "safety_flag", "memar_card",
-        "retrieval_queries", "financial_claims", "conversation_intent", "advisory_query",
+        "retrieval_queries", "financial_claims", "conversation_intent", "advisory_query", "qualitative_facts",
     }:
         raise ValueError("ROUTER_INVALID_FIELDS")
     action, intent = doc["action"], doc["intent"]
@@ -128,8 +128,10 @@ def _parse(content, turns, extra_tools=(), question=None):
         reply = OUT_OF_SCOPE_REPLY
     from .understanding import parse_claims
     claims, conversation_intent, advisory = parse_claims(doc, question)
+    from .qualitative import parse_facts
+    facts = parse_facts(doc, question)
     return OrchestratorDecision(action, intent, reply and reply.strip(), query and query.strip(), flag,
-                                financial_claims=claims, conversation_intent=conversation_intent, advisory_query=advisory,
+                                financial_claims=claims, conversation_intent=conversation_intent, advisory_query=advisory, qualitative_facts=facts,
                                 memar_card=card, retrieval_queries=(
                                     parse_retrieval_queries(doc.get("retrieval_queries"))
                                     if action == "CALL_RAG" and intent in {"FINANCIAL_KB", "FOLLOW_UP_RAG"}
@@ -188,7 +190,10 @@ class Orchestrator:
                     from .understanding import DeterministicTurnUnderstandingProvider
                     fallback = DeterministicTurnUnderstandingProvider().route(question, turns)
                     if fallback.financial_claims:
-                        decision = fallback
+                        decision = replace(fallback, qualitative_facts=decision.qualitative_facts or fallback.qualitative_facts)
+                    elif not decision.qualitative_facts and fallback.qualitative_facts:
+                        decision = replace(decision, qualitative_facts=fallback.qualitative_facts,
+                                           conversation_intent=fallback.conversation_intent, advisory_query=fallback.advisory_query)
             except PlanQuotaExceeded:
                 raise
             except Exception:
@@ -200,6 +205,20 @@ class Orchestrator:
             original_query = " ".join(question.split())
             if 4 <= len(original_query) <= 500:
                 decision = replace(decision, standalone_query=original_query)
+        if decision.qualitative_facts and decision.conversation_intent == "registration":
+            decision = replace(decision, action="CLARIFY", intent="PERSONAL_CALC_NEEDED",
+                               standalone_query=None, retrieval_queries=(), memar_card=None,
+                               reply_text="اطلاعات را دریافت کردم.")
+        elif decision.qualitative_facts and decision.action == "CALL_RAG":
+            # Never include the stored personal claims in the public retrieval query.
+            advisory = decision.advisory_query or "روش برنامه ریزی مالی برای بودجه و اهداف چیست؟"
+            from .qualitative import _text, offline_facts
+            if offline_facts(advisory) or any(isinstance(fact.value, str) and _text(fact.value) in _text(advisory)
+                   or isinstance(fact.value, dict) and _text(str(fact.value.get('title', ''))) in _text(advisory)
+                   for fact in decision.qualitative_facts):
+                advisory = "روش برنامه ریزی مالی برای بودجه و اهداف چیست؟"
+            decision = replace(decision, standalone_query=advisory, advisory_query=advisory,
+                               conversation_intent="mixed", retrieval_queries=())
         decision = replace(decision, latency_ms=int((monotonic() - started) * 1000))
         logger.info("PHASE4_ORCHESTRATOR_DECISION %s", json.dumps({
             "trace_id": trace_id, "action": decision.action, "intent": decision.intent,

@@ -1,6 +1,10 @@
 """Decision contract for the orchestrator."""
 
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .qualitative import QualitativeFact
 
 MEMAR_CARDS = frozenset({"purchase_filter_card", "three_funds_card", "investment_charter_card"})
 
@@ -44,3 +48,4 @@ class OrchestratorDecision:
     financial_claims: tuple[FinancialClaim, ...] = ()
     conversation_intent: str = "advisory"
     advisory_query: str | None = None
+    qualitative_facts: tuple["QualitativeFact", ...] = ()

@@ -76,6 +76,7 @@ def _preview_chat_fixture(monkeypatch):
     health = {"kind": "financial_health", "origin": "profile", "score": 80, "dti": .2}
     monkeypatch.setattr(preview, "load_chat_presentation",
                         lambda *_: ChatPresentation("وضعیت کلی پروفایل مالی: قرمز; DEBUG", [health]))
+    monkeypatch.setattr(preview, "qualitative_summary", lambda *_: "")
     monkeypatch.setattr(preview, "published_packs", lambda *_: [
         {"latest_submitted_at": 1, "latest_result": {"score": 75}}])
     monkeypatch.setattr(preview, "list_actions", lambda *_: [{"is_completed": False}])

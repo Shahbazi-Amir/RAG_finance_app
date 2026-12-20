@@ -65,6 +65,49 @@ def build_profile_router(signed_history, history_errors, history_error, *, inclu
                             status_code=201 if request.method == "POST" else 200,
                             headers={"Cache-Control": "no-store"})
 
+    from src.phase4.profile.memory import MemoryInput, MemoryProfile, delete_memory, get_memory, merge_memory
+
+    async def memory_dispatch(request, field=None):
+        raw = bytearray()
+        path = b"/v1/profile/memory" + (b"/" + field.encode("utf-8") if field is not None else b"")
+        try:
+            if request.scope.get("query_string"):
+                raise ValueError()
+            async for chunk in request.stream():
+                if len(raw) + len(chunk) > 16000:
+                    raise ValueError()
+                raw.extend(chunk)
+            def operation(ctx):
+                conn, owner = ctx["conn"], ctx["owner"]
+                if ctx.get("session_transaction"):
+                    conn.execute("SELECT set_config('app.owner_id', %s, true)", (owner,))
+                if request.method == "PUT":
+                    body = MemoryInput.model_validate_json(bytes(raw)).model_dump(exclude_unset=True)
+                    return merge_memory(conn, owner, body)[0]
+                if raw:
+                    raise ValueError()
+                return delete_memory(conn, owner, field) if field is not None else get_memory(conn, owner)
+            _, result = await run_in_threadpool(signed_history, request, bytes(raw), path, operation)
+        except LookupError:
+            return JSONResponse({"error": "MEMORY_FIELD_NOT_FOUND"}, status_code=404, headers={"Cache-Control": "no-store"})
+        except (ValueError, RecursionError):
+            return JSONResponse({"error": "INVALID_REQUEST"}, status_code=422, headers={"Cache-Control": "no-store"})
+        except history_errors as exc:
+            return history_error(exc)
+        return JSONResponse(jsonable_encoder(result), headers={"Cache-Control": "no-store"})
+
+    @router.get("/v1/profile/memory", response_model=MemoryProfile)
+    async def read_memory(request: Request):
+        return await memory_dispatch(request)
+
+    @router.put("/v1/profile/memory", response_model=MemoryProfile)
+    async def update_memory(request: Request):
+        return await memory_dispatch(request)
+
+    @router.delete("/v1/profile/memory/{field}", response_model=MemoryProfile)
+    async def remove_memory(request: Request, field: str):
+        return await memory_dispatch(request, field)
+
     from apps.api.routers.cleo import build_cleo_router
     router.include_router(build_cleo_router(signed_history, history_errors, history_error))
     if include_learning:

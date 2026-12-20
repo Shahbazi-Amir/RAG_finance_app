@@ -18,6 +18,8 @@ def build_cleo_router(signed, history_errors, history_error):
             raw = bytearray()
 
             def run(ctx):
+                if ctx.get("session_transaction"):
+                    ctx["conn"].execute("SELECT set_config('app.owner_id', %s, true)", (ctx["owner"],))
                 return operation(ctx["conn"], ctx["owner"], json.loads(raw))
 
             try:

@@ -85,7 +85,7 @@ def test_local_pdf_reads_values_without_following_link_annotation():
 
 def test_no_profile_or_document_queries_without_consent():
     conn = Mock()
-    conn.execute.return_value.fetchone.return_value = None
+    conn.execute.return_value.fetchone.return_value = {"answer_style": "standard", "profile_enabled": False, "documents_enabled": False}
     with patch("src.phase4.assessments.context.latest_snapshot") as profile, \
             patch("src.phase4.assessments.context.confirmed_chat_summary") as documents:
         result = load_chat_presentation(conn, "reader", None)
@@ -154,14 +154,15 @@ def test_signed_preferences_and_document_lifecycle_are_owner_scoped(database, tm
     prefs = "/v1/learning/preferences"
     choice = {"answer_style": "step_by_step", "profile_enabled": True, "documents_enabled": True}
     off = {"answer_style": "standard", "profile_enabled": False, "documents_enabled": False}
+    default = {**off, "profile_enabled": True}
     with TestClient(app) as client:
-        assert client.get(prefs).json()["preferences"] == off
+        assert client.get(prefs).json()["preferences"] == default
         assert client.post(prefs, json={**choice, "profile_enabled": "true"}).status_code == 422
         saved = client.post(prefs, json=choice)
         assert saved.status_code == 200 and saved.json()["preferences"] == choice
         assert "کسری" in saved.json()["path"]["reason"]
         assert saved.headers["Cache-Control"] == "no-store"
-        assert client.get(prefs, headers={"x-test-owner": "other"}).json()["preferences"] == off
+        assert client.get(prefs, headers={"x-test-owner": "other"}).json()["preferences"] == default
         with owner_transaction("other") as conn:
             assert conn.execute("SELECT * FROM coach_l1.chat_preferences WHERE owner_id='reader'").fetchone() is None
 

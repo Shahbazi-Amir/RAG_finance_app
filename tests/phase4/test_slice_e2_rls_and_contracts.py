@@ -211,3 +211,12 @@ def test_signed_bff_and_bearer_share_owner_boundary(standalone_client, monkeypat
     path = ledger + '/' + created.json()['id']
     assert client.delete(path, headers=signed_headers('signed-b', 'DELETE', path)).status_code == 404
     assert client.get(ledger, headers=a).json() == {'items': [created.json()]}
+
+    memory = '/v1/profile/memory'
+    body = b'{"occupation":"teacher"}'
+    result = client.put(memory, headers=signed_headers('signed-a', 'PUT', memory, body), content=body)
+    assert result.status_code == 200, result.text
+    assert client.get(memory, headers=a).json()['occupation'] == 'teacher'
+    assert client.get(memory, headers=signed_headers('signed-b', path=memory)).json()['revision'] == 0
+    assert client.delete(memory + '/occupation', headers=signed_headers('signed-b', 'DELETE', memory + '/occupation')).status_code == 200
+    assert client.get(memory, headers=a).json()['occupation'] == 'teacher'
