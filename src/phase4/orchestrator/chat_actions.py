@@ -338,7 +338,7 @@ def proposal_text(question):
     return re.fullmatch(r"پیش نمایش ثبت (.+)", " ".join(_normalized_command(question).split()))
 
 
-def financial_proposal_turn(conn, owner, scope, question):
+def financial_proposal_turn(conn, owner, scope, question, *, qualitative_facts=()):
     match = proposal_text(question)
     if not match:
         return None
@@ -357,6 +357,11 @@ def financial_proposal_turn(conn, owner, scope, question):
     else:
         snapshot = latest_snapshot(conn, owner)
         amounts = proposed_amounts(target, snapshot)
+        if not amounts and qualitative_facts and len(question.splitlines()) > 1:
+            # An explicit proposal can occupy its own line beside independently verified facts.
+            first_line = proposal_text(question.splitlines()[0])
+            if first_line:
+                amounts = proposed_amounts(first_line[1], snapshot)
         if not amounts:
             return {"reply": "مبلغ و فیلد پرونده را برای پیش‌نمایش مشخص کنید.", "widgets": []}
         if snapshot and "monthly_installments" in amounts and memar_summary(conn, owner)["profile"]["debts_json"]:

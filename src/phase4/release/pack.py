@@ -29,6 +29,12 @@ REQUIRED_MEMBERS = frozenset({
     "src/phase4/release/pack.py", "src/phase4/release/preflight.py",
     "src/phase4/orchestrator/retrieval_quality.py", "src/phase4/orchestrator/answer_policy.py",
     "src/phase4/assessments/personalization.py",
+    "src/phase4/profile/memory.py",
+    "src/phase4/orchestrator/qualitative.py", "src/phase4/orchestrator/chat_actions.py",
+    "src/phase4/orchestrator/hybrid_cache.py",
+    "src/phase4/coaching/roadmap.py", "src/phase4/coaching/positioning.py", "src/phase4/coaching/checkin.py",
+    "src/phase4/enrichment/live_retrieval.py",
+    "apps/api/routers/coaching.py", "apps/api/routers/chat_actions.py",
     *(f"infra/postgres/migrations/{name}" for name in MIGRATIONS),
 })
 

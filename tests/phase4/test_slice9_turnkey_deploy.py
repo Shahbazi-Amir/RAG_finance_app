@@ -234,7 +234,15 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
     with pytest.raises(PackError, match="Extracted release differs"):
         verify_pack(output, candidate)
     extra.write_text(files["apps/api/extra.py"])
-    patch = candidate / "infra/postgres/migrations/039_phase4_enrichment_index_sync.sql"
+    for member in ("src/phase4/profile/memory.py", "src/phase4/coaching/checkin.py",
+                   "apps/api/routers/coaching.py", "apps/api/routers/chat_actions.py",
+                   "src/phase4/orchestrator/chat_actions.py", "src/phase4/orchestrator/hybrid_cache.py",
+                   "src/phase4/enrichment/live_retrieval.py"):
+        (candidate / member).unlink()
+        with pytest.raises(PackError, match="Extracted release file is missing"):
+            verify_pack(output, candidate)
+        (candidate / member).write_text(files[member])
+    patch = candidate / "infra/postgres/migrations/041_phase4_coaching_roadmap_and_checkins.sql"
     patch.write_text("changed after packaging")
     with pytest.raises(PackError, match="Extracted release differs"):
         verify_pack(output, candidate)

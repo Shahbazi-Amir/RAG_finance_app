@@ -487,7 +487,8 @@ def _financial_turn(conn, owner, payload, *, pending=None, understanding=None, d
             return None
         if decision.intent != "OUT_OF_SCOPE":
             from .chat_actions import financial_proposal_turn
-            proposal = financial_proposal_turn(conn, owner, key, question)
+            proposal = financial_proposal_turn(
+                conn, owner, key, question, qualitative_facts=decision.qualitative_facts)
             if proposal is not None:
                 return proposal
         declarations = parse_financial_declarations(question) if understanding is None or decision.fallback_used else ()
@@ -608,17 +609,16 @@ def coach_turn(conn, owner, payload, *, pending=None, understanding=None, defer_
             or defer_advisory and decision.conversation_intent == "mixed"):
         return result
     from .chat_actions import turn_views
-    if result and result.get("chat_actions"):
-        return result
-    projection = turn_views(conn, owner, payload["idempotency_key"], payload["question"], decision)
-    if projection:
-        if result is None:
-            result = {"reply": decision.reply_text or "", "widgets": []}
-        if decision.action == "CALL_RAG":
-            result["continue_advisory"] = True
-        result.update(projection)
-    elif decision.requested_views and result is None:
-        result = {"reply": "برای نمایش این نما، استفاده از پرونده در چت را فعال کنید.", "widgets": []}
+    if not (result and result.get("chat_actions")):
+        projection = turn_views(conn, owner, payload["idempotency_key"], payload["question"], decision)
+        if projection:
+            if result is None:
+                result = {"reply": decision.reply_text or "", "widgets": []}
+            if decision.action == "CALL_RAG":
+                result["continue_advisory"] = True
+            result.update(projection)
+        elif decision.requested_views and result is None:
+            result = {"reply": "برای نمایش این نما، استفاده از پرونده در چت را فعال کنید.", "widgets": []}
     changed = apply_chat_facts(conn, owner, decision, payload["question"])
     if not changed:
         return result
