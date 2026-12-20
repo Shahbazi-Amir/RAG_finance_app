@@ -34,8 +34,11 @@ MIGRATIONS = (
     "038_phase4_metering_and_payment_provider.sql",
     "039_phase4_enrichment_index_sync.sql",
     "040_phase4_qualitative_profile_memory.sql",
+    "041_phase4_coaching_roadmap_and_checkins.sql",
 )
 _POLICIES = {
+    "coaching_roadmap_items": ("owner_only", "history_app", True),
+    "coaching_checkins": ("owner_only", "history_app", True),
     "qualitative_profiles": ("owner_only", "history_app", True),
     "transaction_ledger": ("owner_only", "history_app", True),
     "chat_preferences": ("owner_only", "history_app", True),
@@ -166,7 +169,7 @@ def _verify(conn, assessment):
 
 
 def run_migrations(conn, directory=MIGRATION_DIR):
-    """Apply 018–040 exactly once per checksum, then verify within the same transaction."""
+    """Apply 018–041 exactly once per checksum, then verify within the same transaction."""
     patches = [_load_migration(Path(directory), name) for name in MIGRATIONS]
     _, _, assessment = load_configuration()
     applied, existing = [], []

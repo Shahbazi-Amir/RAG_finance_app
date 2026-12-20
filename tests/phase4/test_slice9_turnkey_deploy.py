@@ -96,7 +96,7 @@ def test_bootstrap_dry_run_orders_every_step_without_docker(tmp_path):
                             check=True, capture_output=True, text=True)
     lines = result.stdout.splitlines()
     assert [line[:5] for line in lines[:7]] == [f"[{i}/7]" for i in range(1, 8)]
-    assert "018–040" in lines[4] and "ip_test" in lines[5]
+    assert "018–041" in lines[4] and "ip_test" in lines[5]
     assert "http://192.0.2.10" in lines[7]
     assert not state_path.exists()
     unsafe = text.replace("IP_TEST_ALLOW_CIDR=127.0.0.1/32", "IP_TEST_ALLOW_CIDR=0.0.0.0/0")
@@ -209,7 +209,7 @@ def test_transfer_bundle_archives_tag_and_checksums_without_external_files(tmp_p
                 "scripts/phase4/import_assessment_packs.py", "infra/phase4/keycloak-recovery-provider/Dockerfile",
                 "docs/phase4/PHASE4_BACKEND_FINAL_HANDOFF_FA.md"} <= set(names)
         assert tuple(sorted(int(name.split('/')[-1][:3]) for name in names
-                            if name.startswith('infra/postgres/migrations/'))) == tuple(range(18, 41))
+                            if name.startswith('infra/postgres/migrations/'))) == tuple(range(18, 42))
         assert "tests/phase4/test_orchestrator_matrix.py" not in names
         assert not any(".cline_worklog" in name or name.endswith("local.key") or ".aws/" in name for name in names)
         assert not any(".tmp_domain_sources" in name or "docs/archive" in name or name.endswith("private.env") or ".env.local" in name for name in names)

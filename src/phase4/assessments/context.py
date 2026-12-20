@@ -18,10 +18,9 @@ from .personalization import educational_path, preferences
 _STATUSES = {"سبز", "زرد", "قرمز"}
 
 
-def _load_records(conn, owner):
-    snapshot = latest_snapshot(conn, owner)
-    attempt = conn.execute(
-        """SELECT computed_result_json FROM coach_l1.assessment_attempts
+def latest_base_assessment(conn, owner):
+    return conn.execute(
+        """SELECT computed_result_json, submitted_at FROM coach_l1.assessment_attempts
            WHERE user_id = %s AND status = 'submitted' AND computed_result_json ? 'status'
              AND EXISTS (
                  SELECT 1 FROM coach_l1.assessment_versions v WHERE v.id = version_id
@@ -29,6 +28,11 @@ def _load_records(conn, owner):
              )
            ORDER BY submitted_at DESC, version_id DESC LIMIT 1""", (owner,),
     ).fetchone()
+
+
+def _load_records(conn, owner):
+    snapshot = latest_snapshot(conn, owner)
+    attempt = latest_base_assessment(conn, owner)
     return snapshot, attempt["computed_result_json"] if attempt else None
 
 

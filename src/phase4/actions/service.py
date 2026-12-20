@@ -40,7 +40,11 @@ def _insert(conn, owner, title, category, priority, source, key=None):
 
 
 def worksheet_action(conn, owner, title, key):
-    row = _insert(conn, owner, title, "planning", "medium", "manual", key)
+    return keyed_action(conn, owner, title, key, "planning", "medium", "manual")
+
+
+def keyed_action(conn, owner, title, key, category, priority, source):
+    row = _insert(conn, owner, title, category, priority, source, key)
     if row is not None:
         return row
     return conn.execute(

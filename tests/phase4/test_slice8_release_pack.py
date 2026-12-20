@@ -115,7 +115,7 @@ def postgres(tmp_path):
 def test_integrated_migrations_are_idempotent_and_verify_real_postgres(postgres, tmp_path):
     postgres.execute(_BASELINE)
     release = run_migrations(postgres)
-    assert tuple(int(name[:3]) for name in MIGRATIONS) == tuple(range(18, 41))
+    assert tuple(int(name[:3]) for name in MIGRATIONS) == tuple(range(18, 42))
     assert release.applied == MIGRATIONS and release.question_count == 15
     assert release.assessment_version == "financial-capability-fa-1"
     postgres.execute(
@@ -133,9 +133,10 @@ def test_integrated_migrations_are_idempotent_and_verify_real_postgres(postgres,
                      "037_phase4_plans_billing_and_support.sql",
                      "038_phase4_metering_and_payment_provider.sql",
                      "039_phase4_enrichment_index_sync.sql",
-                     "040_phase4_qualitative_profile_memory.sql")
+                     "040_phase4_qualitative_profile_memory.sql",
+                     "041_phase4_coaching_roadmap_and_checkins.sql")
     assert tuple(name for name, in postgres.execute(
-        "SELECT name FROM coach_release.migrations ORDER BY name DESC LIMIT 5"
+        "SELECT name FROM coach_release.migrations ORDER BY name DESC LIMIT 6"
     ).fetchall())[::-1] == expected_tail
     assert postgres.execute("SELECT COUNT(*) FROM coach_l1.financial_snapshots").fetchone() == (1,)
     for name in MIGRATIONS:

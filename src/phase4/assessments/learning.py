@@ -97,8 +97,8 @@ def _certificate(conn, owner):
     return conn.execute(f"SELECT {_CERTIFICATE} FROM coach_l1.learning_certificates WHERE owner_id=%s", (owner,)).fetchone()
 
 
-def recommendation(snapshot, funds, assessment, done):
-    candidates = []
+def recommendation(snapshot, funds, assessment, done, *, preferred=()):
+    candidates = list(preferred)
     if snapshot and monthly_surplus(snapshot["monthly_income_toman"], snapshot["monthly_expenses_toman"],
                                     snapshot["monthly_installments_toman"]) < 0:
         candidates.append(("cash", "برای جبران کسری جریان نقد"))

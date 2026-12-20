@@ -39,14 +39,14 @@ def style_instruction(style):
     return _STYLE.get(style, "")
 
 
-def educational_path(conn, owner, snapshot, funds, assessment):
+def educational_path(conn, owner, snapshot, funds, assessment, *, preferred=()):
     completed = {code for code, score in _progress(conn, owner).items() if score >= _PASS}
     rows = conn.execute(
         """SELECT item_code FROM coach_l1.course_progress
            WHERE owner_id=%s AND course_code='financial' AND item_code LIKE 'lesson-%%'""", (owner,),
     ).fetchall()
     completed.update(row["item_code"].removeprefix("lesson-") for row in rows)
-    selection = recommendation(snapshot, funds, assessment, completed)
+    selection = recommendation(snapshot, funds, assessment, completed, preferred=preferred)
     _, _, chapters = CATALOG["financial"]
     lessons = [(chapter, lesson) for chapter, _, entries, _ in chapters for lesson in entries]
     preferred = selection["code"] if selection else None

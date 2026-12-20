@@ -1,9 +1,9 @@
 Phase 4 release and staging contract
 
 Database
-- Apply the release runner's contiguous 018–040 ledger. 030 is coach receipts,
+- Apply the release runner's contiguous 018–041 ledger. 030 is coach receipts,
   031 links History, 032 records cancellation, 033 stores owner preferences,
-  034–039 add ledger, enrichment, consultation/hub, billing, metering and index sync. 040 adds qualitative profile memory and opt-out profile defaults.
+  034–039 add ledger, enrichment, consultation/hub, billing, metering and index sync. 040 adds qualitative profile memory and opt-out profile defaults. 041 adds coaching roadmap and check-ins.
 - PHASE4_MIGRATION_DSN is migrator-only. DB_APP_DSN and AUTH_REVOKER_DSN use
   their distinct runtime roles. Do not copy credential-bearing files into a pack.
 
