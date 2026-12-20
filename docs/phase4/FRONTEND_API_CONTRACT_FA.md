@@ -1,6 +1,6 @@
-# قرارداد اولیهٔ API مستقل فاز ۴
+# قرارداد API مستقل فاز ۴ — E2
 
-اپلیکیشن ASGI در `apps.api.standalone:app` و سند ماشین‌خوان در [openapi.json](openapi.json) قرار دارد. پوشش تایپ دقیق payloadهای موفق و ورودی‌ها هنوز نیازمند تکمیل است.
+اپلیکیشن ASGI در `apps.api.standalone:app` و سند ماشین‌خوان در [openapi.json](openapi.json) قرار دارد. سند OpenAPI 3.1 شامل ۹۱ مسیر، ۱۰۶ عملیات، ۱۶ تگ و ۵۰ بدنهٔ درخواست مستند است. هر ۱۰۶ عملیات Schema پاسخ موفق دارد. پاسخ صوتی و درخواست‌های بارگذاری با media type و schema فایل مشخص شده‌اند. بخش‌های توسعه‌پذیر مانند تنظیمات امتیازدهی بسته‌ها، داده‌های کاربرگ و کارت‌های مربی ساختار JSON پویا دارند.
 
 ## اتصال
 
@@ -17,11 +17,33 @@
 | user/member | پلن و پشتیبانی | /v1/billing/* ، /v1/support/* |
 | user/member | مشاوره | /v1/reviews/* |
 | user/member | بانک سؤالات منتشرشده | /v1/qa-bank |
-| advisor/specialist | کارتابل و صوت | /v1/specialist/* |
+| advisor/specialist | کارتابل، صوت و خواندن پیش‌نویس غنی‌سازی | /v1/specialist/* |
 | admin | مدیریت | /v1/admin/* |
 | hr_viewer | گزارش ناشناس | /v1/hr/report |
 
 بانک سؤالات فقط خواندنِ محتوای منتشرشده است و برای هر کاربر احرازشده باز است؛ قفل `admin` صرفاً روی `/v1/admin/*` اعمال می‌شود.
+
+## تعداد عملیات هر تگ
+
+| تگ | تعداد |
+|---|---:|
+| admin | ۳۱ |
+| learning | ۹ |
+| ledger | ۹ |
+| assessments | ۸ |
+| documents | ۷ |
+| specialist | ۷ |
+| coach | ۶ |
+| reviews | ۶ |
+| billing | ۵ |
+| profile | ۴ |
+| support | ۴ |
+| worksheets | ۴ |
+| actions | ۳ |
+| coach-access | ۱ |
+| hr | ۱ |
+| qa-bank | ۱ |
+| مجموع | ۱۰۶ |
 
 ## خطاها
 
@@ -50,5 +72,5 @@
 
 ```sh
 python scripts/phase4/export_openapi.py
-npx openapi-typescript docs/phase4/openapi.json -o api-types.ts
+npx openapi-typescript docs/phase4/openapi.json -o src/api/schema.d.ts
 ```

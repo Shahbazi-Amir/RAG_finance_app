@@ -90,4 +90,5 @@ def build_enrichment_router(signed, history_errors, history_error):
     ):
         register(method, prefix + suffix, operation)
     register("GET", "/v1/qa-bank", "bank")
+    register("GET", "/v1/specialist/enrichment/drafts", "list")
     return router

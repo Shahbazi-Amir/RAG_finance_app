@@ -12,10 +12,19 @@ from psycopg.rows import dict_row
 from fastapi import FastAPI, Request, HTTPException
 from fastapi.responses import JSONResponse
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, TypeAdapter
+from apps.api.schemas import (
+    CONTRACTS, QUERY_PARAMETERS, REQUIRED_QUERY_PARAMETERS,
+    ActionInput, GenerateActions, CompleteAction, ProfileInput,
+)
 
 from apps.api import product_session_api as legacy
 from src.phase3.storage.postgres.auth_session import map_identity
+
+
+class ProblemField(BaseModel):
+    location: list[str | int] | None
+    message: str | None
 
 
 class ProblemDetails(BaseModel):
@@ -29,6 +38,26 @@ class ProblemDetails(BaseModel):
     fields: list[dict] | None = None
 
 
+class ProblemDetailsContract(ProblemDetails):
+    fields: list[ProblemField] | None = None
+
+
+class FinancialGaps(BaseModel):
+    installment_reduction_toman: int
+    monthly_savings_shortfall_toman: int
+    emergency_fund_shortfall_toman: int
+
+
+class FinancialMetrics(BaseModel):
+    formula_version: str
+    dti: float | None
+    savings_rate: float | None
+    emergency_coverage_months: float | None
+    score: int
+    status: str
+    gaps: FinancialGaps
+
+
 class FinancialSnapshot(BaseModel):
     model_config = ConfigDict(extra="allow")
     id: int
@@ -38,7 +67,7 @@ class FinancialSnapshot(BaseModel):
     emergency_fund_toman: int
     currency_input_unit: str
     formula_version: str
-    computed_metrics: dict[str, object]
+    computed_metrics: FinancialMetrics
     created_at: str
     updated_at: str
 
@@ -157,7 +186,14 @@ def create_app(*, verifier=None, owner_resolver=resolve_owner,
     def resolve_authenticated_principal(request, raw, path, action):
         headers = request.headers.getlist("authorization")
         if len(headers) != 1 or not headers[0].lower().startswith("bearer "):
-            return signed(request, raw, path, action)
+            def signed_action(ctx):
+                # Legacy admission verifies the session and opens the transaction.
+                # Phase 4 services query owner-scoped tables directly in that transaction.
+                if ctx.get("session_transaction"):
+                    ctx["conn"].execute("SELECT set_config('app.owner_id', %s, true)", (ctx["owner"],))
+                return action(ctx)
+
+            return signed(request, raw, path, signed_action)
         try:
             if verifier is None:
                 raise jwt.InvalidTokenError()
@@ -253,7 +289,10 @@ def create_app(*, verifier=None, owner_resolver=resolve_owner,
             warnings.filterwarnings("ignore", message="Duplicate Operation ID.*")
             schema = original()
         components = schema.setdefault("components", {})
-        components.setdefault("schemas", {})["ProblemDetails"] = ProblemDetails.model_json_schema()
+        problems_definition = ProblemDetailsContract.model_json_schema(ref_template="#/components/schemas/{model}")
+        components.setdefault("schemas", {}).update(problems_definition.pop("$defs", {}))
+        problems_definition["title"] = "ProblemDetails"
+        components["schemas"]["ProblemDetails"] = problems_definition
         components["securitySchemes"] = {
             "BearerAuth": {"type": "http", "scheme": "bearer", "bearerFormat": "JWT"},
             "SignedBFFAuth": {"type": "apiKey", "in": "header", "name": "Authorization",
@@ -267,6 +306,11 @@ def create_app(*, verifier=None, owner_resolver=resolve_owner,
             definition = model.model_json_schema(ref_template="#/components/schemas/{model}")
             components["schemas"].update(definition.pop("$defs", {}))
             components["schemas"][model.__name__] = definition
+        def wire_schema(annotation):
+            definition = TypeAdapter(annotation).json_schema(ref_template="#/components/schemas/{model}")
+            components["schemas"].update(definition.pop("$defs", {}))
+            return definition
+
         for path, methods in schema["paths"].items():
             for method, operation in methods.items():
                 operation["tags"] = [path.split("/")[2]]
@@ -279,6 +323,48 @@ def create_app(*, verifier=None, owner_resolver=resolve_owner,
                     operation["responses"].pop("200", None)
                     operation["responses"][success] = {"description": "Successful response", "content": {
                         "application/json": {"schema": {"$ref": f"#/components/schemas/{model.__name__}"}}}}
+                for name, annotation in QUERY_PARAMETERS.get((method, path), {}).items():
+                    operation.setdefault("parameters", []).append({
+                        "name": name, "in": "query", "required": name in REQUIRED_QUERY_PARAMETERS,
+                        "schema": wire_schema(annotation),
+                    })
+                contract = CONTRACTS.get((method, path))
+                if path == "/v1/actions" and method == "post":
+                    contract = (ActionList, ActionInput | GenerateActions, 201)
+                elif path == "/v1/actions/{action_id}":
+                    contract = (ActionResponse, CompleteAction, 200)
+                if path == "/v1/profile" and method == "post":
+                    contract = (ProfileResponse, ProfileInput, 201)
+                elif path == "/v1/worksheets/{worksheet_id}/to-actions":
+                    contract = (ActionList, None, 200)
+                if contract:
+                    response_type, request_type, success = contract
+                    operation["responses"].pop("200", None)
+                    operation["responses"][str(success)] = {
+                        "description": "Successful response", "content": {
+                            "application/json": {"schema": wire_schema(response_type)}}}
+                    if request_type is not None:
+                        operation["requestBody"] = {"required": path not in ("/v1/reviews/request", "/v1/documents/drafts/{ident}/confirm",
+                                                     "/v1/documents/drafts/{ident}/discard"), "content": {
+                            "application/json": {"schema": wire_schema(request_type)}}}
+                if path == "/v1/reviews/{review_id}/audio":
+                    operation["responses"]["200"] = {"description": "Audio recording", "content": {
+                        media: {"schema": {"type": "string", "format": "binary"}}
+                        for media in ("audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav")}}
+                if path in ("/v1/documents/upload", "/v1/ledger/tabular/preview", "/v1/ledger/tabular/confirm"):
+                    properties = {"file": {"type": "string", "format": "binary"}}
+                    required = ["file"]
+                    if path == "/v1/documents/upload":
+                        properties["target_type"] = {"type": "string"}
+                    elif path.endswith("/confirm"):
+                        properties["selection"] = {"type": "string", "description": "JSON containing preview_id and selected row numbers"}
+                        required.append("selection")
+                    operation["requestBody"] = {"required": True, "content": {"multipart/form-data": {
+                        "schema": {"type": "object", "properties": properties, "required": required}}}}
+                if path == "/v1/specialist/reviews/{review_id}/audio/{kind}":
+                    operation["requestBody"] = {"required": True, "content": {
+                        media: {"schema": {"type": "string", "format": "binary"}}
+                        for media in ("audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav")}}
                 for status, code in codes.items():
                     operation["responses"][str(status)] = {"description": code, "content": {
                         "application/problem+json": {"schema": {"$ref": "#/components/schemas/ProblemDetails"}}}}

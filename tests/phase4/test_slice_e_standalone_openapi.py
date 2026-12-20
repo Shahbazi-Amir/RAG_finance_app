@@ -242,3 +242,28 @@ def test_problem_detail_is_preserved():
     assert missing.json()["code"] == "NOT_FOUND"
     assert missing.json()["detail"] == "Not Found"
 
+
+
+def test_every_success_has_typed_schema():
+    spec = create_app().openapi()
+    definitions = spec['components']['schemas']
+
+    def typed(schema):
+        if '$ref' in schema:
+            return typed(definitions[schema['$ref'].split('/')[-1]])
+        if 'anyOf' in schema:
+            return all(typed(item) for item in schema['anyOf'])
+        if schema.get('type') == 'array':
+            return typed(schema['items'])
+        if schema.get('type') == 'object':
+            return bool(schema.get('properties'))
+        return schema.get('type') in ('string', 'integer', 'number', 'boolean', 'null')
+
+    for path, methods in spec['paths'].items():
+        for method, operation in methods.items():
+            if 'requestBody' in operation:
+                assert all(typed(media['schema']) for media in operation['requestBody']['content'].values()), (method, path)
+            for code, response in operation['responses'].items():
+                if code.startswith('2'):
+                    assert response['content'], (method, path)
+                    assert all(typed(media['schema']) for media in response['content'].values()), (method, path)
